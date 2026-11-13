@@ -782,7 +782,10 @@ fn limit_reset_time(
         if let Ok(secs) = value.parse::<u64>() {
             return Some((Duration::from_secs(secs), "retry-after"));
         }
-        if let Ok(secs) = value.parse::<f64>() {
+        if let Ok(secs) = value.parse::<f64>()
+            && secs.is_finite()
+            && secs >= 0.0
+        {
             return Some((Duration::from_secs_f64(secs), "retry-after"));
         }
         if let Ok(date) = httpdate::parse_http_date(value) {
@@ -2109,6 +2112,18 @@ mod tests {
         let mut headers = header::HeaderMap::new();
         headers.insert("retry-after", HeaderValue::from_static("not-a-date"));
         assert!(limit_reset_time(&headers, None).is_none());
+    }
+
+    #[test]
+    fn limit_reset_time_rejects_nonfinite_or_negative_retry_after() {
+        for value in ["nan", "-5", "inf", "-inf"] {
+            let mut headers = header::HeaderMap::new();
+            headers.insert("retry-after", HeaderValue::from_static(value));
+            assert!(
+                limit_reset_time(&headers, None).is_none(),
+                "expected None for Retry-After = {value}"
+            );
+        }
     }
 
     #[test]
