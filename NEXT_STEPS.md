@@ -568,6 +568,10 @@ Notes on the implementation:
 - [ ] Verify the proxy forwards reasoning deltas unchanged (it already passes
       the SSE stream through byte-for-byte; add a test that pins a
       `reasoning_content` / `reasoning` delta surviving the relay)
+- [ ] Integration test: a mock upstream sends a stream containing
+      `reasoning_content` (and/or `reasoning` delta) alongside normal content;
+      assert the client receives both fields intact, in order, and that
+      `token_usage`/signature recovery still work
 - [ ] Per-model config `request_thinking: bool` (default false): when set,
       add the provider-specific parameter that makes the backend include its
       thinking/CoT tokens in the response (OpenAI o-series delta `reasoning`,
