@@ -11,6 +11,9 @@ pub struct Config {
     /// Upper bound on how long a request may wait for a model slot.
     #[serde(default = "default_max_wait_secs")]
     pub max_wait_secs:                u64,
+    /// When true, blocked requests return 429 immediately instead of waiting.
+    #[serde(default)]
+    pub non_blocking_429:             bool,
     /// Timeout for a single upstream HTTP call.
     #[serde(default = "default_upstream_timeout_secs")]
     pub upstream_timeout_secs:        u64,

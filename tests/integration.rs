@@ -324,6 +324,7 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
     Config {
         listen_addr: "127.0.0.1:0".to_string(),
         max_wait_secs,
+        non_blocking_429: false,
         upstream_timeout_secs: 10,
         upstream_cooldown_secs: 2,
         upstream_backoff_factor: 2.0,
@@ -342,6 +343,15 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
 }
 
 async fn chat(proxy: &RunningProxy, model: &str, streaming: bool) -> (StatusCode, Value) {
+    let (status, value, _) = chat_with_headers(proxy, model, streaming).await;
+    (status, value)
+}
+
+async fn chat_with_headers(
+    proxy: &RunningProxy,
+    model: &str,
+    streaming: bool,
+) -> (StatusCode, Value, reqwest::header::HeaderMap) {
     let body = json!({
         "model": model,
         "stream": streaming,
@@ -354,9 +364,10 @@ async fn chat(proxy: &RunningProxy, model: &str, streaming: bool) -> (StatusCode
         .await
         .unwrap();
     let status = resp.status();
+    let headers = resp.headers().clone();
     let text = resp.text().await.unwrap();
     let value = serde_json::from_str(&text).unwrap_or_else(|_| json!({"raw": text}));
-    (status, value)
+    (status, value, headers)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1030,6 +1041,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         upstream_timeout_secs:        10,
         upstream_cooldown_secs:       1,
         upstream_backoff_factor:      2.0,
+        non_blocking_429:             false,
         relay_failed_ttl_secs:        300,
         limits_state_path:            None,
         limits_persist_interval_secs: 5,
@@ -1062,6 +1074,33 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         "backoff recovery took too long: {elapsed:?}"
     );
     assert_eq!(hits.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn non_blocking_429_returns_immediately_with_retry_after() {
+    // Single limited deployment with a short period (0.4s).
+    // First request succeeds, second request hits limit and must return 429
+    // immediately.
+    let (p1, _hits1) = start_mock_upstream().await;
+    let mut limited = model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None);
+    limited.upstream_models[0].request_limits = vec![RateLimit {
+        value: 1,
+        time:  1.0,
+    }];
+    let mut cfg = config_with(vec![limited], 5);
+    cfg.non_blocking_429 = true;
+    let proxy = start_proxy(cfg).await;
+
+    let (s1, _) = chat(&proxy, "m", false).await;
+    assert_eq!(s1, StatusCode::OK);
+
+    // Immediately after, all limits are hit. The proxy should return 429
+    // immediately.
+    let start = std::time::Instant::now();
+    let (s2, _, headers) = chat_with_headers(&proxy, "m", false).await;
+    assert_eq!(s2, StatusCode::TOO_MANY_REQUESTS);
+    assert!(start.elapsed() < Duration::from_millis(200));
+    assert_eq!(headers.get("Retry-After").unwrap(), "1");
 }
 
 #[tokio::test(flavor = "multi_thread")]

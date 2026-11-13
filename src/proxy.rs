@@ -206,12 +206,27 @@ pub async fn admin_signatures(State(state): State<SharedState>, headers: HeaderM
         .into_response()
 }
 
-fn error_response(status: StatusCode, message: &str) -> Response {
-    (
+fn error_response_with_retry(
+    status: StatusCode,
+    message: &str,
+    retry_after: Option<Duration>,
+) -> Response {
+    let mut builder = (
         status,
         Json(json!({"error": {"message": message, "type": "proxy_error"}})),
     )
-        .into_response()
+        .into_response();
+    if let Some(d) = retry_after {
+        let secs = d.as_millis().div_ceil(1000);
+        builder
+            .headers_mut()
+            .insert("Retry-After", secs.to_string().parse().unwrap());
+    }
+    builder
+}
+
+fn error_response(status: StatusCode, message: &str) -> Response {
+    error_response_with_retry(status, message, None)
 }
 
 /// Wait until `router.select` yields a deployment, sleeping dynamically when
@@ -266,15 +281,37 @@ async fn acquire_model(
                 )));
             },
             Err(RouteError::Blocked { retry_at, probe }) => {
+                if state.config.non_blocking_429 {
+                    let mut sleep_for = retry_at
+                        .saturating_duration_since(now)
+                        .min(Duration::from_secs(state.config.max_wait_secs));
+                    if probe {
+                        let cap = Duration::from_secs(state.config.probe_interval_secs);
+                        if sleep_for > cap {
+                            sleep_for = cap;
+                        }
+                    }
+                    tracing::warn!(
+                        model = ?model,
+                        ?sleep_for,
+                        "all models blocked; returning 429 immediately (non-blocking mode)"
+                    );
+                    return Err(Box::new(error_response_with_retry(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "all models are at their rate limits",
+                        Some(sleep_for),
+                    )));
+                }
                 if now >= deadline {
                     tracing::warn!(
                         model = ?model,
                         waited_secs = state.config.max_wait_secs,
                         "all models blocked until the wait deadline; returning 429"
                     );
-                    return Err(Box::new(error_response(
+                    return Err(Box::new(error_response_with_retry(
                         StatusCode::TOO_MANY_REQUESTS,
                         "all models are at their rate limits and the wait timed out",
+                        Some(retry_at.saturating_duration_since(now)),
                     )));
                 }
                 let mut sleep_for = retry_at.saturating_duration_since(now).min(deadline - now);
