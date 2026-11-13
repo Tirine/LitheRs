@@ -24,6 +24,11 @@
   // Optional bearer token required for GET /v1/admin/status and
   // /v1/admin/signatures. Leave unset to disable the admin endpoints.
   "admin_token": "change-me",
+  // When true, if all models are at their rate limits the proxy returns 429
+  // immediately with a Retry-After header (time until the earliest clear)
+  // instead of waiting. Default false: blocked requests wait up to
+  // max_wait_secs before returning 429.
+  "non_blocking_429": false,
   // When true, tee the entire upstream SSE stream into memory for debugging
   // and log it at DEBUG as "stream full capture". When false (default), only
   // the capped tail is kept for usage/signature recovery.

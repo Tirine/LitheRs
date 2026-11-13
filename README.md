@@ -32,7 +32,8 @@ backend has headroom, and wait cleanly when everything is throttled.
   every limited deployment is at capacity.
 - **Dynamic sleep** — if no deployment is available, the request is held and the
   proxy sleeps until the earliest limit clears, then retries. Bounded by
-  `max_wait_secs`; on timeout it returns 429.
+  `max_wait_secs`; on timeout it returns 429. With `non_blocking_429: true`,
+  it returns 429 immediately with a `Retry-After` header instead of holding.
 - **Streaming (SSE)** — `stream: true` is passed through chunk-by-chunk; usage is
   recovered from the final SSE chunk.
 
@@ -150,6 +151,11 @@ Other fields:
 
 Top-level settings:
 
+- `non_blocking_429` (default false): when true, if every model is at its rate
+  limits the proxy returns 429 immediately with a `Retry-After` header (time
+  until the earliest clear, capped at `max_wait_secs`; long-window blocks are
+  capped at `probe_interval_secs`) instead of holding the request. Good for
+  batch clients that prefer to retry on their own schedule.
 - `upstream_cooldown_secs` (default 30): base time to avoid a deployment after an
   upstream error (429/404/5xx/connection failure). The actual cooldown grows
   with each consecutive failure of the same deployment (see

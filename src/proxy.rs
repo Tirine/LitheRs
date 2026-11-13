@@ -229,6 +229,25 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     error_response_with_retry(status, message, None)
 }
 
+/// Compute the wait before retrying a blocked deployment. The wait is the time
+/// until the earliest `, capped at `cap` (the max-wait deadline). For
+/// long-window (probe) blocks it is further capped at `probe_interval`.
+/// Returns the wait and whether it was probe-capped.
+fn blocked_sleep(
+    retry_at: Instant,
+    now: Instant,
+    cap: Duration,
+    probe: bool,
+    probe_interval: Duration,
+) -> (Duration, bool) {
+    let sleep_for = retry_at.saturating_duration_since(now).min(cap);
+    if probe && sleep_for > probe_interval {
+        (probe_interval, true)
+    } else {
+        (sleep_for, false)
+    }
+}
+
 /// Wait until `router.select` yields a deployment, sleeping dynamically when
 /// all models are blocked. Returns the picked deployment (plus whether the
 /// wait was probe-capped against a long rate-limit window) or an HTTP error
@@ -282,15 +301,13 @@ async fn acquire_model(
             },
             Err(RouteError::Blocked { retry_at, probe }) => {
                 if state.config.non_blocking_429 {
-                    let mut sleep_for = retry_at
-                        .saturating_duration_since(now)
-                        .min(Duration::from_secs(state.config.max_wait_secs));
-                    if probe {
-                        let cap = Duration::from_secs(state.config.probe_interval_secs);
-                        if sleep_for > cap {
-                            sleep_for = cap;
-                        }
-                    }
+                    let (sleep_for, _) = blocked_sleep(
+                        retry_at,
+                        now,
+                        Duration::from_secs(state.config.max_wait_secs),
+                        probe,
+                        Duration::from_secs(state.config.probe_interval_secs),
+                    );
                     tracing::warn!(
                         model = ?model,
                         ?sleep_for,
@@ -314,15 +331,13 @@ async fn acquire_model(
                         Some(retry_at.saturating_duration_since(now)),
                     )));
                 }
-                let mut sleep_for = retry_at.saturating_duration_since(now).min(deadline - now);
-                let mut probed = false;
-                if probe {
-                    let cap = Duration::from_secs(state.config.probe_interval_secs);
-                    if sleep_for > cap {
-                        sleep_for = cap;
-                        probed = true;
-                    }
-                }
+                let (sleep_for, probed) = blocked_sleep(
+                    retry_at,
+                    now,
+                    deadline - now,
+                    probe,
+                    Duration::from_secs(state.config.probe_interval_secs),
+                );
                 tracing::debug!(
                     model = ?model,
                     ?sleep_for,
@@ -2161,6 +2176,92 @@ mod tests {
                 "expected None for Retry-After = {value}"
             );
         }
+    }
+
+    #[test]
+    fn error_response_with_retry_sets_ceiled_header() {
+        // 1.9s must ceil to "2" so clients do not retry before clear.
+        let resp = error_response_with_retry(
+            StatusCode::TOO_MANY_REQUESTS,
+            "blocked",
+            Some(Duration::from_millis(1900)),
+        );
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(resp.headers().get("Retry-After").unwrap(), "2");
+
+        // Whole seconds pass through unchanged.
+        let resp = error_response_with_retry(
+            StatusCode::TOO_MANY_REQUESTS,
+            "blocked",
+            Some(Duration::from_secs(5)),
+        );
+        assert_eq!(resp.headers().get("Retry-After").unwrap(), "5");
+    }
+
+    #[test]
+    fn error_response_with_retry_omits_header_when_none() {
+        let resp = error_response_with_retry(StatusCode::TOO_MANY_REQUESTS, "blocked", None);
+        assert!(resp.headers().get("Retry-After").is_none());
+    }
+
+    #[test]
+    fn blocked_sleep_short_window_within_cap_is_unchanged() {
+        let now = Instant::now();
+        let retry_at = now + Duration::from_secs(10);
+        let (sleep, probed) = blocked_sleep(
+            retry_at,
+            now,
+            Duration::from_secs(300),
+            false,
+            Duration::from_secs(300),
+        );
+        assert_eq!(sleep, Duration::from_secs(10));
+        assert!(!probed);
+    }
+
+    #[test]
+    fn blocked_sleep_long_window_probe_is_capped_and_flagged() {
+        let now = Instant::now();
+        let retry_at = now + Duration::from_secs(86400);
+        let (sleep, probed) = blocked_sleep(
+            retry_at,
+            now,
+            Duration::from_secs(300),
+            true,
+            Duration::from_secs(60),
+        );
+        assert_eq!(sleep, Duration::from_secs(60));
+        assert!(probed);
+    }
+
+    #[test]
+    fn blocked_sleep_non_probe_caps_at_cap() {
+        let now = Instant::now();
+        let retry_at = now + Duration::from_secs(86400);
+        let (sleep, probed) = blocked_sleep(
+            retry_at,
+            now,
+            Duration::from_secs(300),
+            false,
+            Duration::from_secs(60),
+        );
+        assert_eq!(sleep, Duration::from_secs(300));
+        assert!(!probed);
+    }
+
+    #[test]
+    fn blocked_sleep_past_retry_at_is_zero() {
+        let now = Instant::now();
+        let retry_at = now - Duration::from_secs(5);
+        let (sleep, probed) = blocked_sleep(
+            retry_at,
+            now,
+            Duration::from_secs(300),
+            true,
+            Duration::from_secs(60),
+        );
+        assert_eq!(sleep, Duration::ZERO);
+        assert!(!probed);
     }
 
     #[test]

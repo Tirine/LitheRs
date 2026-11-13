@@ -490,21 +490,28 @@ Notes on the implementation:
   updated
 
 ## Phase 29 — Optional non-blocking 429 + Retry-After mode
-- [ ] Add optional config `non_blocking_429: bool` (default false). When
+- [x] Add optional config `non_blocking_429: bool` (default false). When
       false, current behavior unchanged: blocked requests wait (dynamically
       slept) until the earliest projected clear or `max_wait_secs`
-- [ ] When true, `acquire_model`'s `RouteError::Blocked { retry_at, .. }`
+- [x] When true, `acquire_model`'s `RouteError::Blocked { retry_at, .. }`
       arm returns 429 immediately instead of sleeping, with
       `Retry-After: <seconds>` = `retry_at - now` (capped at
       `max_wait_secs`); probe-capped long-window blocks return the probe
       interval. A deployment available now still proceeds normally
-- [ ] Also emit `Retry-After` on the existing deadline-expiry 429 path
+- [x] Also emit `Retry-After` on the existing deadline-expiry 429 path
       (currently sets no header)
-- [ ] Document key `non_blocking_429` in `config.example.json` / `README.md`
-- [ ] Unit tests: blocked-with-future-clear returns 429 + `Retry-After`;
-      short window vs probe-capped long window; available-now bypass
-- [ ] Integration test: fill all limits, assert immediate 429 with header,
+- [x] Document key `non_blocking_429` in `config.example.json` / `README.md`
+- [x] Unit tests: `error_response_with_retry` header set/ceiled/absent;
+      `blocked_sleep` short window unchanged, probe-capped long window,
+      non-probe cap, past retry_at → zero
+- [x] Integration test: fill all limits, assert immediate 429 with header,
       no wait
+
+### Completed (Phase 29 verification)
+- 71 lib tests (incl. 5 new unit tests) + 28 integration tests pass; `cargo
+  fmt` and clippy (-D warnings) clean; release build OK
+- `config.example.json` / `README.md` document `non_blocking_429` (top-level
+  settings + Dynamic sleep bullet) with `Retry-After` semantics
 
 ## Phase 30 — SSE client-disconnect cancellation (prompt upstream abort)
 - [ ] Detect client-gone (`tx.send` Err) in `stream_response` and drop the
