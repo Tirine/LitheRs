@@ -587,12 +587,13 @@ async fn send_once(
             let body_value = serde_json::from_slice::<Value>(&bytes).ok();
             let (rate_limit_until, rate_limit_source) =
                 limit_reset_time(&headers, body_value.as_ref())
-                    .map(|(d, source)| {
+                    .map(|(d, source, scheme)| {
                         tracing::debug!(
                             request_id,
                             upstream = %deployment.id,
                             %status,
                             source,
+                            scheme,
                             secs = d.as_secs(),
                             "parsed upstream rate-limit reset"
                         );
@@ -667,12 +668,13 @@ async fn send_once(
             "upstream returned an error"
         );
         let (rate_limit_until, rate_limit_source) = limit_reset_time(&headers, Some(&payload))
-            .map(|(d, source)| {
+            .map(|(d, source, scheme)| {
                 tracing::debug!(
                     request_id,
                     upstream = %deployment.id,
                     %status,
                     source,
+                    scheme,
                     secs = d.as_secs(),
                     "parsed upstream rate-limit reset"
                 );
@@ -888,31 +890,80 @@ async fn forward_completion(
     }
 }
 
+/// Largest duration we accept from a rate-limit reset value (7 days). Windows
+/// beyond this are probe-capped anyway, so treating anything larger as
+/// unparseable is safe.
+const MAX_PLAUSIBLE_RESET_SECS: u64 = 7 * 24 * 3600;
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Decode a numeric rate-limit reset header value into a duration, reporting
+/// which encoding it matched. Providers disagree on units: some send seconds
+/// until reset, some milliseconds, some an absolute epoch timestamp (again in
+/// seconds or milliseconds). Each interpretation is checked against a
+/// plausibility window so at most one survives in practice; the small
+/// ambiguous mid-range (delta-seconds vs delta-ms for the same magnitude) is
+/// resolved toward delta-seconds, which the `max_wait_secs` cap keeps safe.
+fn normalize_reset(value: u64) -> Option<(Duration, &'static str)> {
+    let now_s = unix_now_secs();
+    // Absolute epoch seconds: value - now.
+    if let Some(d) = value.checked_sub(now_s)
+        && d <= MAX_PLAUSIBLE_RESET_SECS
+    {
+        return Some((Duration::from_secs(d), "epoch-seconds"));
+    }
+    // Absolute epoch milliseconds: value / 1000 - now.
+    if let Some(d) = (value / 1000).checked_sub(now_s)
+        && d <= MAX_PLAUSIBLE_RESET_SECS
+    {
+        return Some((Duration::from_secs(d), "epoch-millis"));
+    }
+    // Relative seconds.
+    if value <= MAX_PLAUSIBLE_RESET_SECS {
+        return Some((Duration::from_secs(value), "delta-seconds"));
+    }
+    // Relative milliseconds.
+    if value <= MAX_PLAUSIBLE_RESET_SECS * 1000 {
+        return Some((Duration::from_secs(value / 1000), "delta-millis"));
+    }
+    None
+}
+
 /// Extract the upstream's stated rate-limit reset time from a 429/503
-/// response. Returns (duration until reset, source label). Sources, in
-/// preference order: `Retry-After` header (integer seconds or HTTP-date),
-/// provider reset headers (`x-ratelimit-reset` and friends, epoch seconds),
-/// and numeric `retry_after`/`reset` fields in the JSON error body. `None`
-/// when nothing parseable is present.
+/// response. Returns (duration until reset, source label, encoding scheme).
+/// Sources, in preference order: `Retry-After` header (integer seconds or
+/// HTTP-date), provider reset headers (`x-ratelimit-reset` and friends,
+/// normalized for seconds/millis/epoch ambiguity), and numeric
+/// `retry_after`/`reset` fields in the JSON error body. `None` when nothing
+/// parseable is present.
 fn limit_reset_time(
     headers: &header::HeaderMap,
     body: Option<&Value>,
-) -> Option<(Duration, &'static str)> {
+) -> Option<(Duration, &'static str, &'static str)> {
     if let Some(value) = headers.get("retry-after").and_then(|v| v.to_str().ok()) {
         let value = value.trim();
         if let Ok(secs) = value.parse::<u64>() {
-            return Some((Duration::from_secs(secs), "retry-after"));
+            return Some((Duration::from_secs(secs), "retry-after", "delta-seconds"));
         }
         if let Ok(secs) = value.parse::<f64>()
             && secs.is_finite()
             && secs >= 0.0
         {
-            return Some((Duration::from_secs_f64(secs), "retry-after"));
+            return Some((
+                Duration::from_secs_f64(secs),
+                "retry-after",
+                "fractional-seconds",
+            ));
         }
         if let Ok(date) = httpdate::parse_http_date(value) {
             let now = std::time::SystemTime::now();
             if let Ok(d) = date.duration_since(now) {
-                return Some((d, "retry-after"));
+                return Some((d, "retry-after", "http-date"));
             }
         }
     }
@@ -924,15 +975,11 @@ fn limit_reset_time(
         let Some(value) = headers.get(name).and_then(|v| v.to_str().ok()) else {
             continue;
         };
-        let Ok(epoch) = value.trim().parse::<u64>() else {
+        let Ok(parsed) = value.trim().parse::<u64>() else {
             continue;
         };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        if epoch > now {
-            return Some((Duration::from_secs(epoch - now), "header-reset"));
+        if let Some((d, scheme)) = normalize_reset(parsed) {
+            return Some((d, "header-reset", scheme));
         }
     }
     if let Some(body) = body {
@@ -941,7 +988,7 @@ fn limit_reset_time(
                 .pointer(&format!("/error/{key}"))
                 .or_else(|| body.get(key));
             if let Some(value) = field.and_then(|v| v.as_u64()) {
-                return Some((Duration::from_secs(value), "body-reset"));
+                return Some((Duration::from_secs(value), "body-reset", "delta-seconds"));
             }
         }
     }
@@ -2398,17 +2445,19 @@ mod tests {
     fn limit_reset_time_parses_integer_retry_after() {
         let mut headers = header::HeaderMap::new();
         headers.insert("retry-after", HeaderValue::from_static("90"));
-        let (d, src) = limit_reset_time(&headers, None).unwrap();
+        let (d, src, scheme) = limit_reset_time(&headers, None).unwrap();
         assert_eq!(d.as_secs(), 90);
         assert_eq!(src, "retry-after");
+        assert_eq!(scheme, "delta-seconds");
     }
 
     #[test]
     fn limit_reset_time_parses_fractional_retry_after() {
         let mut headers = header::HeaderMap::new();
         headers.insert("retry-after", HeaderValue::from_static("1.5"));
-        let (d, src) = limit_reset_time(&headers, None).unwrap();
+        let (d, src, scheme) = limit_reset_time(&headers, None).unwrap();
         assert_eq!(src, "retry-after");
+        assert_eq!(scheme, "fractional-seconds");
         assert!((d.as_secs_f64() - 1.5).abs() < 1e-6);
     }
 
@@ -2418,13 +2467,14 @@ mod tests {
         let date = httpdate::fmt_http_date(future);
         let mut headers = header::HeaderMap::new();
         headers.insert("retry-after", HeaderValue::from_str(&date).unwrap());
-        let (d, src) = limit_reset_time(&headers, None).unwrap();
+        let (d, src, scheme) = limit_reset_time(&headers, None).unwrap();
         assert_eq!(src, "retry-after");
+        assert_eq!(scheme, "http-date");
         assert!((3595..3605).contains(&d.as_secs()));
     }
 
     #[test]
-    fn limit_reset_time_parses_epoch_header_reset() {
+    fn limit_reset_time_parses_epoch_seconds_header_reset() {
         let future_epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -2435,18 +2485,84 @@ mod tests {
             "x-ratelimit-reset",
             HeaderValue::from_str(&future_epoch.to_string()).unwrap(),
         );
-        let (d, src) = limit_reset_time(&headers, None).unwrap();
+        let (d, src, scheme) = limit_reset_time(&headers, None).unwrap();
         assert_eq!(src, "header-reset");
+        assert_eq!(scheme, "epoch-seconds");
         assert!((115..125).contains(&d.as_secs()));
+    }
+
+    #[test]
+    fn limit_reset_time_parses_epoch_millis_header_reset() {
+        // Providers disagree on units: epoch milliseconds (as OpenRouter sends)
+        // must decode to a sane duration, not ~57k years.
+        let future_epoch_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+            + 120_000;
+        let mut headers = header::HeaderMap::new();
+        headers.insert(
+            "x-ratelimit-reset",
+            HeaderValue::from_str(&future_epoch_ms.to_string()).unwrap(),
+        );
+        let (d, src, scheme) = limit_reset_time(&headers, None).unwrap();
+        assert_eq!(src, "header-reset");
+        assert_eq!(scheme, "epoch-millis");
+        assert!((115..125).contains(&d.as_secs()));
+    }
+
+    #[test]
+    fn normalize_reset_parses_delta_seconds() {
+        let (d, scheme) = normalize_reset(300).unwrap();
+        assert_eq!(d.as_secs(), 300);
+        assert_eq!(scheme, "delta-seconds");
+    }
+
+    #[test]
+    fn normalize_reset_parses_delta_millis() {
+        // 3,000,000 ms = 3000 s is above the delta-seconds plausibility
+        // window (7 days), so only the delta-millis interpretation survives.
+        let (d, scheme) = normalize_reset(3_000_000).unwrap();
+        assert_eq!(d.as_secs(), 3000);
+        assert_eq!(scheme, "delta-millis");
+    }
+
+    #[test]
+    fn normalize_reset_parses_epoch_seconds() {
+        let now_s = unix_now_secs();
+        let (d, scheme) = normalize_reset(now_s + 120).unwrap();
+        assert_eq!(d.as_secs(), 120);
+        assert_eq!(scheme, "epoch-seconds");
+    }
+
+    #[test]
+    fn normalize_reset_parses_epoch_millis() {
+        let now_s = unix_now_secs();
+        let (d, scheme) = normalize_reset((now_s + 120) * 1000).unwrap();
+        assert_eq!(d.as_secs(), 120);
+        assert_eq!(scheme, "epoch-millis");
+    }
+
+    #[test]
+    fn normalize_reset_rejects_past_or_absurd_values() {
+        let now_s = unix_now_secs();
+        // Epoch in the past.
+        assert!(normalize_reset(now_s - 10).is_none());
+        // Epoch milliseconds in the past.
+        assert!(normalize_reset((now_s - 10) * 1000).is_none());
+        // Beyond every plausibility window (delta-ms included).
+        assert!(normalize_reset(MAX_PLAUSIBLE_RESET_SECS * 1000 + 1).is_none());
+        assert!(normalize_reset(u64::MAX).is_none());
     }
 
     #[test]
     fn limit_reset_time_parses_body_reset_field() {
         let body = json!({"error": {"message": "quota", "retry_after": 300}});
         let headers = header::HeaderMap::new();
-        let (d, src) = limit_reset_time(&headers, Some(&body)).unwrap();
+        let (d, src, scheme) = limit_reset_time(&headers, Some(&body)).unwrap();
         assert_eq!(d.as_secs(), 300);
         assert_eq!(src, "body-reset");
+        assert_eq!(scheme, "delta-seconds");
     }
 
     #[test]
