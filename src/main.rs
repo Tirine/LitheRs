@@ -100,6 +100,7 @@ async fn main() -> anyhow::Result<()> {
         http,
         config: config.clone(),
         signatures: signatures.clone(),
+        inflight_sse: Arc::new(lithe_proxy::proxy::InflightSseRegistry::default()),
     }));
     let state_arc = state.0.clone();
 
@@ -119,7 +120,7 @@ async fn main() -> anyhow::Result<()> {
         .with_state(state);
 
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(state_arc.clone()))
         .await?;
 
     // Final flush on shutdown: stop the periodic writer, then write once more.
@@ -176,8 +177,10 @@ async fn wait_for_signal() {
 
 /// First signal starts graceful shutdown (stop accepting, drain in-flight,
 /// flush state). A second signal while draining forces an immediate exit,
-/// bypassing anything that blocks.
-async fn shutdown_signal() {
+/// bypassing anything that blocks. After a short grace period, in-flight SSE
+/// upstream streams are aborted so a single Ctrl+C drains within a bounded
+/// time instead of waiting for providers to finish streaming.
+async fn shutdown_signal(state: Arc<AppState>) {
     wait_for_signal().await;
     tracing::info!("shutdown signal received; draining in-flight requests");
 
@@ -185,5 +188,15 @@ async fn shutdown_signal() {
         wait_for_signal().await;
         tracing::warn!("second signal received; forcing immediate exit");
         std::process::exit(130);
+    });
+
+    let grace = Duration::from_secs(state.config.shutdown_grace_secs.max(1));
+    tokio::spawn(async move {
+        tokio::time::sleep(grace).await;
+        let aborted = state.inflight_sse.abort_all();
+        tracing::info!(
+            aborted,
+            "aborted in-flight SSE upstream streams after grace period"
+        );
     });
 }

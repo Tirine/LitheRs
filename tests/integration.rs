@@ -14,6 +14,7 @@ use {
         limiter::RateLimit,
         proxy::{
             AppState,
+            InflightSseRegistry,
             SharedState,
             admin_signatures,
             admin_status,
@@ -202,6 +203,7 @@ async fn start_proxy(config: Config) -> RunningProxy {
         signatures: Arc::new(std::sync::Mutex::new(
             lithe_proxy::sigcache::SignatureCache::new(),
         )),
+        inflight_sse: Arc::new(InflightSseRegistry::default()),
     }));
     let app = AxumRouter::new()
         .route("/healthz", axum::routing::get(healthz))
@@ -233,6 +235,7 @@ async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy 
         signatures: Arc::new(std::sync::Mutex::new(
             lithe_proxy::sigcache::SignatureCache::new(),
         )),
+        inflight_sse: Arc::new(InflightSseRegistry::default()),
     }));
     lithe_proxy::reload::spawn_config_watcher(state.0.clone(), path, Duration::from_millis(150));
 
@@ -334,6 +337,7 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         signatures_state_path: None,
         long_limit_min_secs: 600,
         probe_interval_secs: 300,
+        shutdown_grace_secs: 5,
         admin_token: None,
         capture_full_stream: false,
         capture_stream_cap_bytes: 8 << 20,
@@ -1048,6 +1052,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         signatures_state_path:        None,
         long_limit_min_secs:          600,
         probe_interval_secs:          300,
+        shutdown_grace_secs:          5,
         admin_token:                  None,
         capture_full_stream:          false,
         capture_stream_cap_bytes:     8 << 20,
@@ -1205,6 +1210,138 @@ async fn streaming_passthrough_works() {
     assert!(raw.starts_with("data:"), "SSE body expected, got: {raw}");
     assert!(raw.contains("[DONE]"));
     assert!(raw.contains("\"content\":\"hi\""));
+}
+
+/// A hanging upstream: sends one SSE chunk, then blocks forever until the
+/// connection is closed. Dropping the response body server-side flips
+/// `dropped`, which is how a test observes the proxy closing the connection.
+#[derive(Clone)]
+struct HangUpstream {
+    started: Arc<AtomicUsize>,
+    dropped: Arc<AtomicUsize>,
+}
+
+struct DropFlag(Arc<AtomicUsize>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+}
+
+async fn hang_chat(State(mock): State<HangUpstream>, Json(body): Json<Value>) -> Response {
+    let streaming = body
+        .get("stream")
+        .and_then(|s| s.as_bool())
+        .unwrap_or(false);
+    if !streaming {
+        let payload = json!({
+            "id": "cmpl-h",
+            "object": "chat.completion",
+            "model": "up",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+        });
+        return (StatusCode::OK, Json(payload)).into_response();
+    }
+
+    let flag = DropFlag(mock.dropped.clone());
+    let started = mock.started.clone();
+    let stream = futures::stream::unfold((true, flag, started), |(first, flag, started)| {
+        async move {
+            if first {
+                started.fetch_add(1, Ordering::SeqCst);
+                Some((
+                    Ok::<_, std::convert::Infallible>(bytes::Bytes::from_static(
+                        b"data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+                    )),
+                    (false, flag, started),
+                ))
+            } else {
+                // Hold the connection open until hyper drops the body future
+                // (client gone), flipping `flag`.
+                std::future::pending::<()>().await;
+                unreachable!()
+            }
+        }
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/event-stream")
+        .body(Body::from_stream(stream))
+        .unwrap()
+}
+
+async fn start_hang_upstream() -> (u16, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let started = Arc::new(AtomicUsize::new(0));
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(hang_chat))
+        .with_state(HangUpstream {
+            started: started.clone(),
+            dropped: dropped.clone(),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, started, dropped)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn client_disconnect_closes_upstream_stream_promptly() {
+    let (p1, started, dropped) = start_hang_upstream().await;
+    let cfg = config_with(
+        vec![model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None)],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let body = json!({
+        "model": "m",
+        "stream": true,
+        "messages": [{"role": "user", "content": "hello"}],
+    });
+    let mut resp = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+
+    // Read until the first SSE chunk arrives, then drop the client.
+    let mut buffer = Vec::new();
+    while buffer.is_empty() {
+        let chunk = tokio::time::timeout(Duration::from_secs(5), resp.chunk())
+            .await
+            .expect("timeout waiting for first chunk")
+            .expect("body ended before first chunk")
+            .expect("stream ended before any data");
+        buffer.extend_from_slice(&chunk);
+    }
+    assert!(buffer.windows(6).any(|w| w == b"data: "));
+    let started_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while started.load(Ordering::SeqCst) == 0 {
+        assert!(
+            tokio::time::Instant::now() < started_deadline,
+            "upstream never started"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(resp);
+
+    // Upstream should see the connection close promptly (no further reads).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if dropped.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "upstream stream not dropped in time"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

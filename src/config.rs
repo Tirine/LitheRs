@@ -57,6 +57,11 @@ pub struct Config {
     /// trusting a far-future projected clear.
     #[serde(default = "default_probe_interval_secs")]
     pub probe_interval_secs:          u64,
+    /// Grace period (seconds) between the first shutdown signal and aborting
+    /// in-flight SSE upstream streams, so a single Ctrl+C drains within a
+    /// bounded time. A second signal still forces an immediate exit.
+    #[serde(default = "default_shutdown_grace_secs")]
+    pub shutdown_grace_secs:          u64,
     /// Optional bearer token required for `/v1/admin/*` endpoints. When unset,
     /// the admin endpoints are disabled (404).
     #[serde(default)]
@@ -180,6 +185,8 @@ fn default_limits_persist_interval_secs() -> u64 { 5 }
 fn default_long_limit_min_secs() -> u64 { 600 }
 
 fn default_probe_interval_secs() -> u64 { 300 }
+
+fn default_shutdown_grace_secs() -> u64 { 5 }
 
 /// Default cap for the full-stream capture buffer (8 MiB).
 pub const DEFAULT_CAPTURE_STREAM_CAP_BYTES: usize = 1 << 23;

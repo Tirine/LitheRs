@@ -21,6 +21,10 @@
   // Cap (seconds) on a single wait caused by a long-window block; the
   // deployment is re-evaluated (probed) after each interval.
   "probe_interval_secs": 300,
+  // Grace period (seconds) between the first shutdown signal and aborting
+  // in-flight SSE upstream streams, so a single Ctrl+C drains within a
+  // bounded time instead of waiting for providers to finish streaming.
+  "shutdown_grace_secs": 5,
   // Optional bearer token required for GET /v1/admin/status and
   // /v1/admin/signatures. Leave unset to disable the admin endpoints.
   "admin_token": "change-me",

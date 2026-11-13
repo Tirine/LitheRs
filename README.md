@@ -186,6 +186,10 @@ Top-level settings:
 - `probe_interval_secs` (default 300): cap (seconds) on a single wait caused
   by a long-window block; the deployment is re-evaluated (probed) after each
   interval.
+- `shutdown_grace_secs` (default 5): seconds between the first shutdown signal
+  (Ctrl+C/SIGTERM) and aborting in-flight SSE upstream streams, so a single
+  Ctrl+C drains within a bounded time instead of waiting for providers to
+  finish streaming. A second signal still exits immediately. Startup-only.
 - `capture_full_stream` (default false): when true, tee the entire upstream
   SSE stream into memory (bounded by `capture_stream_cap_bytes`) and log it at
   DEBUG as `stream full capture`, for debugging. When false, only the capped

@@ -514,21 +514,37 @@ Notes on the implementation:
   settings + Dynamic sleep bullet) with `Retry-After` semantics
 
 ## Phase 30 — SSE client-disconnect cancellation (prompt upstream abort)
-- [ ] Detect client-gone (`tx.send` Err) in `stream_response` and drop the
-      upstream `bytes_stream` future immediately (not at scope end), closing
-      the upstream connection promptly
-- [ ] Long-term: run the upstream request as its own task with a cancellation
-      handle (watch/Notify channel, or request abort handle); signal on
-      client-gone so the provider sees a closed connection even while local
-      parse/log work runs
-- [ ] Graceful shutdown: when the shutdown signal arrives, abort in-flight SSE
-      upstream requests after a short grace period (and/or close the response
-      channels), so a single Ctrl+C drains within a bounded time instead of
-      relying on the second-signal force exit
-- [ ] Test: simulate client drop mid-stream and assert upstream body future is
-      dropped (e.g. via a mock that observes connection close / no further
-      reads); simulate shutdown signal and assert in-flight streams are
-      aborted after the grace period
+- [x] Detect client-gone in `stream_response` and drop the upstream
+      `bytes_stream` future immediately (not at scope end), closing the
+      upstream connection promptly. The forwarder selects on a watch that the
+      SSE body stream flips on drop, so cancellation works even while the
+      upstream is idle between chunks; `tx.send` failure is the fallback.
+- [x] Run the upstream request as its own forwarder task tracked by an abort
+      handle (`InflightSseRegistry`); client-gone is signalled through the
+      watch so the provider sees a closed connection even while local
+      parse/log work runs.
+- [x] Graceful shutdown: when the shutdown signal arrives, in-flight SSE
+      upstream forwarders are aborted after `shutdown_grace_secs`
+      (default 5), so a single Ctrl+C drains within a bounded time instead of
+      relying on the second-signal force exit.
+- [x] Test: `client_disconnect_closes_upstream_stream_promptly` integration
+      test verifies a client drop mid-stream closes the upstream connection
+      promptly (mock observes server-side body drop). Unit tests cover the
+      registry (register/unregister/abort) and the grace-period abort of an
+      idle forwarder. Shutdown wiring itself is exercised manually (signal →
+      grace → abort), not via an in-process signal test.
+
+### Completed (Phase 30)
+- Rewrote the `stream_response` forwarder loop with `tokio::select!` on the
+  client-gone watch and the upstream stream; dropped stream closed on either
+  the watch firing or a failed `tx.send` (idle-upstream case covered).
+- Added `InflightSseRegistry` (register/unregister/abort_all) on `AppState`;
+  each SSE forwarder registers its abort handle and unregisters on completion.
+- Added top-level `shutdown_grace_secs` config (default 5); `shutdown_signal`
+  now aborts in-flight SSE forwarders after the grace period, second signal
+  still force-exits.
+- Verification: fmt clean, clippy -D warnings clean, 80 lib + 29 integration
+  tests pass, release build OK.
 
 ## Phase 31 — Request/response sampling hook
 - [ ] Add optional config `sample_every_n: u32` (default 0 = off) or

@@ -10,17 +10,19 @@ use {
         http::{HeaderMap, HeaderValue, StatusCode, header},
         response::{IntoResponse, Response},
     },
-    futures::StreamExt,
+    futures::{Stream, StreamExt},
     serde_json::{Value, json},
     std::{
         collections::HashMap,
+        pin::Pin,
         sync::{
             Arc,
             atomic::{AtomicU64, Ordering},
         },
+        task::{Context, Poll},
         time::{Duration, Instant},
     },
-    tokio::sync::Mutex,
+    tokio::{sync::Mutex, task::AbortHandle},
     tokio_stream::wrappers::ReceiverStream,
 };
 
@@ -40,18 +42,72 @@ pub struct AppState {
     /// Active router. Wrapped in a lock so a config hot-reload can swap it
     /// atomically; per-request code clones the `Arc` once and uses a stable
     /// router for the whole request, so in-flight requests are never dropped.
-    pub router:     Arc<std::sync::RwLock<Arc<Router>>>,
-    pub http:       reqwest::Client,
-    pub config:     Config,
+    pub router:       Arc<std::sync::RwLock<Arc<Router>>>,
+    pub http:         reqwest::Client,
+    pub config:       Config,
     /// Tool-call `id` -> Gemini `thought_signature`, captured from upstream
     /// responses and re-injected into echoed function calls (the relay).
     /// Bounded, oldest-evicted cache (see `sigcache::SignatureCache`).
-    pub signatures: Arc<std::sync::Mutex<crate::sigcache::SignatureCache>>,
+    pub signatures:   Arc<std::sync::Mutex<crate::sigcache::SignatureCache>>,
+    /// Abort handles for in-flight SSE upstream forwarders. Graceful shutdown
+    /// aborts these after a short grace period so a single Ctrl+C drains
+    /// within a bounded time instead of waiting for providers to finish.
+    pub inflight_sse: Arc<InflightSseRegistry>,
 }
 
 impl AppState {
     /// The currently active router.
     pub fn router(&self) -> Arc<Router> { self.router.read().unwrap().clone() }
+}
+
+/// Registry of abort handles for in-flight SSE upstream forwarders.
+#[derive(Default)]
+pub struct InflightSseRegistry {
+    handles: std::sync::Mutex<Vec<AbortHandle>>,
+}
+
+impl InflightSseRegistry {
+    /// Track a forwarder so shutdown can abort it.
+    pub fn register(&self, handle: AbortHandle) { self.handles.lock().unwrap().push(handle); }
+
+    /// Forget a forwarder once it has finished on its own.
+    pub fn unregister(&self, handle: &AbortHandle) {
+        self.handles
+            .lock()
+            .unwrap()
+            .retain(|h| h.id() != handle.id());
+    }
+
+    /// Abort every tracked forwarder, returning how many were aborted.
+    pub fn abort_all(&self) -> usize {
+        let handles = std::mem::take(&mut *self.handles.lock().unwrap());
+        let n = handles.len();
+        for handle in handles {
+            handle.abort();
+        }
+        n
+    }
+}
+
+/// Wraps the channel receiver feeding axum's SSE body. When the body is
+/// dropped (client disconnected, or the response finished) it flags the
+/// forwarder so the upstream stream is cancelled even while it is idle
+/// between chunks.
+struct ClientGoneStream {
+    inner:       ReceiverStream<Result<axum::body::Bytes, axum::Error>>,
+    client_gone: tokio::sync::watch::Sender<bool>,
+}
+
+impl Drop for ClientGoneStream {
+    fn drop(&mut self) { let _ = self.client_gone.send(true); }
+}
+
+impl Stream for ClientGoneStream {
+    type Item = Result<axum::body::Bytes, axum::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Pin::new(&mut self.inner).poll_next(cx)
+    }
 }
 
 #[derive(Clone)]
@@ -1292,43 +1348,66 @@ fn stream_response(
     request_id: &str,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, axum::Error>>(64);
+    let (client_gone_tx, client_gone_rx) = tokio::sync::watch::channel(false);
     let buffer = Arc::new(Mutex::new(Vec::new()));
     let request_id = request_id.to_string();
 
     tracing::info!(request_id, upstream = %deployment.id, "forwarding SSE upstream");
-    tokio::spawn(async move {
+    let reg_state = state.clone();
+    let task = tokio::spawn(async move {
         const BUF_CAP: usize = 1 << 23; // 8 MiB tail cap
         let capture_cap = state.config.capture_stream_cap_bytes.max(1);
+        let mut gone = client_gone_rx;
         let mut stream = response.bytes_stream();
         let mut complete = false;
+        let mut client_gone = false;
         let mut full_capture: Vec<u8> = Vec::new();
         let mut capture_truncated = false;
-        while let Some(chunk) = stream.next().await {
-            match chunk {
-                Ok(bytes) => {
-                    if tx.send(Ok(bytes.clone())).await.is_err() {
-                        tracing::debug!("client dropped stream; cancelling upstream");
-                        break;
-                    }
-                    {
-                        let mut buf = buffer.lock().await;
-                        push_capped_tail(&mut buf, &bytes, BUF_CAP);
-                    }
-                    if state.config.capture_full_stream {
-                        capture_truncated |=
-                            push_full_capture(&mut full_capture, &bytes, capture_cap);
-                    }
-                },
-                Err(e) => {
-                    let _ = tx
-                        .send(Err(axum::Error::new(format!("upstream stream error: {e}"))))
-                        .await;
-                    complete = true;
+        loop {
+            tokio::select! {
+                biased;
+                // Client disconnect (body stream dropped) cancels upstream even
+                // while it is idle between chunks.
+                _ = gone.changed() => {
+                    tracing::debug!("client dropped stream; cancelling upstream");
+                    // Drop the upstream stream now, not at scope end, so the
+                    // provider sees the connection close promptly even while
+                    // local token/log work below still runs.
+                    drop(stream);
+                    client_gone = true;
                     break;
-                },
+                }
+                chunk = stream.next() => {
+                    let Some(chunk) = chunk else { break };
+                    match chunk {
+                        Ok(bytes) => {
+                            if tx.send(Ok(bytes.clone())).await.is_err() {
+                                tracing::debug!("client dropped stream; cancelling upstream");
+                                drop(stream);
+                                client_gone = true;
+                                break;
+                            }
+                            {
+                                let mut buf = buffer.lock().await;
+                                push_capped_tail(&mut buf, &bytes, BUF_CAP);
+                            }
+                            if state.config.capture_full_stream {
+                                capture_truncated |=
+                                    push_full_capture(&mut full_capture, &bytes, capture_cap);
+                            }
+                        },
+                        Err(e) => {
+                            let _ = tx
+                                .send(Err(axum::Error::new(format!("upstream stream error: {e}"))))
+                                .await;
+                            complete = true;
+                            break;
+                        },
+                    }
+                }
             }
         }
-        if !complete {
+        if !complete && !client_gone {
             let _ = tx
                 .send(Ok(axum::body::Bytes::from_static(b"data: [DONE]\n\n")))
                 .await;
@@ -1397,7 +1476,19 @@ fn stream_response(
         );
     });
 
-    let stream = ReceiverStream::new(rx);
+    // Track the forwarder so graceful shutdown can abort it after a grace
+    // period; forget it once it finishes on its own.
+    let handle = task.abort_handle();
+    reg_state.inflight_sse.register(handle.clone());
+    tokio::spawn(async move {
+        let _ = task.await;
+        reg_state.inflight_sse.unregister(&handle);
+    });
+
+    let stream = Box::pin(ClientGoneStream {
+        inner:       ReceiverStream::new(rx),
+        client_gone: client_gone_tx,
+    });
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/event-stream")
@@ -1671,6 +1762,52 @@ pub async fn chat_completions(
 #[cfg(test)]
 mod tests {
     use {super::*, crate::router::cooldown_until};
+
+    #[tokio::test]
+    async fn inflight_registry_aborts_tracked_tasks() {
+        let registry = InflightSseRegistry::default();
+        let task = tokio::spawn(std::future::pending::<()>());
+        let handle = task.abort_handle();
+        registry.register(handle.clone());
+        assert_eq!(registry.abort_all(), 1);
+        assert!(task.await.is_err(), "task should be aborted");
+    }
+
+    #[tokio::test]
+    async fn inflight_registry_unregister_stops_tracking() {
+        let registry = InflightSseRegistry::default();
+        let task = tokio::spawn(std::future::pending::<()>());
+        let handle = task.abort_handle();
+        registry.register(handle.clone());
+        registry.unregister(&handle);
+        assert_eq!(
+            registry.abort_all(),
+            0,
+            "unregistered task must not be aborted"
+        );
+        handle.abort();
+        let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn graceful_shutdown_aborts_idle_forwarder() {
+        // A forwarder that never finishes on its own (idle upstream) must be
+        // cancelled by the shutdown abort path.
+        let registry = InflightSseRegistry::default();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let task = tokio::spawn({
+            let release = release.clone();
+            async move {
+                release.notified().await;
+            }
+        });
+        registry.register(task.abort_handle());
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(registry.abort_all(), 1);
+        let result = task.await;
+        assert!(result.is_err(), "task should be aborted after grace period");
+    }
 
     #[test]
     fn estimate_counts_prompt_and_reserve() {
