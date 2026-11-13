@@ -58,6 +58,16 @@ pub struct Config {
     /// the admin endpoints are disabled (404).
     #[serde(default)]
     pub admin_token:                  Option<String>,
+    /// When true, tee the entire upstream SSE stream into memory (bounded by
+    /// `capture_stream_cap_bytes`) for debugging; when false, only the capped
+    /// tail is kept for usage/signature recovery.
+    #[serde(default)]
+    pub capture_full_stream:          bool,
+    /// Cap (bytes) on the full-stream capture buffer when
+    /// `capture_full_stream` is on; further bytes are dropped and the capture
+    /// is flagged truncated.
+    #[serde(default = "default_capture_stream_cap_bytes")]
+    pub capture_stream_cap_bytes:     usize,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
@@ -167,6 +177,11 @@ fn default_limits_persist_interval_secs() -> u64 { 5 }
 fn default_long_limit_min_secs() -> u64 { 600 }
 
 fn default_probe_interval_secs() -> u64 { 300 }
+
+/// Default cap for the full-stream capture buffer (8 MiB).
+pub const DEFAULT_CAPTURE_STREAM_CAP_BYTES: usize = 1 << 23;
+
+fn default_capture_stream_cap_bytes() -> usize { DEFAULT_CAPTURE_STREAM_CAP_BYTES }
 
 impl ModelConfig {
     /// Combined list of models served by this endpoint.

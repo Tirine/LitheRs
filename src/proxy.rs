@@ -1205,6 +1205,27 @@ fn extract_function_name(s: &str) -> Option<String> {
     None
 }
 
+/// Append bytes keeping only the most recent `cap` bytes (sliding tail).
+fn push_capped_tail(buf: &mut Vec<u8>, bytes: &[u8], cap: usize) {
+    if buf.len() + bytes.len() > cap {
+        let drop = buf.len() + bytes.len() - cap;
+        buf.drain(0..drop);
+    }
+    buf.extend_from_slice(bytes);
+}
+
+/// Append bytes to a bounded full-capture buffer. Once `cap` is reached,
+/// further bytes are dropped and the returned flag stays true (truncated).
+fn push_full_capture(buf: &mut Vec<u8>, bytes: &[u8], cap: usize) -> bool {
+    if buf.len() >= cap {
+        return true;
+    }
+    let room = cap - buf.len();
+    let take = room.min(bytes.len());
+    buf.extend_from_slice(&bytes[..take]);
+    bytes.len() > take
+}
+
 /// Forward an upstream byte stream to the client as SSE. Tee bytes into a
 /// bounded buffer so token usage can be recovered from the final chunk.
 fn stream_response(
@@ -1221,8 +1242,12 @@ fn stream_response(
 
     tracing::info!(request_id, upstream = %deployment.id, "forwarding SSE upstream");
     tokio::spawn(async move {
+        const BUF_CAP: usize = 1 << 23; // 8 MiB tail cap
+        let capture_cap = state.config.capture_stream_cap_bytes.max(1);
         let mut stream = response.bytes_stream();
         let mut complete = false;
+        let mut full_capture: Vec<u8> = Vec::new();
+        let mut capture_truncated = false;
         while let Some(chunk) = stream.next().await {
             match chunk {
                 Ok(bytes) => {
@@ -1232,13 +1257,11 @@ fn stream_response(
                     }
                     {
                         let mut buf = buffer.lock().await;
-                        // Keep only the tail: usage lives in the final chunk.
-                        const BUF_CAP: usize = 1 << 23; // 8 MiB
-                        if buf.len() + bytes.len() > BUF_CAP {
-                            let drop = buf.len() + bytes.len() - BUF_CAP;
-                            buf.drain(0..drop);
-                        }
-                        buf.extend_from_slice(&bytes);
+                        push_capped_tail(&mut buf, &bytes, BUF_CAP);
+                    }
+                    if state.config.capture_full_stream {
+                        capture_truncated |=
+                            push_full_capture(&mut full_capture, &bytes, capture_cap);
                     }
                 },
                 Err(e) => {
@@ -1299,6 +1322,17 @@ fn stream_response(
             captured,
             "stream response summary"
         );
+        if state.config.capture_full_stream {
+            let capture_text = String::from_utf8_lossy(&full_capture).into_owned();
+            tracing::debug!(
+                request_id,
+                upstream = %deployment.id,
+                capture_len = capture_text.len(),
+                capture_truncated,
+                capture = %capture_text,
+                "stream full capture"
+            );
+        }
         tracing::debug!(
             request_id,
             upstream = %deployment.id,
@@ -2097,5 +2131,40 @@ mod tests {
         // No parsed value -> base only.
         let eff = cooldown_until(Duration::from_secs(30), None, max_wait, now);
         assert!(eff >= now + Duration::from_secs(30));
+    }
+
+    #[test]
+    fn capped_tail_keeps_only_newest_bytes() {
+        let mut buf = Vec::new();
+        for i in 0..10u8 {
+            push_capped_tail(&mut buf, &[i; 100], 256);
+        }
+        assert_eq!(buf.len(), 256);
+        assert_eq!(*buf.first().unwrap(), 7); // oldest surviving chunk
+        assert_eq!(*buf.last().unwrap(), 9);
+    }
+
+    #[test]
+    fn full_capture_no_truncation_within_cap() {
+        let mut buf = Vec::new();
+        let mut truncated = false;
+        truncated |= push_full_capture(&mut buf, b"ab", 8);
+        truncated |= push_full_capture(&mut buf, b"cdef", 8);
+        assert!(!truncated);
+        assert_eq!(buf, b"abcdef");
+    }
+
+    #[test]
+    fn full_capture_stops_at_cap_and_flags_truncation() {
+        let cap = 250usize;
+        let mut buf = Vec::new();
+        let mut truncated = false;
+        for i in 0..5u8 {
+            truncated |= push_full_capture(&mut buf, &[i; 100], cap);
+        }
+        assert_eq!(buf.len(), cap);
+        assert!(truncated);
+        assert_eq!(*buf.first().unwrap(), 0);
+        assert_eq!(*buf.last().unwrap(), 2);
     }
 }

@@ -334,6 +334,8 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         long_limit_min_secs: 600,
         probe_interval_secs: 300,
         admin_token: None,
+        capture_full_stream: false,
+        capture_stream_cap_bytes: 8 << 20,
         models,
         extra: HashMap::new(),
     }
@@ -1035,6 +1037,8 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         long_limit_min_secs:          600,
         probe_interval_secs:          300,
         admin_token:                  None,
+        capture_full_stream:          false,
+        capture_stream_cap_bytes:     8 << 20,
         models:                       vec![model(
             "m",
             &format!("http://127.0.0.1:{p1}/v1"),

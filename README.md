@@ -180,6 +180,13 @@ Top-level settings:
 - `probe_interval_secs` (default 300): cap (seconds) on a single wait caused
   by a long-window block; the deployment is re-evaluated (probed) after each
   interval.
+- `capture_full_stream` (default false): when true, tee the entire upstream
+  SSE stream into memory (bounded by `capture_stream_cap_bytes`) and log it at
+  DEBUG as `stream full capture`, for debugging. When false, only the capped
+  tail is kept for usage/signature recovery. Startup-only (not hot-reloaded).
+- `capture_stream_cap_bytes` (default 8388608 / 8 MiB): cap (bytes) on the
+  full-stream capture buffer; further bytes are dropped and the capture is
+  logged with `capture_truncated = true`.
 - `admin_token`: optional bearer token protecting `GET /v1/admin/status` and
   `GET /v1/admin/signatures` (`Authorization: Bearer <token>`). When unset,
   the admin endpoints are disabled (404). The status endpoint reports per
@@ -207,9 +214,7 @@ cargo clippy --all-targets
 cargo fmt --check
 ```
 
-Works with any OpenAI-compatible upstream (including the local
-[DiffusionGemma adapter](./diffusion_gemma_openai_adapter.py) — note that the
-Python adapter is a separate tool and is being moved out of this repo).
+Works with any OpenAI-compatible upstream.
 
 ## Design notes
 

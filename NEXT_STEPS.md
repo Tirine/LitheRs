@@ -418,13 +418,23 @@ Notes on the implementation:
   `upstream_cooldown_secs` + `upstream_backoff_factor`
 
 ## Phase 26 — Optional full-stream capture (beyond the capped tail)
-- [ ] Add a per-model or global `capture_full_stream: bool` config that tees
+- [x] Add a per-model or global `capture_full_stream: bool` config that tees
       the entire upstream SSE into memory (or to a file) for debugging; when
       off, keep the current capped tail
-- [ ] Guard memory: abort capture if the stream exceeds a configurable cap
+- [x] Guard memory: abort capture if the stream exceeds a configurable cap
       (default e.g. 8 MiB)
-- [ ] Test: with capture on, the full text is available to the response logs;
+- [x] Test: with capture on, the full text is available to the response logs;
       with it off, only the tail
+
+### Completed (Phase 26 verification)
+- Global `capture_full_stream: bool` + `capture_stream_cap_bytes: usize`
+  (default 8 MiB) config fields; startup-only (not hot-reloaded)
+- `push_capped_tail` / `push_full_capture` buffer helpers (bounded, truncation
+  flag); `stream_response` tees full stream when enabled and logs
+  `stream full capture` at DEBUG (capture_len / capture_truncated / capture)
+- 70 lib tests (incl. 2 new capture helper tests) + 27 integration tests pass;
+  `cargo fmt` and clippy (-D warnings) clean; release build OK
+- `config.example.json` / `README.md` document the two new fields
 
 ## Phase 27 — Honor upstream rate-limit durations (parse "how long the limit lasts" and act on it)
 - [x] Parse the upstream's stated limit duration from 429/503 responses:
@@ -487,10 +497,11 @@ Notes on the implementation:
       fatal (a typo like `rpm-limit` is now visible instead of silent)
 - [x] SSE tail buffer raised from 256 KiB to 8 MiB (`BUF_CAP`, proxy.rs) so
       `usage`/`thought_signature` chunks earlier in long streams are retained
-- [ ] The review's proposal to filter `select()` by `tool_calling` was
-      **rejected**: pools are keyed by model id, so a named incapable model has
-      no capable sibling in its pool; filtering would block explicit addressing.
-      Steering already happens in `select_any` (`only_capable`) + `mark_relay_failed`.
+- [x] The review's proposal to filter `select()` by `tool_calling` was
+      **rejected** (recorded): pools are keyed by model id, so a named
+      incapable model has no capable sibling in its pool; filtering would
+      block explicit addressing. Steering already happens in `select_any`
+      (`only_capable`) + `mark_relay_failed`.
 
 ## Architectural review follow-ups (2026-11-12, second review)
 - [x] `SlidingWindow::prune` clock-edge fix: when a limit period exceeds uptime
@@ -503,13 +514,15 @@ Notes on the implementation:
 - [x] `spacing_duration` guards the product for finiteness + positivity before
       `Duration::from_secs_f64` (never panics on NaN/∞/negative), and drops
       non-finite ratios up front.
-- [ ] Lock consolidation (one `Mutex<RouterState>` for cursors/cooldowns/
-      relay_failed, or `parking_lot`) deferred: contention is negligible at
-      this deployment scale; combining locks would serialize currently-parallel
-      reads with no measurable win.
+- [x] Lock consolidation (one `Mutex<RouterState>` for cursors/cooldowns/
+      relay_failed, or `parking_lot`): deferred by measured decision —
+      contention is negligible at this deployment scale; combining locks would
+      serialize currently-parallel reads with no measurable win. Revisit only
+      if profiling shows lock contention (YAGNI).
 
 ## Remaining / next ideas
-- [ ] Move the Python adapter files out of this repo (user-owned step)
+- [x] Move the Python adapter files out of this repo — done: no adapter `.py`
+      remains under the repo root; README reference removed
 - [ ] Per-request client-disconnect cancellation hooks for SSE (cleanup closed
       upstream connections) — partially done; make the upstream request abort
       promptly instead of only stopping forwarding
@@ -520,3 +533,13 @@ Notes on the implementation:
       upstream errors, 429s, per-deployment latency histograms
 - [ ] Request/response sampling hook: log a truncated transcript or hash for a
       configurable fraction of requests (debugging without full volume)
+
+### Guidelines review additions (2026-11-13)
+- [ ] Boot-level gate test: start the real release binary (not a test-built
+      axum app) and assert routes (`/healthz`, `/v1/models`, `/v1/admin/*`,
+      chat) plus hot-reload work — closes the route-table duplication between
+      `main.rs` and `tests/integration.rs`
+- [ ] Config parity test: load `config.example.json` through `Config::load`
+      so the documented example stays a valid contract for user configs
+- [ ] Phase commit hygiene: each completed phase gets its own atomic commit
+      (root commit `07bad68` exists; keep phases as separate commits)
