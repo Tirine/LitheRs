@@ -489,6 +489,69 @@ Notes on the implementation:
   `probe_interval_secs` fields parse fine. `config.example.json` / `README.md`
   updated
 
+## Phase 29 — Optional non-blocking 429 + Retry-After mode
+- [ ] Add optional config `non_blocking_429: bool` (default false). When
+      false, current behavior unchanged: blocked requests wait (dynamically
+      slept) until the earliest projected clear or `max_wait_secs`
+- [ ] When true, `acquire_model`'s `RouteError::Blocked { retry_at, .. }`
+      arm returns 429 immediately instead of sleeping, with
+      `Retry-After: <seconds>` = `retry_at - now` (capped at
+      `max_wait_secs`); probe-capped long-window blocks return the probe
+      interval. A deployment available now still proceeds normally
+- [ ] Also emit `Retry-After` on the existing deadline-expiry 429 path
+      (currently sets no header)
+- [ ] Document key `non_blocking_429` in `config.example.json` / `README.md`
+- [ ] Unit tests: blocked-with-future-clear returns 429 + `Retry-After`;
+      short window vs probe-capped long window; available-now bypass
+- [ ] Integration test: fill all limits, assert immediate 429 with header,
+      no wait
+
+## Phase 30 — SSE client-disconnect cancellation (prompt upstream abort)
+- [ ] Detect client-gone (`tx.send` Err) in `stream_response` and drop the
+      upstream `bytes_stream` future immediately (not at scope end), closing
+      the upstream connection promptly
+- [ ] Long-term: run the upstream request as its own task with a cancellation
+      handle (watch/Notify channel, or request abort handle); signal on
+      client-gone so the provider sees a closed connection even while local
+      parse/log work runs
+- [ ] Test: simulate client drop mid-stream and assert upstream body future is
+      dropped (e.g. via a mock that observes connection close / no further
+      reads)
+
+## Phase 31 — Request/response sampling hook
+- [ ] Add optional config `sample_every_n: u32` (default 0 = off) or
+      `sample_rate: f64`; deterministic counter-based sampling (no entropy)
+- [ ] When a request is sampled, log a truncated transcript (reuse
+      `push_capped_tail`, e.g. 4–8 KiB) plus a hash of the full request body
+      and response, at DEBUG; non-sampled requests keep normal summaries
+- [ ] Document in `config.example.json` / `README.md`
+- [ ] Unit tests: counter modulo sampling; sampled vs non-sampled log shape;
+      hash present; cap/truncation honored
+
+## Phase 32 — Admin dashboard (minimal static HTML behind admin_token)
+- [ ] Serve a single static HTML page (embedded in the binary) at
+      `GET /v1/admin/` behind `admin_token`, fetching `/v1/admin/status` +
+      `/v1/admin/signatures` via fetch and rendering deployments, window
+      usage, cooldowns, counters
+- [ ] No new data plumbing; document route in README
+
+## Phase 33 — Hot-reload extended to top-level config fields
+- [ ] On reload, swap the full `state.config` (currently only the active
+      router is swapped; `listen_addr`, timeouts, cooldowns, `admin_token`,
+      capture_* stay startup-only)
+- [ ] Keep `listen_addr` startup-only (socket already bound) and decide which
+      fields are safe to hot-swap (timeouts, cooldowns, `admin_token`,
+      capture_*); document the split
+- [ ] Test: change `max_wait_secs`/`admin_token`/capture fields via reload and
+      assert new behavior without restart
+
+## Phase 34 — Optional retry jitter flag
+- [ ] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic
+      backoff unchanged); when set, add bounded jitter in [0, value] to the
+      computed cooldown
+- [ ] Document in `config.example.json` / `README.md`; unit tests for jitter
+      bounds and deterministic default
+
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`
       has placeholders; stray `examples_cfgcheck.rs` removed
@@ -523,16 +586,10 @@ Notes on the implementation:
 ## Remaining / next ideas
 - [x] Move the Python adapter files out of this repo — done: no adapter `.py`
       remains under the repo root; README reference removed
-- [ ] Per-request client-disconnect cancellation hooks for SSE (cleanup closed
-      upstream connections) — partially done; make the upstream request abort
-      promptly instead of only stopping forwarding
 - [ ] Per-API-key rate limiting or auth layer
-- [ ] Optional non-blocking mode: return `429` + `Retry-After` instead of
-      holding the request
 - [ ] Prometheus metrics endpoint (`/metrics`): counters for requests, tokens,
-      upstream errors, 429s, per-deployment latency histograms
-- [ ] Request/response sampling hook: log a truncated transcript or hash for a
-      configurable fraction of requests (debugging without full volume)
+      upstream errors, 429s, per-deployment latency histograms — lower priority
+      than Phases 29–34
 
 ### Guidelines review additions (2026-11-13)
 - [ ] Boot-level gate test: start the real release binary (not a test-built
