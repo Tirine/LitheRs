@@ -76,6 +76,12 @@ pub struct Config {
     /// is flagged truncated.
     #[serde(default = "default_capture_stream_cap_bytes")]
     pub capture_stream_cap_bytes:     usize,
+    /// Optional: sample every Nth request for detailed logging. 0 disables.
+    #[serde(default)]
+    pub sample_every_n:               u32,
+    /// Optional: sample requests with this probability (0.0–1.0). 0.0 disables.
+    #[serde(default)]
+    pub sample_rate:                  f64,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).

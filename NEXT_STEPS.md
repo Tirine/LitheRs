@@ -547,14 +547,37 @@ Notes on the implementation:
   tests pass, release build OK.
 
 ## Phase 31 — Request/response sampling hook
-- [ ] Add optional config `sample_every_n: u32` (default 0 = off) or
+- [x] Add optional config `sample_every_n: u32` (default 0 = off) or
       `sample_rate: f64`; deterministic counter-based sampling (no entropy)
-- [ ] When a request is sampled, log a truncated transcript (reuse
+- [x] When a request is sampled, log a truncated transcript (reuse
       `push_capped_tail`, e.g. 4–8 KiB) plus a hash of the full request body
       and response, at DEBUG; non-sampled requests keep normal summaries
-- [ ] Document in `config.example.json` / `README.md`
-- [ ] Unit tests: counter modulo sampling; sampled vs non-sampled log shape;
+- [x] Document in `config.example.json` / `README.md`
+- [x] Unit tests: counter modulo sampling; sampled vs non-sampled log shape;
       hash present; cap/truncation honored
+
+### Completed — Phase 31 (request/response sampling hook)
+- Deterministic, entropy-free sampling: `should_sample` uses
+  `sample_every_n` (counter modulo, takes precedence) or a `DefaultHasher`
+  draw over the request counter compared to `sample_rate`; no `rand`
+  dependency introduced
+- Sampled requests log a truncated transcript via `push_capped_tail`
+  (`SAMPLE_TRANSCRIPT_CAP` = 8 KiB) plus an FNV-free `DefaultHasher` digest of
+  the full request body and canonical response payload at DEBUG; non-sampled
+  requests keep normal summaries
+- Streaming responses prefer the full `capture_full_stream` capture when
+  enabled, else the capped SSE tail; the `sampled` flag threads through
+  `chat_completions` → `send_once` → `stream_response`
+- Fixed a latent bug in `push_capped_tail`: a single chunk ≥ cap hitting an
+  empty buffer previously panicked on `drain(0..drop)`; it now keeps the
+  newest cap bytes
+- Tests: `should_sample_counter_modulo_is_exact`,
+  `should_sample_rate_is_bounded_deterministic_and_deferred_to_every_n`,
+  `hash_bytes_is_stable_and_sensitive`,
+  `sample_transcript_caps_and_flags_truncation`,
+  `capped_tail_keeps_only_newest_bytes`
+- Gates: fmt clean; clippy `-D warnings` clean; 84 lib + 29 integration
+  tests pass; release build OK
 
 ## Phase 32 — Admin dashboard (minimal static HTML behind admin_token)
 - [ ] Serve a single static HTML page (embedded in the binary) at

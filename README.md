@@ -197,6 +197,12 @@ Top-level settings:
 - `capture_stream_cap_bytes` (default 8388608 / 8 MiB): cap (bytes) on the
   full-stream capture buffer; further bytes are dropped and the capture is
   logged with `capture_truncated = true`.
+- `sample_every_n` (default 0): optional: sample every Nth request for
+  detailed logging. 0 disables. Takes precedence over `sample_rate`.
+- `sample_rate` (default 0.0): optional: sample requests with this probability
+  (0.0–1.0). 0.0 disables. Sampling is deterministic (hash of the request
+  counter), not random, so it reproduces for the same counter and needs no
+  entropy source.
 - `admin_token`: optional bearer token protecting `GET /v1/admin/status` and
   `GET /v1/admin/signatures` (`Authorization: Bearer <token>`). When unset,
   the admin endpoints are disabled (404). The status endpoint reports per

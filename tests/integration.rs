@@ -341,6 +341,8 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         admin_token: None,
         capture_full_stream: false,
         capture_stream_cap_bytes: 8 << 20,
+        sample_every_n: 0,
+        sample_rate: 0.0,
         models,
         extra: HashMap::new(),
     }
@@ -1055,6 +1057,8 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         shutdown_grace_secs:          5,
         admin_token:                  None,
         capture_full_stream:          false,
+        sample_every_n:               0,
+        sample_rate:                  0.0,
         capture_stream_cap_bytes:     8 << 20,
         models:                       vec![model(
             "m",

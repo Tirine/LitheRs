@@ -13,7 +13,8 @@ use {
     futures::{Stream, StreamExt},
     serde_json::{Value, json},
     std::{
-        collections::HashMap,
+        collections::{HashMap, hash_map::DefaultHasher},
+        hash::{Hash, Hasher},
         pin::Pin,
         sync::{
             Arc,
@@ -479,6 +480,7 @@ async fn send_once(
     start: Instant,
     request_id: &str,
     inject_thinking: bool,
+    sampled: bool,
 ) -> UpstreamOutcome {
     let mut upstream_body = body.clone();
     upstream_body["model"] = Value::String(deployment.upstream_model.clone());
@@ -619,6 +621,7 @@ async fn send_once(
             estimated_tokens,
             start,
             request_id,
+            sampled,
         ));
     }
 
@@ -738,6 +741,14 @@ async fn send_once(
         "upstream full response"
     );
 
+    if sampled {
+        log_sampled_transcript(
+            request_id,
+            Some(&deployment.id),
+            &serde_json::to_vec(&payload).unwrap_or_default(),
+        );
+    }
+
     UpstreamOutcome::Done((status, Json(payload)).into_response())
 }
 
@@ -750,6 +761,7 @@ struct CompletionCtx<'a> {
     request_id:       &'a str,
     reselect:         ReselectCtx<'a>,
     probe_waited:     bool,
+    sampled:          bool,
 }
 
 async fn forward_completion(
@@ -775,6 +787,7 @@ async fn forward_completion(
             ctx.start,
             ctx.request_id,
             inject_thinking,
+            ctx.sampled,
         )
         .await
         {
@@ -1318,6 +1331,12 @@ fn extract_function_name(s: &str) -> Option<String> {
 
 /// Append bytes keeping only the most recent `cap` bytes (sliding tail).
 fn push_capped_tail(buf: &mut Vec<u8>, bytes: &[u8], cap: usize) {
+    if bytes.len() >= cap {
+        // A single chunk at/over cap: keep only its newest `cap` bytes.
+        buf.clear();
+        buf.extend_from_slice(&bytes[bytes.len() - cap..]);
+        return;
+    }
     if buf.len() + bytes.len() > cap {
         let drop = buf.len() + bytes.len() - cap;
         buf.drain(0..drop);
@@ -1346,6 +1365,7 @@ fn stream_response(
     estimated_tokens: u64,
     start: Instant,
     request_id: &str,
+    sampled: bool,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<axum::body::Bytes, axum::Error>>(64);
     let (client_gone_tx, client_gone_rx) = tokio::sync::watch::channel(false);
@@ -1416,6 +1436,16 @@ fn stream_response(
 
         let buf = buffer.lock().await;
         let text = String::from_utf8_lossy(&buf).into_owned();
+        if sampled {
+            // Prefer the full capture when available; otherwise the capped
+            // tail.
+            let sample_bytes = if state.config.capture_full_stream && !full_capture.is_empty() {
+                full_capture.as_slice()
+            } else {
+                text.as_bytes()
+            };
+            log_sampled_transcript(&request_id, Some(&deployment.id), sample_bytes);
+        }
         let tokens_opt = parse_usage_from_sse(&text);
         let tokens = tokens_opt.unwrap_or(estimated_tokens);
         state
@@ -1679,6 +1709,60 @@ fn validate_chat_request(body: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Cap (bytes) on the truncated request/response transcript logged for a
+/// sampled request.
+const SAMPLE_TRANSCRIPT_CAP: usize = 8192;
+
+/// Decide whether a request is sampled for detailed logging. Counter-based
+/// when `every_n > 0` (takes precedence); otherwise a deterministic
+/// pseudo-random draw derived from the counter is compared to `rate`, so
+/// sampling needs no entropy source and reproduces for the same counter.
+fn should_sample(counter: u64, every_n: u32, rate: f64) -> bool {
+    if every_n > 0 {
+        return counter.is_multiple_of(every_n as u64);
+    }
+    if rate > 0.0 {
+        let mut h = DefaultHasher::new();
+        counter.hash(&mut h);
+        let frac = (h.finish() >> 11) as f64 / (1u64 << 53) as f64;
+        return frac < rate;
+    }
+    false
+}
+
+/// Stable (in-process) hash of arbitrary bytes, used to correlate a sampled
+/// request with its response.
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+/// Cap `bytes` to the sample-transcript cap, keeping the newest bytes.
+/// Returns the transcript and whether truncation occurred.
+fn sample_transcript(bytes: &[u8]) -> (Vec<u8>, bool) {
+    let mut transcript = Vec::new();
+    push_capped_tail(&mut transcript, bytes, SAMPLE_TRANSCRIPT_CAP);
+    let truncated = transcript.len() < bytes.len();
+    (transcript, truncated)
+}
+
+/// Log a sampled request/response body: canonical bytes hashed and transcript
+/// truncated to `SAMPLE_TRANSCRIPT_CAP`. DEBUG level, only when `sampled`.
+fn log_sampled_transcript(request_id: &str, upstream: Option<&str>, bytes: &[u8]) {
+    let hash = hash_bytes(bytes);
+    let (transcript, truncated) = sample_transcript(bytes);
+    tracing::debug!(
+        request_id,
+        upstream,
+        hash,
+        transcript_len = transcript.len(),
+        truncated,
+        transcript = %String::from_utf8_lossy(&transcript),
+        "sampled transcript"
+    );
+}
+
 pub async fn chat_completions(
     State(state): State<SharedState>,
     Json(body): Json<Value>,
@@ -1711,6 +1795,21 @@ pub async fn chat_completions(
     };
 
     let estimated_tokens = estimate_tokens(&body);
+    // Sampling: deterministic, counter-based (no entropy). Counter-based
+    // `sample_every_n` takes precedence over `sample_rate`.
+    let sampled = should_sample(
+        REQ_COUNTER.load(Ordering::Relaxed),
+        state.0.config.sample_every_n,
+        state.0.config.sample_rate,
+    );
+    if sampled {
+        log_sampled_transcript(
+            &request_id,
+            None,
+            &serde_json::to_vec(&body).unwrap_or_default(),
+        );
+    }
+
     // Steer tool requests away from Gemini only when the relay cannot repair
     // them: an echoed function call with no stored/inline thought signature
     // AND no fallback signature configured for the deployment.
@@ -1732,6 +1831,7 @@ pub async fn chat_completions(
         model = ?model,
         mix = routed_model.is_none(),
         tokens = estimated_tokens,
+        sampled,
         "handling chat completion request"
     );
     let start = Instant::now();
@@ -1754,6 +1854,7 @@ pub async fn chat_completions(
                 only_capable,
             },
             probe_waited,
+            sampled,
         },
     )
     .await
@@ -1807,6 +1908,59 @@ mod tests {
         assert_eq!(registry.abort_all(), 1);
         let result = task.await;
         assert!(result.is_err(), "task should be aborted after grace period");
+    }
+
+    #[test]
+    fn should_sample_counter_modulo_is_exact() {
+        assert!(!should_sample(0, 0, 0.0), "both disabled -> never sample");
+        assert!(should_sample(0, 3, 0.0));
+        assert!(!should_sample(1, 3, 0.0));
+        assert!(!should_sample(2, 3, 0.0));
+        assert!(should_sample(3, 3, 0.0));
+        assert!(!should_sample(10, 3, 0.0));
+        assert!(should_sample(30, 3, 0.0));
+    }
+
+    #[test]
+    fn should_sample_rate_is_bounded_deterministic_and_deferred_to_every_n() {
+        for c in 0..64u64 {
+            // Rate bounds: non-positive never, >=1 always.
+            assert!(!should_sample(c, 0, 0.0));
+            assert!(!should_sample(c, 0, -0.5));
+            assert!(should_sample(c, 0, 1.0));
+            assert!(should_sample(c, 0, 2.0));
+            // Deterministic: same inputs, same decision.
+            assert_eq!(should_sample(c, 0, 0.5), should_sample(c, 0, 0.5));
+            // every_n takes precedence over a nonzero rate.
+            assert_eq!(should_sample(c, 4, 1.0), c % 4 == 0);
+        }
+        // A 50% rate samples some but not all counters.
+        let sampled: Vec<u64> = (0..64u64).filter(|&c| should_sample(c, 0, 0.5)).collect();
+        assert!(!sampled.is_empty());
+        assert!(sampled.len() < 64);
+    }
+
+    #[test]
+    fn hash_bytes_is_stable_and_sensitive() {
+        assert_eq!(hash_bytes(b"abc"), hash_bytes(b"abc"));
+        assert_ne!(hash_bytes(b"abc"), hash_bytes(b"abd"));
+        assert_ne!(hash_bytes(b""), hash_bytes(b"a"));
+        assert_eq!(hash_bytes(&[1, 2, 3]), hash_bytes(&[1, 2, 3]));
+    }
+
+    #[test]
+    fn sample_transcript_caps_and_flags_truncation() {
+        let small = b"{\"model\":\"m\"}";
+        let (t, truncated) = sample_transcript(small);
+        assert!(!truncated);
+        assert_eq!(t, small);
+
+        let big = vec![b'x'; SAMPLE_TRANSCRIPT_CAP * 4];
+        let (t, truncated) = sample_transcript(&big);
+        assert!(truncated);
+        assert!(t.len() <= SAMPLE_TRANSCRIPT_CAP);
+        // Newest bytes survive (tail kept).
+        assert_eq!(t, big[big.len() - t.len()..]);
     }
 
     #[test]

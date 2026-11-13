@@ -40,6 +40,12 @@
   // Cap (bytes) on the full-stream capture buffer when capture_full_stream is
   // on. Further bytes are dropped and the capture is flagged truncated.
   "capture_stream_cap_bytes": 8388608,
+  // Optional: sample every Nth request for detailed logging. 0 disables.
+  // Takes precedence over sample_rate.
+  "sample_every_n": 0,
+  // Optional: sample requests with this probability (0.0–1.0). 0.0 disables.
+  // Deterministic (hash of the request counter), not random.
+  "sample_rate": 0.0,
   "models": [
     {
       "id": "inceptionlabs",
