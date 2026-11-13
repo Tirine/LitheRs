@@ -1,0 +1,522 @@
+# NEXT_STEPS — LitheRs (Rust LLM proxy)
+
+Status as of the current session. Check boxes as they are cleared.
+
+## Phase 1 — Scaffolding & config
+- [x] `cargo init` at repo root; `.gitignore` for `target/`
+- [x] Add dependencies (tokio, axum, reqwest, serde, serde_json, futures,
+      tokio-stream, tracing, tracing-subscriber, anyhow)
+- [x] Config types (serde) + load/validate from JSON (at least one upstream)
+- [x] Logging setup + `GET /healthz` skeleton
+
+## Phase 2 — Rate limiter core
+- [x] Sliding-window RPM/TPM limiter per model
+- [x] Unit tests: window sliding, pruning, capacity checks, blocked-until
+
+## Phase 3 — Selection/cycling
+- [x] Model registry + select least-loaded among limited; unlimited fallback tier
+- [x] Earliest-reset computation when no capacity
+- [x] Unit tests: priority, fallback, tie-break, blocked result
+
+## Phase 4 — Non-streaming forwarding
+- [x] `POST /v1/chat/completions` (non-streaming): select, forward, map response,
+      charge usage
+- [x] Dynamic sleep + retry loop when all models blocked (bounded by
+      `max_wait_secs`, then 429)
+- [x] Integration tests with an in-process mock upstream
+- [x] Live smoke test against mock upstreams (cycling + fallback + dynamic sleep)
+
+## Phase 5 — Streaming (SSE)
+- [x] `stream: true` passthrough, chunked forwarding
+- [x] Usage recovery from final SSE chunk for TPM accounting
+- [x] Error mapping; client-disconnect cancels upstream stream
+- [x] Integration test for SSE passthrough
+
+## Phase 6 — Endpoints & hardening
+- [x] `GET /v1/models`
+- [x] OpenAI-compatible error JSON; graceful shutdown (ctrl-C / SIGTERM)
+- [x] README
+- [x] `NEXT_STEPS.md` (this file) with checkbox task list
+- [x] rustfmt (nightly) clean; clippy clean; full test suite green
+
+## Phase 7 — Configurable per-period rate limits (RPT/TPT)
+- [x] Refactor RPM/TPM into generic `{value, time}` rate limits (RPT = requests
+      per time, TPT = tokens per time)
+- [x] Each limit gets its own sliding window; availability requires all limits to
+      have headroom
+- [x] Keep `rpm_limit`/`tpm_limit` as 60.0s convenience fields
+- [x] Add `rpd_limit`/`tpd_limit` (86400.0s per-day) fields
+- [x] Add arbitrary `request_limits`/`token_limits` arrays
+- [x] Unit tests for RPD (24h) windows and combined limits (worst-case retry)
+- [x] Update config.example.json, README, and integration tests to the new schema
+- [x] Restructure `models` to endpoint entries each carrying `upstream_models`
+      (per-model id + limits); routing pools form on the inner model id
+
+## Phase 8 — Mix mode (`model: "any"`)
+- [x] `Router::select_any`: cycle across all deployments of all models using the
+      same least-loaded + round-robin selection, unlimited fallback, and
+      blocked/retry logic
+- [x] `chat_completions` treats missing or `"any"` model as mix mode
+- [x] Unit tests (any-mode cycling, unlimited fallback) and integration tests
+      (any-mode cycling across models, fallback)
+- [x] Test: limited model preferred for its full allowance, then unlimited until
+      the window clears, then limited preferred again
+- [x] README documents mix mode; config unchanged (client sends `"any"`)
+
+## Phase 9 — Tool-calling routing & thought_signature relay
+- [x] Per-model `tool_calling` flag (default true); Gemini flagged false
+- [x] Relay: capture Gemini `thought_signature`s (streaming + non-streaming)
+      keyed by tool-call id; re-inject into echoed function calls
+- [x] Refined steering: Gemini stays eligible for tool requests; divert to
+      tool-capable backends only when an echoed call lacks a stored/inline
+      signature (i.e. the relay cannot repair it)
+- [x] Unit + integration tests (fresh tool request -> Gemini; echo with stored
+      signature -> Gemini + injection; missing signature -> capable backend)
+- [x] Signature injected at both tool-call item and `function` level (Gemini's
+      OpenAI wrapper field path not fully documented); live re-verification
+      pending daily-quota reset (~12h)
+- [x] Docs updated; config.json flags Gemini models; removed deprecated
+      `gemini-2.5-flash-lite` (404 "no longer available")
+- [ ] Re-verify live Gemini tool echo once free-tier quota resets
+
+## Phase 10 — Failure logging
+- [x] Warn logs: upstream connection failure, non-success upstream status
+      (streaming and non-streaming, with status + error message), and the
+      all-models-blocked wait deadline (429)
+
+## Phase 11 — Observability logs
+- [x] Per-request correlation id attached to every log line via a `request`
+      tracing span
+- [x] Routing decision logs: selected deployment + reason
+      (`headroom` / `unlimited_fallback`) and mode (`pool` / `mix`)
+- [x] Rate-limit hit detail: per-deployment `used/max over window (clears in
+      Ns)` at the moment a limit is hit
+- [x] Sleep path: `all models blocked; sleeping` duration, wake + re-select,
+      and deadline expiry (429)
+- [x] Upstream round-trip: status, TTFB, total latency, body size, tokens, and
+      `token_source` (`usage` vs `estimate`) for non-streaming requests
+- [x] Stream completion: total latency, tokens, `token_source`, and captured
+      thought-signature count
+- [x] Tool-capability steering flags (`has_tool_calls`,
+      `missing_echo_signatures`) and relay injection/capture counts
+- [x] Verified live against a local mock upstream: limited→unlimited fallback
+      and sleep→429 paths log correctly
+
+## Phase 12 — Relay-failure exclusion decay
+- [x] Currently a relay-failed deployment is excluded from tool-capable steering
+      for the process lifetime; make the exclusion decay after a configurable
+      `relay_failed_ttl_secs` (default e.g. 300s) so a Gemini that recovers
+      is tried again without a restart
+- [x] Store the failure timestamp per relay-failed deployment; check lazily on
+      selection and treat it as eligible again once the TTL has elapsed
+- [x] Add the config field + default; update config.example.json and README
+- [x] Unit test: mark failed → excluded → TTL elapses → eligible again
+- [x] Integration test: tool-400 marks relay-failed, next request skips it,
+      then after TTL it is selected again
+
+## Phase 13 — Per-model thought levels (tomorrow, once we can test properly)
+- [x] Add a per-model `reasoning_effort` config field
+      (`upstream_models[*].reasoning_effort`: `minimal` | `low` | `medium` |
+      `high` | `xhigh` | unset) with validation
+- [x] Inject `reasoning_effort` into the upstream chat-completions body when
+      set; leave the body untouched when unset
+- [x] Define precedence when the client request already carries a thinking
+      parameter vs. the per-model config value
+      (client wins: `thinkingConfig` / `reasoning_effort` /
+      `internal_reasoning` suppress injection; injected as OpenAI-standard
+      `reasoning_effort`; drop-on-failure: a 400/422 from the upstream retries
+      once without the injected parameter)
+- [x] Live-test each model's reasoning effort once free-tier quota resets:
+      verify the parameter is accepted, changes behavior, and causes no `400`
+      (2026-11-13 00:02 live log, old shape): the original `thinkingConfig`
+      shape was rejected by every Gemini model via the OpenAI-compat endpoint
+      with 400 "Unknown name thinkingConfig: Cannot find field" (3.1-lite ×1,
+      3.5-lite ×3, 4-hydrogen ×2, 3.8 ×1, 3.6 ×1); drop-on-failure retry
+      recovered all. Docs show Gemini's OpenAI-compat endpoint wants
+      `reasoning_effort` instead (maps to native thinking_level), so the
+      implementation and config were switched to that.
+      (2026-11-13 00:08 live log, new shape): **verified** — 35 injections of
+      `reasoning_effort` upstream (16× high, 20× medium, seen in the bodies),
+      across mercury-3, gemini-4-hydrogen, 3.8, 3.6, 3.5-lite, 3.1-lite.
+      Zero `400`s, zero injected-request failures (drop-on-failure never
+      triggered), 24/24 completed requests 200; remaining WARNs were quota
+      429/503, all recovered.)
+- [x] Decide whether the effort control is Gemini-specific or should be sent to
+      any backend that accepts it
+      (sent to all backends; upstreams that reject it get the drop-on-failure
+      retry)
+
+## Phase 14 — Upstream-error fallback
+- [x] On upstream `429` / `404` / `5xx` / connection failure (and `400` when
+      the request carries tool calls), cooldown the deployment
+      (`upstream_cooldown_secs`, default 30) and re-select another deployment
+      until success or the wait deadline
+- [x] Cooldown state lives in the router; cooled-down deployments are skipped
+      by both `select` and `select_any`
+- [x] Streaming errors now log the upstream error body (message + size)
+- [x] Tests: router cooldown-skip unit test; integration test proving 429 →
+      fallback → healthy deployment, plus cooldown persistence across requests
+- [x] Verified live with a flaky mock: 429 → cooldown → re-selected unlimited
+      → 200; second request skips the cooled-down deployment
+
+## Phase 15 — Sticky relay-failure exclusion
+- [x] A `400` on a tool request marks that deployment relay-failed
+      (`Router::mark_relay_failed`); it is then excluded from tool-capable
+      steering for the process lifetime, so unrepairable echoes stop being
+      retried against it (no more 30s oscillation)
+- [x] Streaming and non-streaming upstream errors now log the raw first 160
+      bytes of the error body (`raw_snippet`) in addition to the parsed message
+- [x] Tests: router unit for sticky exclusion; integration test proving a tool
+      echo hits the failing deployment once, then always the healthy one
+- [x] Verified live with a tool-400 mock: first echo gets 400 → fallback; next
+      echoes skip it entirely (`capable=1`)
+
+## Phase 16 — Inter-call spacing (load balancing)
+- [x] Add per-model `spacing_ratio` config: sleep between calls as a fraction of
+      the model's tightest request-limit period (e.g. rpm 10 → 6s period; ratio
+      0.5 → 3s per call); unset/0 disables; validated finite and non-negative
+- [x] Compute the spacing at deployment build time (`Deployment::spacing`) from
+      request limits only; token-only limits yield no spacing
+- [x] `acquire_model` sleeps the spacing after selecting a deployment (pool and
+      mix modes), with a debug log
+- [x] Tests: router unit for period derivation (single limit, min period wins,
+      token-only, None/0); integration test asserting a 200ms spacing is
+      observable in the round-trip
+- [x] config.example.json + README updated
+
+## Phase 17 — Tool-calling repair (function-name match + fallback signature)
+- [x] Research Google's thought-signature contract: Gemini 3/4 requires a
+      `thought_signature` on the first functionCall part of each step in the
+      current turn; validation walks back to the most recent User text message,
+      so echoed tool calls must carry the signature back
+- [x] Root cause confirmed from logs: the client rewrites call ids
+      (`default_api:bash` vs Gemini's `call_...`), so id-keyed cache lookups
+      miss and Gemini 400s on echoes; commonly, unrepairable echoes got steered
+      away or retried pointlessly
+- [x] Store captured signatures keyed by **function name** (in addition to call
+      id) so echoed calls with rewritten ids can still be repaired
+- [x] Inject stored signatures by id first, then by function name
+- [x] When no stored signature exists, inject a fallback `thought_signature`
+      (configurable per model; unset uses Google's documented
+      `skip_thought_signature_validator`, `""` disables) so Gemini never 400s
+      on missing signatures
+- [x] Steering now diverts tool requests away from Gemini only when a deployed
+      fallback signature exists AND the echo is missing a stored/inline
+      signature (i.e. genuinely unrepairable)
+- [x] Unit tests: function-name matching, fallback injection, no-overwrite of
+      existing signatures, no-fallback leaves unknown calls untouched
+- [x] Integration test: a Gemini-like upstream that 400s without a signature
+      accepts an echo after fallback injection
+- [x] **Fixes from 2026-11-12 live log analysis (first round):**
+      - `call_has_usable_signature` no longer trusts client-supplied inline
+        `thought_signature` values (minted by the client's own tool, not
+        Gemini) — only signatures the relay itself captured count as usable
+      - `inject_thought_signatures` now always overwrites any existing inline
+        signature with the stored (id or function-name match) or fallback
+        value, instead of skipping calls that already carry a signature
+      - This explains the remaining live 400s: requests like `6af6119c-8`
+        showed `missing_echo_signatures=true` yet `fallback_injected=0` because
+        the client's junk inline signatures were being trusted; Gemini then
+        rejected the first such call (e.g. position 5 / position 104)
+- [x] **Fixes from 2026-11-12 live log analysis (second round):**
+      - A stored-signature replay still 400'd ("missing at position 3 / 104")
+        even after the overwrite-always change
+      - Added a debug dump of the full upstream tool-request body
+        (`upstream tool request body`) so the exact request shape is visible
+        on the next debug run
+      - **Hypothesis:** the client also expresses tool calls as `content`
+        array parts typed `function_call`, which the old code never patched or
+        detected (position 3 / 104 counts those parts). Injection and
+        `missing_echo_signatures` / `has_tool_calls` now cover both the legacy
+        `tool_calls` array and `content` function_call parts
+      - Signatures are now written in three places to cover whichever mapping
+        the OpenAI-compat gateway reads: `tool_calls[i].thought_signature`,
+        `tool_calls[i].function.thought_signature`, and
+        `tool_calls[i].extra_content.google.thought_signature` (the nesting
+        Gemini itself uses in responses)
+- [x] Live re-verification against real Gemini once free-tier quota resets
+      (user-run): echo flow, rewritten-id calls, content-part function calls,
+      and parallel calls (the second-round changes above should be verified as
+      the fix)
+      (2026-11-13 00:02 live log, new binary: 10 tool-calling requests with
+      missing echo signatures → fallback thought-signatures injected →
+      forwarded to live Gemini (4-hydrogen, 3.8, 3.5-lite, 3.1-lite) and
+      mercury; 10/10 completed 200 with tool_calls in responses; 0 ERROR; the
+      only upstream failures were quota 429s, recovered by cooldown+reselect.
+      No signature-related 400s. Verified.)
+
+## Phase 18 — Response logging (full at DEBUG, summary at INFO)
+- [x] Non-streaming: INFO `upstream response summary` (status, total_ms, tokens,
+      finish_reason, tool_calls); DEBUG `upstream full response` (entire JSON
+      body)
+- [x] Streaming: INFO `stream response summary` (total_ms, tokens,
+      token_source, captured sigs); DEBUG `stream response SSE tail` (captured
+      SSE buffer, capped at 256 KiB)
+- [x] Level-gating is inherent: INFO lines always show; DEBUG lines only when
+      `RUST_LOG` includes `lithe_proxy=debug`
+
+## Phase 19 — Fixed inter-call sleep (per-model)
+- [x] Add per-model `sleep_between_calls_secs` config: a constant sleep between
+      calls to that model, independent of any rate limit. Unlike
+      `spacing_ratio` it applies even when the model has no RPM/TPM limits
+      (e.g. mercury-3, where the user wants pacing without adding a limit)
+- [x] Validate finite non-negative; unset/0 disables
+- [x] Wire into `Deployment` alongside `spacing` (`spacing_ratio`-derived);
+      when both are set, apply the larger of the two, otherwise whichever is
+      configured
+- [x] `acquire_model` sleeps the effective spacing after selection (debug log),
+      same as today's `spacing_ratio` path
+- [x] Tests: unit for derivation/precedence (fixed only, ratio only, both);
+      integration test asserting a 200ms fixed sleep is observable on an
+      unlimited deployment with no limits
+- [x] config.example.json + README updated
+
+## Phase 20 — Rate-limit state persistence across restarts
+- [x] Today a restart resets all sliding windows, so the proxy can exceed an
+      upstream limit immediately after restart. Persist per-deployment window
+      state (start + tokens/requests consumed) on a short interval
+- [x] On start, restore windows whose start is still inside the window period
+      (discard stale ones)
+- [x] Test: write window, simulate restart, verify the limiter still blocks
+      until the original clear time
+
+Notes on the implementation:
+- Events now carry epoch-millis timestamps internally (the public limiter API
+  still speaks `Instant`); a single process clock frame anchors conversions, so
+  windows persist exactly across restarts regardless of uptime — including
+  daily RPD windows.
+- `limits_state_path` (optional) enables persistence; `limits_persist_interval_secs`
+  (default 5) controls write cadence. Final state is flushed on graceful shutdown.
+- Persisted snapshots are restored at startup before serving; stale events
+  (older than the window) are discarded by the limiter's restore logic.
+
+## Phase 21 — Thought-signature cache persistence
+- [x] Currently signatures live only in memory, so a restart loses them and
+      Gemini tool echoes 400 until re-captured. Persist the cache (e.g. append
+      to `signature_cache.json` after capture, load at startup, bounded
+      4096-entry LRU instead of clear-all)
+- [x] Upsert on capture; never write fallback/dummy values
+- [x] Combined with Phase 12 (relay-failure decay): a restart should not
+      resurrect a permanently relay-failed deployment
+- [x] Test: capture → state file written; new process loads it and repairs an
+      echo without a live Gemini call
+
+Notes on the implementation:
+- New `src/sigcache.rs`: bounded LRU `SignatureCache` (default 4096 entries),
+  `Deref`/`DerefMut` to the underlying map so read call sites stayed
+  unchanged; re-inserting a key refreshes recency; the oldest entry is evicted
+  at capacity.
+- `src/persist.rs` gained `write_signatures`/`load_signatures`/`spawn_signature_writer`
+  (atomic temp-file + rename, same shape as limiter persistence).
+- `src/main.rs` restores the cache from `signatures_state_path` (if set) at
+  startup, spawns a periodic writer on the same interval as limiter state, and
+  flushes on graceful shutdown. Config field: `signatures_state_path`.
+- Unit tests cover eviction-at-capacity, recency refresh, and snapshot/restore
+  roundtrip (including the capacity bound on restore); an integration test
+  roundtrips a cache through disk.
+
+## Phase 22 — OpenAI-compat request validation
+- [x] Validate inbound `/v1/chat/completions` bodies before proxying: `model`
+      string, `messages` array non-empty, per-message `role` allowed, `stream`
+      bool, `tools` array shapes
+- [x] Return OpenAI-style `400` with a `code`/`message`/`type` payload instead
+      of forwarding malformed bodies to an upstream
+- [x] Tests for each rejected shape; existing happy-path tests unchanged
+
+Notes on the implementation:
+- `validate_chat_request` in `src/proxy.rs` runs before routing. It checks:
+  `model` non-empty string; `messages` non-empty array with allowed roles
+  (`system`/`user`/`assistant`/`tool`/`developer`) and string/array/null
+  content; `stream` boolean; `tools` array of `function` objects with a
+  non-empty `function.name`; `tool_choice` (`auto`/`none`/`required` or a
+  function object); numeric types for `max_tokens`, `max_completion_tokens`,
+  `n`, `seed`, `temperature`, `top_p`, penalties; `stop` string/array; and
+  `response_format`/`stream_options` objects. Values are otherwise forwarded
+  unaltered.
+- Invalid bodies return `400` with an OpenAI-style
+  `error.message/type=invalid_request_error/param/code` payload (previously
+  malformed bodies were forwarded upstream).
+- Tests: unit coverage for accepted + rejected shapes (validation unit tests),
+  plus an integration test asserting `400` + `invalid_request_error` and that
+  valid bodies still route.
+
+## Phase 23 — Hot-reload config (no restart)
+- [x] Watch the config file by mtime (poll every 2s; no new crate) and
+      re-parse on change
+- [x] `Router::from_config` rebuilds pools/limiters from the new config
+      (add/remove deployments, update limits, spacing, fallback signature,
+      tool_calling, reasoning effort); rate-limit windows are carried over by
+      deployment key (`limiter_snapshot` → `restore_limiter_snapshots`)
+- [x] The active router lives behind `Arc<RwLock<Arc<Router>>>` and is swapped
+      atomically; each request clones the router Arc once at start, so
+      in-flight requests are never dropped. The limiter persist writer reads
+      the current router each tick
+- [x] Reload result logged (`models=N`); a failed parse logs an error and the
+      previous router keeps serving
+- [x] Integration test `hot_reload_adds_model_and_rejects_invalid_config`
+      (new model appears without restart; invalid edit keeps old config
+      serving); verified live: rewrote config at runtime, `/v1/models` gained
+      the new model, invalid JSON kept the previous set
+
+### Completed (Phase 23 verification)
+- 67 lib tests + 24 integration tests pass; `cargo fmt` + clippy clean;
+  release build OK
+- Live smoke: started release binary on a temp config, rewrote the file to add
+  a model → `config reloaded; swapped active router models=3` and the model
+  appeared; broke the file → `config reload rejected; keeping previous config`
+  and models unchanged. README documents the reload behavior
+- Note: top-level settings (`max_wait_secs`, cooldowns) are startup-only;
+  only the model router is hot-swappable
+
+## Phase 24 — Admin/status endpoint
+- [x] `GET /v1/admin/status`: per-deployment current window usage
+      (used/max per limit, seconds until clear), cooldown-until, relay-failed
+      status, spacing config, latest request count / tokens
+- [x] `GET /v1/admin/signatures`: thought-signature cache size + recent
+      captures (debug aid; no signature contents or masked)
+- [x] Require an admin token (config `admin_token`), return 401 without it
+- [x] Tests: status reflects a recorded request + limit usage; 401 without
+      token
+
+### Completed (Phase 24 verification)
+- New config field `admin_token` (`Option<String>`); when unset the admin
+  endpoints return 404 (disabled). Auth checks `Authorization: Bearer <token>`
+- `Deployment` gains cumulative `requests_served` / `tokens_served` atomic
+  counters (bumped in `select`/`select_any`/`record_tokens`)
+- Limiter exposes `WindowStatus` (pub) + `window_summary`; Deployment wrapper
+  `window_summary`; Router accessors `deployments`, `cooldown_until`,
+  `relay_failed_until` (TTL-aware)
+- Status payload per deployment: key, model, upstream, base_url, unlimited,
+  tool_calling, spacing_secs, reasoning_effort, requests/tokens_served,
+  limits_requests/limits_tokens, cooldown_until_secs, relay_failed_until_secs,
+  windows[] (kind/used/max/period_secs/clears_in_secs)
+- Signatures payload: size, capacity, up to 5 most-recent masked keys
+  (`****…abcd`)
+- 67 lib tests + 27 integration tests pass (3 new admin tests); clippy
+  `-D warnings` clean; release build OK
+
+## Phase 25 — Exponential backoff for repeated upstream failures
+- [x] Track consecutive failures per deployment (`router::failures`) and scale
+      the cooldown by `upstream_backoff_factor` (default 2.0, configurable;
+      ≤ 1.0 disables escalation), capped at `max_wait_secs`; `record_success`
+      resets on a successful response. First failure stays at the configured
+      base
+- [x] When every deployment is in cooldown, `select`/`select_any` block until
+      the earliest cooldown end (`earliest_cooldown_end`) instead of a fixed
+      1s backoff, so escalating cooldowns actually space retries
+- [x] Upstream-stated reset (Phase 27) still composes: the larger of the
+      escalated base and the parsed reset wins, never exceeding the cap
+- [x] Unit tests: `backoff_escalates_caps_and_resets_on_success`,
+      `earliest_cooldown_end_uses_min_across_pool`; integration test
+      `exponential_backoff_spaces_retries_and_recovers` (flaky 429 upstream:
+      attempts land at ~0s/1s/3s, then success)
+
+### Completed (Phase 25 verification)
+- 67 lib tests + 23 integration tests pass; `cargo fmt` and clippy clean;
+  release build OK
+- `config.example.json` / `config.json` / `README.md` document
+  `upstream_cooldown_secs` + `upstream_backoff_factor`
+
+## Phase 26 — Optional full-stream capture (beyond the capped tail)
+- [ ] Add a per-model or global `capture_full_stream: bool` config that tees
+      the entire upstream SSE into memory (or to a file) for debugging; when
+      off, keep the current capped tail
+- [ ] Guard memory: abort capture if the stream exceeds a configurable cap
+      (default e.g. 8 MiB)
+- [ ] Test: with capture on, the full text is available to the response logs;
+      with it off, only the tail
+
+## Phase 27 — Honor upstream rate-limit durations (parse "how long the limit lasts" and act on it)
+- [x] Parse the upstream's stated limit duration from 429/503 responses:
+      the `Retry-After` header (integer/fractional seconds or HTTP-date) and
+      provider reset fields (`x-ratelimit-reset`, `ratelimit-reset`,
+      `x-ratelimit-reset-seconds` epoch headers; `retry_after`/`reset`/
+      `retryAfter` numeric body fields). Gemini's free-tier quota prose (no
+      structured field) is not parsed
+- [x] Use the parsed duration as that deployment's cooldown instead of the
+      fixed `upstream_cooldown_secs`: floor at the configured base, cap at
+      `max_wait_secs`; the warn log emits `source = retry-after | header-reset
+      | body-reset | fallback`
+- [x] Fall back to `upstream_cooldown_secs` when nothing parseable is present.
+      Composing with Phase 25 exponential backoff is pending Phase 25 (use the
+      larger of the two, never exceeding the cap)
+- [x] Unit tests: `limit_reset_time_*` (integer/fractional seconds, HTTP-date,
+      epoch header, body field, malformed → `None`) and `cooldown_until_*`
+      (floor/cap). A 90s end-to-end re-selection wait is impractical; the wait
+      math is covered at unit level (integration timing is racy on the
+      max_wait window)
+
+## Phase 28 — Probe-cap long-window blocks (re-check every N minutes instead of trusting a far-future clear)
+- [x] Add configurable fields: `long_limit_min_secs` (default 600: a
+      `RateLimit` with `time` above this is "long"; e.g. RPD/day, monthly) and
+      `probe_interval_secs` (default 300): the cap applied to a single wait
+      caused by a long-window block
+- [x] Limiter: `scan`/`availability` report whether the blocking window is a
+      long-period one (`Availability::BlockedUntil { retry_at, long }`); added
+      `clear_long_windows(threshold)` to drop events of windows with period >
+      threshold
+- [x] Router: `select`/`select_any` propagate the long flag in
+      `RouteError::Blocked { retry_at, probe }`; short-window blocks keep exact
+      earliest-clear behavior
+- [x] Proxy `acquire_model`: when `probe` is set, cap `sleep_for` at
+      `probe_interval_secs` (still respecting the `max_wait_secs` deadline) and
+      re-evaluate after each sleep; after a capped wait it sends a probe to the
+      earliest-clearing long-blocked deployment (`router::probe_candidate`). A
+      successful probe clears the long window (`Deployment::clear_long_limits`);
+      a 429 falls through the normal cooldown/reselect path
+- [x] Unit tests: `block_reports_long_flag_for_windows_above_threshold`,
+      `clear_long_windows_drops_only_long_windows`, and router
+      `blocked_reports_probe_when_long_window_blocks`
+- [x] Integration test `long_limit_block_is_probe_capped_and_recovers_on_success`:
+      fill a 86400s window, assert the wait is probe-capped (≤ probe interval),
+      the probe succeeds, and an immediate follow-up request no longer blocks
+
+### Completed (Phase 27 + 28 verification)
+- 65 lib tests + 22 integration tests pass; `cargo fmt` and
+  `cargo clippy --all-targets -- -D warnings` clean; release build OK
+- Smoke-run the release binary against the live `config.json` (JSONC): config
+  loaded, listening, graceful SIGINT shutdown — new `long_limit_min_secs` /
+  `probe_interval_secs` fields parse fine. `config.example.json` / `README.md`
+  updated
+
+## Review follow-ups (2026-11-12 code review verdict)
+- [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`
+      has placeholders; stray `examples_cfgcheck.rs` removed
+- [x] Unknown config keys: `Config`/`ModelConfig`/`UpstreamModel` flatten unknown
+      keys into `extra` and log them at INFO with their path at load; never
+      fatal (a typo like `rpm-limit` is now visible instead of silent)
+- [x] SSE tail buffer raised from 256 KiB to 8 MiB (`BUF_CAP`, proxy.rs) so
+      `usage`/`thought_signature` chunks earlier in long streams are retained
+- [ ] The review's proposal to filter `select()` by `tool_calling` was
+      **rejected**: pools are keyed by model id, so a named incapable model has
+      no capable sibling in its pool; filtering would block explicit addressing.
+      Steering already happens in `select_any` (`only_capable`) + `mark_relay_failed`.
+
+## Architectural review follow-ups (2026-11-12, second review)
+- [x] `SlidingWindow::prune` clock-edge fix: when a limit period exceeds uptime
+      (e.g. RPD right after boot), `checked_sub` is None and prune now keeps all
+      events instead of cutting at a fresh `now` (which could silently drop the
+      window). New unit test `prune_keeps_events_when_period_exceeds_uptime`.
+- [x] `Deployment` now precomputes `key` (`base_url::upstream_model`) at build
+      time; `deployment_key()` per-lookup String allocations removed from
+      `select`/`select_any`/`cooldown`/`mark_relay_failed`.
+- [x] `spacing_duration` guards the product for finiteness + positivity before
+      `Duration::from_secs_f64` (never panics on NaN/∞/negative), and drops
+      non-finite ratios up front.
+- [ ] Lock consolidation (one `Mutex<RouterState>` for cursors/cooldowns/
+      relay_failed, or `parking_lot`) deferred: contention is negligible at
+      this deployment scale; combining locks would serialize currently-parallel
+      reads with no measurable win.
+
+## Remaining / next ideas
+- [ ] Move the Python adapter files out of this repo (user-owned step)
+- [ ] Per-request client-disconnect cancellation hooks for SSE (cleanup closed
+      upstream connections) — partially done; make the upstream request abort
+      promptly instead of only stopping forwarding
+- [ ] Per-API-key rate limiting or auth layer
+- [ ] Optional non-blocking mode: return `429` + `Retry-After` instead of
+      holding the request
+- [ ] Prometheus metrics endpoint (`/metrics`): counters for requests, tokens,
+      upstream errors, 429s, per-deployment latency histograms
+- [ ] Request/response sampling hook: log a truncated transcript or hash for a
+      configurable fraction of requests (debugging without full volume)

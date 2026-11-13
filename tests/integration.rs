@@ -1,0 +1,1595 @@
+use {
+    axum::{
+        Json,
+        Router as AxumRouter,
+        body::Body,
+        extract::State,
+        http::StatusCode,
+        response::{IntoResponse, Response},
+        routing::post,
+    },
+    futures::StreamExt,
+    lithe_proxy::{
+        config::{Config, ModelConfig, UpstreamModel},
+        limiter::RateLimit,
+        proxy::{
+            AppState,
+            SharedState,
+            admin_signatures,
+            admin_status,
+            chat_completions,
+            healthz,
+            list_models,
+        },
+        router::Router,
+    },
+    serde_json::{Value, json},
+    std::{
+        collections::HashMap,
+        fs,
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, SystemTime},
+    },
+    tokio::sync::Mutex,
+};
+
+/// A toy OpenAI-compatible upstream. Reports which port served the request by
+/// embedding it in the response; counts requests; supports stream mode.
+#[derive(Clone)]
+struct MockUpstream {
+    port: u16,
+    hits: Arc<AtomicUsize>,
+}
+
+async fn mock_chat(State(mock): State<MockUpstream>, Json(body): Json<Value>) -> Response {
+    mock.hits.fetch_add(1, Ordering::SeqCst);
+    let streaming = body
+        .get("stream")
+        .and_then(|s| s.as_bool())
+        .unwrap_or(false);
+
+    if streaming {
+        let chunks: Vec<Result<bytes::Bytes, std::convert::Infallible>> = vec![
+            Ok(bytes::Bytes::from_static(
+                b"data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+            )),
+            Ok(bytes::Bytes::from_static(
+                b"data: {\"id\":\"1\",\"choices\":[],",
+            )),
+            Ok(bytes::Bytes::from_static(
+                b"\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":7}}\n\n",
+            )),
+            Ok(bytes::Bytes::from_static(b"data: [DONE]\n\n")),
+        ];
+        let stream =
+            futures::stream::iter(chunks).map(|c| c.map_err(|_| axum::Error::new("never")));
+        Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from_stream(stream))
+            .unwrap()
+    } else {
+        let payload = json!({
+            "id": "cmpl-1",
+            "object": "chat.completion",
+            "model": "up",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+            "x_upstream": mock.port,
+        });
+        (StatusCode::OK, Json(payload)).into_response()
+    }
+}
+
+async fn start_mock_upstream() -> (u16, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let mock = MockUpstream {
+        port,
+        hits: hits.clone(),
+    };
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(mock_chat))
+        .with_state(mock);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, hits)
+}
+
+/// Records every request body it receives and answers a minimal completion.
+#[derive(Clone)]
+struct RecordingUpstream {
+    bodies: Arc<Mutex<Vec<Value>>>,
+}
+
+async fn recording_chat(
+    State(mock): State<RecordingUpstream>,
+    Json(body): Json<Value>,
+) -> Response {
+    mock.bodies.lock().await.push(body);
+    let payload = json!({
+        "id": "cmpl-r",
+        "object": "chat.completion",
+        "model": "up",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"},
+                     "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+    });
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+async fn start_recording_upstream() -> (u16, Arc<Mutex<Vec<Value>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(recording_chat))
+        .with_state(RecordingUpstream {
+            bodies: bodies.clone(),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, bodies)
+}
+
+/// Rejects the first request that carries an injected `reasoning_effort` with
+/// a 400, then accepts everything. Records bodies and counts hits.
+#[derive(Clone)]
+struct Conditional400Upstream {
+    hits:   Arc<AtomicUsize>,
+    bodies: Arc<Mutex<Vec<Value>>>,
+}
+
+async fn conditional400_chat(
+    State(mock): State<Conditional400Upstream>,
+    Json(body): Json<Value>,
+) -> Response {
+    let n = mock.hits.fetch_add(1, Ordering::SeqCst);
+    mock.bodies.lock().await.push(body.clone());
+    if n == 0 && body.get("reasoning_effort").is_some() {
+        let error = json!({
+            "error": {"message": "bad thinking level", "type": "invalid_request_error"}
+        });
+        return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+    }
+    let payload = json!({
+        "id": "cmpl-r",
+        "object": "chat.completion",
+        "model": "up",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"},
+                     "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+    });
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+async fn start_conditional400_upstream() -> (u16, Arc<AtomicUsize>, Arc<Mutex<Vec<Value>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(conditional400_chat))
+        .with_state(Conditional400Upstream {
+            hits:   hits.clone(),
+            bodies: bodies.clone(),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, hits, bodies)
+}
+
+struct RunningProxy {
+    base: String,
+}
+
+async fn start_proxy(config: Config) -> RunningProxy {
+    let router = Arc::new(Router::from_config(&config));
+    let http = reqwest::Client::builder().build().unwrap();
+    let state = SharedState(Arc::new(AppState {
+        router: Arc::new(std::sync::RwLock::new(router)),
+        http,
+        config,
+        signatures: Arc::new(std::sync::Mutex::new(
+            lithe_proxy::sigcache::SignatureCache::new(),
+        )),
+    }));
+    let app = AxumRouter::new()
+        .route("/healthz", axum::routing::get(healthz))
+        .route("/v1/models", axum::routing::get(list_models))
+        .route("/v1/admin/status", axum::routing::get(admin_status))
+        .route("/v1/admin/signatures", axum::routing::get(admin_signatures))
+        .route("/v1/chat/completions", post(chat_completions))
+        .with_state(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    RunningProxy {
+        base: format!("http://127.0.0.1:{port}"),
+    }
+}
+
+/// Like [`start_proxy`] but also watches `path` for changes and hot-swaps the
+/// active router (config hot-reload).
+async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy {
+    let router = Arc::new(Router::from_config(&config));
+    let http = reqwest::Client::builder().build().unwrap();
+    let state = SharedState(Arc::new(AppState {
+        router: Arc::new(std::sync::RwLock::new(router)),
+        http,
+        config,
+        signatures: Arc::new(std::sync::Mutex::new(
+            lithe_proxy::sigcache::SignatureCache::new(),
+        )),
+    }));
+    lithe_proxy::reload::spawn_config_watcher(state.0.clone(), path, Duration::from_millis(150));
+
+    let app = AxumRouter::new()
+        .route("/healthz", axum::routing::get(healthz))
+        .route("/v1/models", axum::routing::get(list_models))
+        .route("/v1/admin/status", axum::routing::get(admin_status))
+        .route("/v1/admin/signatures", axum::routing::get(admin_signatures))
+        .route("/v1/chat/completions", post(chat_completions))
+        .with_state(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    RunningProxy {
+        base: format!("http://127.0.0.1:{port}"),
+    }
+}
+
+async fn list_model_ids(proxy: &RunningProxy) -> Vec<String> {
+    let resp = reqwest::Client::new()
+        .get(format!("{}/v1/models", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    let v: Value = resp.json().await.unwrap();
+    v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn model(id: &str, base_url: &str, rpm: Option<u32>, tpm: Option<u64>) -> ModelConfig {
+    ModelConfig {
+        id:              format!("endpoint-{id}"),
+        base_url:        base_url.to_string(),
+        api_key:         None,
+        upstream_models: vec![UpstreamModel {
+            id:                         id.to_string(),
+            upstream_model:             None,
+            tool_calling:               None,
+            rpm_limit:                  rpm,
+            tpm_limit:                  tpm,
+            rpd_limit:                  None,
+            tpd_limit:                  None,
+            request_limits:             vec![],
+            token_limits:               vec![],
+            spacing_ratio:              None,
+            sleep_between_calls_secs:   None,
+            reasoning_effort:           None,
+            fallback_thought_signature: None,
+            extra:                      HashMap::new(),
+        }],
+        extra:           HashMap::new(),
+    }
+}
+
+/// Like [`model`] but with a configured per-model reasoning effort.
+fn model_with_effort(id: &str, base_url: &str, effort: &str) -> ModelConfig {
+    ModelConfig {
+        id:              format!("endpoint-{id}"),
+        base_url:        base_url.to_string(),
+        api_key:         None,
+        upstream_models: vec![UpstreamModel {
+            id:                         id.to_string(),
+            upstream_model:             None,
+            tool_calling:               None,
+            rpm_limit:                  Some(10),
+            tpm_limit:                  None,
+            rpd_limit:                  None,
+            tpd_limit:                  None,
+            request_limits:             vec![],
+            token_limits:               vec![],
+            spacing_ratio:              None,
+            sleep_between_calls_secs:   None,
+            reasoning_effort:           Some(effort.to_string()),
+            fallback_thought_signature: None,
+            extra:                      HashMap::new(),
+        }],
+        extra:           HashMap::new(),
+    }
+}
+
+fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
+    Config {
+        listen_addr: "127.0.0.1:0".to_string(),
+        max_wait_secs,
+        upstream_timeout_secs: 10,
+        upstream_cooldown_secs: 2,
+        upstream_backoff_factor: 2.0,
+        relay_failed_ttl_secs: 300,
+        limits_state_path: None,
+        limits_persist_interval_secs: 5,
+        signatures_state_path: None,
+        long_limit_min_secs: 600,
+        probe_interval_secs: 300,
+        admin_token: None,
+        models,
+        extra: HashMap::new(),
+    }
+}
+
+async fn chat(proxy: &RunningProxy, model: &str, streaming: bool) -> (StatusCode, Value) {
+    let body = json!({
+        "model": model,
+        "stream": streaming,
+        "messages": [{"role": "user", "content": "hello"}],
+    });
+    let resp = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status();
+    let text = resp.text().await.unwrap();
+    let value = serde_json::from_str(&text).unwrap_or_else(|_| json!({"raw": text}));
+    (status, value)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_invalid_chat_bodies_with_400() {
+    let (p1, _hits) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{p1}/v1"),
+            Some(10),
+            None,
+        )],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let invalid = json!({"model": "m", "messages": [{"role": "wizard", "content": "hi"}]});
+    let resp = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&invalid)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let value: Value = resp.json().await.unwrap();
+    assert_eq!(value["error"]["type"], "invalid_request_error");
+    assert!(value["error"]["message"].as_str().unwrap().contains("role"));
+
+    // A valid body still routes upstream.
+    let (status, _) = chat(&proxy, "m", false).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn routes_across_two_limited_deployments() {
+    let (p1, hits1) = start_mock_upstream().await;
+    let (p2, hits2) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![
+            model("m", &format!("http://127.0.0.1:{p1}/v1"), Some(10), None),
+            model("m", &format!("http://127.0.0.1:{p2}/v1"), Some(10), None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let (s1, v1) = chat(&proxy, "m", false).await;
+    let (s2, v2) = chat(&proxy, "m", false).await;
+    assert_eq!(s1, StatusCode::OK);
+    assert_eq!(s2, StatusCode::OK);
+    // Load-based cycling: second request must hit the other deployment.
+    assert_ne!(v1["x_upstream"], v2["x_upstream"]);
+    assert_eq!(
+        hits1.load(Ordering::SeqCst) + hits2.load(Ordering::SeqCst),
+        2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn falls_back_to_unlimited_when_limited_deployment_exhausted() {
+    let (p1, _) = start_mock_upstream().await;
+    let (p2, hits2) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![
+            model("m", &format!("http://127.0.0.1:{p1}/v1"), Some(1), None),
+            model("m", &format!("http://127.0.0.1:{p2}/v1"), None, None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    // First request uses the limited deployment.
+    let (s1, v1) = chat(&proxy, "m", false).await;
+    assert_eq!(s1, StatusCode::OK);
+    assert_eq!(v1["x_upstream"], Value::from(p1));
+
+    // Limited slot exhausted; second immediately goes to the unlimited
+    // fallback.
+    let (s2, v2) = chat(&proxy, "m", false).await;
+    assert_eq!(s2, StatusCode::OK);
+    assert_eq!(v2["x_upstream"], Value::from(p2));
+    assert_eq!(hits2.load(Ordering::SeqCst), 1);
+}
+
+/// Build an endpoint whose single model has one request limit `{value, time}`
+/// and an inter-call spacing ratio.
+fn spaced_model(
+    id: &str,
+    base_url: &str,
+    value: u64,
+    time: f64,
+    spacing_ratio: f64,
+) -> ModelConfig {
+    ModelConfig {
+        id:              format!("endpoint-{id}"),
+        base_url:        base_url.to_string(),
+        api_key:         None,
+        upstream_models: vec![UpstreamModel {
+            id:                         id.to_string(),
+            upstream_model:             None,
+            tool_calling:               None,
+            rpm_limit:                  None,
+            tpm_limit:                  None,
+            rpd_limit:                  None,
+            tpd_limit:                  None,
+            request_limits:             vec![RateLimit { value, time }],
+            token_limits:               vec![],
+            spacing_ratio:              Some(spacing_ratio),
+            sleep_between_calls_secs:   None,
+            reasoning_effort:           None,
+            fallback_thought_signature: None,
+            extra:                      HashMap::new(),
+        }],
+        extra:           HashMap::new(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inter_call_spacing_delays_requests_to_the_model() {
+    let (p1, hits1) = start_mock_upstream().await;
+    // 1 request per 1s period × 0.2 ratio → 200ms sleep per call.
+    let cfg = config_with(
+        vec![spaced_model(
+            "m",
+            &format!("http://127.0.0.1:{p1}/v1"),
+            1,
+            1.0,
+            0.2,
+        )],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let started = std::time::Instant::now();
+    let (s, _) = chat(&proxy, "m", false).await;
+    let elapsed = started.elapsed();
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(hits1.load(Ordering::SeqCst), 1);
+    // The 200ms spacing must show up in the round-trip (tolerance below it to
+    // avoid flakiness).
+    assert!(
+        elapsed >= Duration::from_millis(150),
+        "expected spacing delay, elapsed={elapsed:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fixed_sleep_between_calls_on_unlimited_deployment() {
+    let (p1, hits1) = start_mock_upstream().await;
+    // No rate limits at all; a 200ms fixed sleep paces calls regardless.
+    let mut m = model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None);
+    m.upstream_models[0].sleep_between_calls_secs = Some(0.2);
+    let proxy = start_proxy(config_with(vec![m], 5)).await;
+
+    let started = std::time::Instant::now();
+    let (s, _) = chat(&proxy, "m", false).await;
+    let elapsed = started.elapsed();
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(hits1.load(Ordering::SeqCst), 1);
+    assert!(
+        elapsed >= Duration::from_millis(150),
+        "expected fixed sleep delay, elapsed={elapsed:?}"
+    );
+}
+
+/// An upstream that fails with 429 for the first `failures` requests, then
+/// succeeds. Used to exercise the upstream-error fallback.
+#[derive(Clone)]
+struct FlakyUpstream {
+    port:          u16,
+    failures_left: Arc<AtomicUsize>,
+    hits:          Arc<AtomicUsize>,
+}
+
+async fn flaky_chat(State(mock): State<FlakyUpstream>, Json(_body): Json<Value>) -> Response {
+    mock.hits.fetch_add(1, Ordering::SeqCst);
+    if mock.failures_left.fetch_sub(1, Ordering::SeqCst) > 0 {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"error": {"message": "quota exceeded", "type": "rate_limit_error"}})),
+        )
+            .into_response();
+    }
+    let payload = json!({
+        "id": "cmpl-1",
+        "object": "chat.completion",
+        "model": "up",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"},
+                     "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+        "x_upstream": mock.port,
+    });
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+async fn start_flaky_upstream(failures: usize) -> (u16, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let failures_left = Arc::new(AtomicUsize::new(failures));
+    let mock = FlakyUpstream {
+        port,
+        failures_left: failures_left.clone(),
+        hits: hits.clone(),
+    };
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(flaky_chat))
+        .with_state(mock);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, hits, failures_left)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upstream_error_falls_back_to_another_deployment() {
+    let (p_flaky, hits_flaky, left_flaky) = start_flaky_upstream(2).await;
+    let (p_ok, hits_ok) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![
+            model(
+                "m",
+                &format!("http://127.0.0.1:{p_flaky}/v1"),
+                Some(100),
+                None,
+            ),
+            model("m", &format!("http://127.0.0.1:{p_ok}/v1"), None, None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    // First request hits the limited deployment, gets 429, then falls back to
+    // the healthy unlimited one.
+    let (status, value) = chat(&proxy, "m", false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["x_upstream"], Value::from(p_ok));
+    assert_eq!(hits_flaky.load(Ordering::SeqCst), 1);
+    assert_eq!(hits_ok.load(Ordering::SeqCst), 1);
+    assert_eq!(left_flaky.load(Ordering::SeqCst), 1);
+
+    // Second request must also avoid the cooling-down deployment.
+    let (status2, value2) = chat(&proxy, "m", false).await;
+    assert_eq!(status2, StatusCode::OK);
+    assert_eq!(value2["x_upstream"], Value::from(p_ok));
+}
+
+/// An upstream that rejects tool-calling requests with 400 (like Gemini when
+/// a thought_signature is missing), but serves plain requests fine.
+#[derive(Clone)]
+struct Tool400Upstream {
+    port: u16,
+    hits: Arc<AtomicUsize>,
+}
+
+async fn tool400_chat(State(mock): State<Tool400Upstream>, Json(body): Json<Value>) -> Response {
+    mock.hits.fetch_add(1, Ordering::SeqCst);
+    let has_tools = body.get("tools").is_some()
+        || body
+            .get("messages")
+            .and_then(|m| m.as_array())
+            .is_some_and(|msgs| msgs.iter().any(|m| m.get("tool_calls").is_some()));
+    if has_tools {
+        let message = "Function call is missing a thought_signature";
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": {"message": message, "type": "invalid_argument"}})),
+        )
+            .into_response();
+    }
+    let payload = json!({
+        "id": "cmpl-1",
+        "object": "chat.completion",
+        "model": "up",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"},
+                     "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+        "x_upstream": mock.port,
+    });
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+async fn start_tool400_upstream() -> (u16, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let mock = Tool400Upstream {
+        port,
+        hits: hits.clone(),
+    };
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(tool400_chat))
+        .with_state(mock);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, hits)
+}
+
+/// An upstream that mimics Gemini's strict thought-signature validation:
+/// tool echoes are rejected with 400 unless the echoed function call carries
+/// a `thought_signature`.
+#[derive(Clone)]
+struct SigCheckingUpstream {
+    seen: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+async fn sig_checking_chat(
+    State(mock): State<SigCheckingUpstream>,
+    Json(body): Json<Value>,
+) -> Response {
+    mock.seen.lock().unwrap().push(body.clone());
+    let echo_has_sig = body
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .and_then(|msgs| {
+            msgs.iter().find_map(|m| {
+                m.get("tool_calls")
+                    .and_then(|c| c.as_array())
+                    .and_then(|calls| {
+                        calls.iter().find_map(|call| {
+                            call.get("thought_signature")
+                                .and_then(|s| s.as_str())
+                                .or_else(|| {
+                                    call.get("function")
+                                        .and_then(|f| f.get("thought_signature"))
+                                        .and_then(|s| s.as_str())
+                                })
+                        })
+                    })
+            })
+        })
+        .is_some();
+    if echo_has_sig {
+        let payload = json!({
+            "id": "1", "object": "chat.completion", "model": "g",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        });
+        (StatusCode::OK, Json(payload)).into_response()
+    } else {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!([{"error": {"code": 400,
+                "message": "Function call is missing a thought_signature in functionCall parts",
+                "status": "INVALID_ARGUMENT"}}])),
+        )
+            .into_response()
+    }
+}
+
+async fn start_sig_checking_upstream() -> (u16, Arc<std::sync::Mutex<Vec<Value>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mock = SigCheckingUpstream { seen: seen.clone() };
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(sig_checking_chat))
+        .with_state(mock);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, seen)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_echo_with_missing_signature_is_repaired_with_fallback() {
+    // Gemini-like upstream that enforces a thought_signature on echoed calls.
+    let (p_g, seen_g) = start_sig_checking_upstream().await;
+    // Fallback left unset -> built-in skip-validation signature is injected.
+    let gemini = model("g", &format!("http://127.0.0.1:{p_g}/v1"), Some(10), None);
+    let cfg = config_with(vec![gemini], 5);
+    let proxy = start_proxy(cfg).await;
+
+    // Echo a tool call with no thought_signature at all. The relay cannot
+    // find a stored signature, so it injects the fallback; Gemini accepts.
+    let body = json!({
+        "model": "any",
+        "messages": [
+            {"role": "user", "content": "list files"},
+            {"role": "assistant", "content": null, "tool_calls": [
+                {"id": "client_rewritten_1", "type": "function",
+                 "function": {"name": "bash", "arguments": "{\"command\":\"ls\"}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "client_rewritten_1", "content": "a.txt"}
+        ]
+    });
+    let resp = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let seen = seen_g.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let sent = &seen[0];
+    let call = &sent["messages"][1]["tool_calls"][0];
+    let sig = call["function"]["thought_signature"]
+        .as_str()
+        .or_else(|| call["thought_signature"].as_str());
+    assert_eq!(sig, Some("skip_thought_signature_validator"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_400_marks_relay_failed_and_skips_next_time() {
+    let (p_bad, hits_bad) = start_tool400_upstream().await;
+    let (p_ok, hits_ok) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![
+            model(
+                "m",
+                &format!("http://127.0.0.1:{p_bad}/v1"),
+                Some(100),
+                None,
+            ),
+            model("m", &format!("http://127.0.0.1:{p_ok}/v1"), None, None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    // An unrepairable tool echo (no stored thought_signature): `only_capable`
+    // steering is active, so the bad deployment is tried first, 400s, and is
+    // marked relay-failed before falling back.
+    let echo_body = json!({
+        "model": "any",
+        "messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "call_x", "type": "function",
+                 "function": {"name": "bash", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "call_x", "content": "ok"}
+        ],
+    });
+    let client = reqwest::Client::new();
+    let url = format!("{}/v1/chat/completions", proxy.base);
+
+    let resp = client.post(&url).json(&echo_body).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: Value = resp.json().await.unwrap();
+    assert_eq!(v["x_upstream"], Value::from(p_ok));
+    assert_eq!(hits_bad.load(Ordering::SeqCst), 1);
+    assert_eq!(hits_ok.load(Ordering::SeqCst), 1);
+
+    // Second echo: the bad deployment is excluded (sticky), so only the
+    // healthy one is hit again.
+    let resp2 = client.post(&url).json(&echo_body).send().await.unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    assert_eq!(hits_bad.load(Ordering::SeqCst), 1);
+    assert_eq!(hits_ok.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_400_relay_exclusion_decays_after_ttl() {
+    let (p_bad, hits_bad) = start_tool400_upstream().await;
+    let (p_ok, hits_ok) = start_mock_upstream().await;
+    let mut cfg = config_with(
+        vec![
+            model(
+                "m",
+                &format!("http://127.0.0.1:{p_bad}/v1"),
+                Some(100),
+                None,
+            ),
+            model("m", &format!("http://127.0.0.1:{p_ok}/v1"), None, None),
+        ],
+        5,
+    );
+    // Short exclusion window (relay TTL + cooldown both 2s) so the test does
+    // not take 5 minutes.
+    cfg.relay_failed_ttl_secs = 2;
+    let proxy = start_proxy(cfg).await;
+
+    let echo_body = json!({
+        "model": "any",
+        "messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "call_x", "type": "function",
+                 "function": {"name": "bash", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "call_x", "content": "ok"}
+        ],
+    });
+    let client = reqwest::Client::new();
+    let url = format!("{}/v1/chat/completions", proxy.base);
+
+    // First echo: bad tried (400), marked relay-failed, falls back to healthy.
+    let resp = client.post(&url).json(&echo_body).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(hits_bad.load(Ordering::SeqCst), 1);
+    assert_eq!(hits_ok.load(Ordering::SeqCst), 1);
+
+    // Immediately after: bad excluded, only healthy hit.
+    let resp2 = client.post(&url).json(&echo_body).send().await.unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    assert_eq!(hits_bad.load(Ordering::SeqCst), 1);
+    assert_eq!(hits_ok.load(Ordering::SeqCst), 2);
+
+    // After both the relay TTL and cooldown elapse, bad is tried again.
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    let resp3 = client.post(&url).json(&echo_body).send().await.unwrap();
+    assert_eq!(resp3.status(), StatusCode::OK);
+    assert_eq!(hits_bad.load(Ordering::SeqCst), 2);
+    assert_eq!(hits_ok.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn limiter_state_roundtrips_through_disk() {
+    use lithe_proxy::{
+        persist::{load_state, write_state},
+        router::RouteError,
+    };
+
+    let (p1, _hits) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{p1}/v1"),
+            Some(1),
+            None,
+        )],
+        5,
+    );
+    let path = std::env::temp_dir().join(format!("lithe-limits-test-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+
+    // Consume the only RPM slot, then snapshot + write to disk.
+    let router = Arc::new(Router::with_relay_failed_ttl(
+        &cfg.models,
+        std::time::Duration::from_secs(300),
+    ));
+    router
+        .select("m", std::time::Instant::now(), 0)
+        .await
+        .unwrap();
+    let snapshots = router.limiter_snapshot();
+    assert_eq!(snapshots.len(), 1);
+    assert!(!snapshots[0].1.request_windows[0].events.is_empty());
+    write_state(&path, &snapshots).unwrap();
+
+    // Load from disk and restore into a fresh router: the consumed slot must
+    // still block selection.
+    let loaded = load_state(&path).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].0, snapshots[0].0);
+    let router2 = Arc::new(Router::with_relay_failed_ttl(
+        &cfg.models,
+        std::time::Duration::from_secs(300),
+    ));
+    router2.restore_limiter_snapshots(&loaded);
+    match router2.select("m", std::time::Instant::now(), 0).await {
+        Err(RouteError::Blocked { .. }) => {},
+        other => panic!("expected Blocked after restore, got {other:?}"),
+    }
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn signature_cache_roundtrips_through_disk() {
+    use lithe_proxy::{
+        persist::{load_signatures, write_signatures},
+        sigcache::SignatureCache,
+    };
+
+    let path =
+        std::env::temp_dir().join(format!("lithe-sigcache-test-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+
+    let mut cache = SignatureCache::with_capacity(4096);
+    cache.insert("call-1".into(), "sig-1".into());
+    cache.insert("call-2".into(), "sig-2".into());
+    let snap = cache.snapshot();
+    write_signatures(&path, &snap).unwrap();
+
+    let loaded = load_signatures(&path).unwrap();
+    assert_eq!(loaded.len(), 2);
+    let mut restored = SignatureCache::new();
+    restored.restore(&loaded);
+    assert_eq!(restored.get("call-1").map(String::as_str), Some("sig-1"));
+    assert_eq!(restored.get("call-2").map(String::as_str), Some("sig-2"));
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn blocks_and_waits_until_slot_clears() {
+    // Single limited deployment with a short period (0.4s): the second request
+    // must sleep until the first request ages out, then succeed.
+    let (p1, hits1) = start_mock_upstream().await;
+    let mut limited = model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None);
+    limited.upstream_models[0].request_limits = vec![RateLimit {
+        value: 1,
+        time:  0.4,
+    }];
+    let cfg = config_with(vec![limited], 5);
+    let proxy = start_proxy(cfg).await;
+
+    let (s1, _) = chat(&proxy, "m", false).await;
+    assert_eq!(s1, StatusCode::OK);
+
+    // Immediately after, all limits are hit. The proxy should sleep and retry.
+    let start = std::time::Instant::now();
+    let (s2, v2) = chat(&proxy, "m", false).await;
+    assert_eq!(s2, StatusCode::OK);
+    assert!(start.elapsed() >= Duration::from_millis(300));
+    assert_eq!(hits1.load(Ordering::SeqCst), 2);
+    assert!(v2["x_upstream"].is_number());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn long_limit_block_is_probe_capped_and_recovers_on_success() {
+    // A single deployment with a long (daily-like) window. Once exhausted,
+    // the wait must be probe-capped (~2s) rather than sleeping the whole
+    // window; a probe request then succeeds and clears the long window, so an
+    // immediate follow-up request does not block.
+    let (p1, hits1) = start_mock_upstream().await;
+    let mut limited = model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None);
+    limited.upstream_models[0].request_limits = vec![RateLimit {
+        value: 1,
+        time:  86400.0,
+    }];
+    let mut cfg = config_with(vec![limited], 10);
+    cfg.probe_interval_secs = 2;
+
+    let proxy = start_proxy(cfg).await;
+
+    let (s1, _) = chat(&proxy, "m", false).await;
+    assert_eq!(s1, StatusCode::OK);
+
+    let start = std::time::Instant::now();
+    let (s2, _) = chat(&proxy, "m", false).await;
+    assert_eq!(s2, StatusCode::OK);
+    let elapsed2 = start.elapsed();
+    assert!(
+        elapsed2 >= Duration::from_millis(1500),
+        "expected probe-capped wait, got {elapsed2:?}"
+    );
+    assert!(
+        elapsed2 < Duration::from_secs(6),
+        "probe wait exceeded bound: {elapsed2:?}"
+    );
+    assert_eq!(hits1.load(Ordering::SeqCst), 2);
+
+    // A third immediate request must not block: the probe success cleared the
+    // long window.
+    let start = std::time::Instant::now();
+    let (s3, _) = chat(&proxy, "m", false).await;
+    assert_eq!(s3, StatusCode::OK);
+    let elapsed3 = start.elapsed();
+    assert!(
+        elapsed3 < Duration::from_secs(1),
+        "long window not cleared after probe success: {elapsed3:?}"
+    );
+    assert_eq!(hits1.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exponential_backoff_spaces_retries_and_recovers() {
+    // A deployment that fails twice (429) then succeeds. Base cooldown 1s,
+    // factor 2: attempts land at ~0s (fail), ~1s (fail), ~3s (success). The
+    // wait between attempts must follow the escalating cooldown (not a fixed
+    // short spin).
+    let (p1, hits, _left) = start_flaky_upstream(2).await;
+    let cfg = Config {
+        listen_addr:                  "127.0.0.1:0".to_string(),
+        max_wait_secs:                30,
+        upstream_timeout_secs:        10,
+        upstream_cooldown_secs:       1,
+        upstream_backoff_factor:      2.0,
+        relay_failed_ttl_secs:        300,
+        limits_state_path:            None,
+        limits_persist_interval_secs: 5,
+        signatures_state_path:        None,
+        long_limit_min_secs:          600,
+        probe_interval_secs:          300,
+        admin_token:                  None,
+        models:                       vec![model(
+            "m",
+            &format!("http://127.0.0.1:{p1}/v1"),
+            None,
+            None,
+        )],
+        extra:                        HashMap::new(),
+    };
+    let proxy = start_proxy(cfg).await;
+
+    let start = std::time::Instant::now();
+    let (s, _) = chat(&proxy, "m", false).await;
+    assert_eq!(s, StatusCode::OK);
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(2),
+        "expected escalating backoff spacing, got {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(20),
+        "backoff recovery took too long: {elapsed:?}"
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hot_reload_adds_model_and_rejects_invalid_config() {
+    let (p1, _h1) = start_mock_upstream().await;
+    let (p2, _h2) = start_mock_upstream().await;
+
+    let path = std::env::temp_dir().join(format!(
+        "lithe-reload-{}-{}.json",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let bump_mtime = || {
+        let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let _ = f.set_modified(SystemTime::now());
+    };
+    let write_cfg = |models: &str| {
+        let s = format!(
+            r#"{{
+  "listen_addr": "127.0.0.1:0",
+  "max_wait_secs": 5,
+  "upstream_timeout_secs": 10,
+  "upstream_cooldown_secs": 2,
+  "upstream_backoff_factor": 2.0,
+  "relay_failed_ttl_secs": 300,
+  "long_limit_min_secs": 600,
+  "probe_interval_secs": 300,
+  "models": [ {models} ]
+}}"#
+        );
+        fs::write(&path, s).unwrap();
+        bump_mtime();
+    };
+
+    let endpoint_json = |id: &str, url: &str| {
+        serde_json::to_string(&json!({
+            "id": format!("endpoint-{id}"),
+            "base_url": url,
+            "api_key": "",
+            "upstream_models": [{
+                "id": id,
+                "upstream_model": format!("{id}-up"),
+                "tool_calling": true,
+            }],
+        }))
+        .unwrap()
+    };
+    let cfg_a = endpoint_json("a", &format!("http://127.0.0.1:{p1}/v1"));
+    write_cfg(&cfg_a);
+
+    let proxy = start_proxy_with_reload(Config::load(&path).unwrap(), path.clone()).await;
+
+    // Initial model is served.
+    let models = list_model_ids(&proxy).await;
+    assert!(
+        models.contains(&"a".to_string()),
+        "expected model a, got {models:?}"
+    );
+
+    // Rewrite with an added model; it must appear without restart.
+    let cfg_b = endpoint_json("b", &format!("http://127.0.0.1:{p2}/v1"));
+    write_cfg(&format!("{cfg_a}, {cfg_b}"));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let models = list_model_ids(&proxy).await;
+    assert!(
+        models.contains(&"a".to_string()) && models.contains(&"b".to_string()),
+        "expected both a and b after reload, got {models:?}"
+    );
+    let (s, _) = chat(&proxy, "b", false).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Invalid config is rejected: the previous set keeps serving.
+    fs::write(&path, "{ this is not json").unwrap();
+    bump_mtime();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let models = list_model_ids(&proxy).await;
+    assert!(
+        models.contains(&"a".to_string()) && models.contains(&"b".to_string()),
+        "old config should keep serving after invalid edit, got {models:?}"
+    );
+    let (s, _) = chat(&proxy, "a", false).await;
+    assert_eq!(s, StatusCode::OK);
+
+    let _ = fs::remove_file(&path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn streaming_passthrough_works() {
+    let (p1, _) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None)],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let (status, value) = chat(&proxy, "m", true).await;
+    assert_eq!(status, StatusCode::OK);
+    let raw = value["raw"].as_str().unwrap_or("");
+    assert!(raw.starts_with("data:"), "SSE body expected, got: {raw}");
+    assert!(raw.contains("[DONE]"));
+    assert!(raw.contains("\"content\":\"hi\""));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_model_returns_404() {
+    let cfg = config_with(vec![model("m", "http://127.0.0.1:9/v1", None, None)], 5);
+    let proxy = start_proxy(cfg).await;
+    let (status, _) = chat(&proxy, "nope", false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[derive(Clone)]
+struct RelayMock {
+    gemini_like: bool,
+    seen:        Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+/// Gemini-like upstream: returns a tool call with a `thought_signature` when
+/// asked; records every request body it receives.
+async fn relay_chat(State(mock): State<RelayMock>, Json(body): Json<Value>) -> Response {
+    mock.seen.lock().unwrap().push(body.clone());
+    if mock.gemini_like {
+        let payload = json!({
+            "id": "1", "object": "chat.completion", "model": "g",
+            "choices": [{"index": 0, "message": {
+                "role": "assistant", "content": null,
+                "extra_content": {"google": {"thought_signature": "ts-g-1"}},
+                "tool_calls": [{"id": "call_1", "type": "function",
+                                "function": {"name": "bash", "arguments": "{\"command\":\"ls\"}"}}]
+            }, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        });
+        (StatusCode::OK, Json(payload)).into_response()
+    } else {
+        let payload = json!({
+            "id": "1", "object": "chat.completion", "model": "m",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        });
+        (StatusCode::OK, Json(payload)).into_response()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_requests_use_gemini_when_relay_can_repair() {
+    // g is Gemini-like (tool_calling=false) but limited, so it is preferred
+    // while available; m is tool-capable and unlimited (fallback).
+    let listener_g = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port_g = listener_g.local_addr().unwrap().port();
+    let seen_g = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let app_g = AxumRouter::new()
+        .route("/v1/chat/completions", post(relay_chat))
+        .with_state(RelayMock {
+            gemini_like: true,
+            seen:        seen_g.clone(),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener_g, app_g).await.unwrap();
+    });
+
+    let listener_m = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port_m = listener_m.local_addr().unwrap().port();
+    let seen_m = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let app_m = AxumRouter::new()
+        .route("/v1/chat/completions", post(relay_chat))
+        .with_state(RelayMock {
+            gemini_like: false,
+            seen:        seen_m.clone(),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener_m, app_m).await.unwrap();
+    });
+
+    let mut g = model(
+        "g",
+        &format!("http://127.0.0.1:{port_g}/v1"),
+        Some(10),
+        None,
+    );
+    g.upstream_models[0].tool_calling = Some(false);
+    let cfg = config_with(
+        vec![
+            g,
+            model("m", &format!("http://127.0.0.1:{port_m}/v1"), None, None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    // Step 1: fresh tool request (no echo) -> Gemini is eligible, routes there.
+    let body1 = json!({
+        "model": "any",
+        "tools": [{"type": "function", "function": {"name": "bash", "description": "d",
+                    "parameters": {"type": "object", "properties": {}}}}],
+        "messages": [{"role": "user", "content": "list files"}]
+    });
+    let r1 = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body1)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.status(), StatusCode::OK);
+    let v1: Value = r1.json().await.unwrap();
+    assert_eq!(v1["choices"][0]["message"]["tool_calls"][0]["id"], "call_1");
+    assert_eq!(seen_g.lock().unwrap().len(), 1);
+    assert_eq!(seen_m.lock().unwrap().len(), 0);
+
+    // Step 2: echo the call (no signature) + tool result. The proxy stored the
+    // signature, so it routes back to Gemini and re-injects it.
+    let body2 = json!({
+        "model": "any",
+        "messages": [
+            {"role": "user", "content": "list files"},
+            {"role": "assistant", "content": null, "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "bash", "arguments": "{\"command\":\"ls\"}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "a.txt"}
+        ]
+    });
+    let r2 = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body2)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.status(), StatusCode::OK);
+    let seen = seen_g.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        seen[1]["messages"][1]["tool_calls"][0]["function"]["thought_signature"],
+        "ts-g-1"
+    );
+    assert_eq!(seen_m.lock().unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn models_endpoint_lists_ids() {
+    let cfg = config_with(vec![model("a", "http://127.0.0.1:9/v1", None, None)], 5);
+    let proxy = start_proxy(cfg).await;
+    let resp = reqwest::Client::new()
+        .get(format!("{}/v1/models", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["data"][0]["id"], "a");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn any_mode_cycles_across_models() {
+    let (p1, hits1) = start_mock_upstream().await;
+    let (p2, hits2) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![
+            model("a", &format!("http://127.0.0.1:{p1}/v1"), Some(10), None),
+            model("b", &format!("http://127.0.0.1:{p2}/v1"), Some(10), None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let (s1, v1) = chat(&proxy, "any", false).await;
+    let (s2, v2) = chat(&proxy, "any", false).await;
+    assert_eq!(s1, StatusCode::OK);
+    assert_eq!(s2, StatusCode::OK);
+    // Mix mode: second request must land on the other model/deployment.
+    assert_ne!(v1["x_upstream"], v2["x_upstream"]);
+    assert_eq!(
+        hits1.load(Ordering::SeqCst) + hits2.load(Ordering::SeqCst),
+        2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn any_mode_falls_back_to_unlimited() {
+    let (p1, _) = start_mock_upstream().await;
+    let (p2, hits2) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![
+            model("a", &format!("http://127.0.0.1:{p1}/v1"), Some(1), None),
+            model("u", &format!("http://127.0.0.1:{p2}/v1"), None, None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    // First mix call uses the limited model.
+    let (s1, v1) = chat(&proxy, "any", false).await;
+    assert_eq!(s1, StatusCode::OK);
+    assert_eq!(v1["x_upstream"], Value::from(p1));
+
+    // Limited slot exhausted; the next mix call goes to the unlimited model.
+    let (s2, v2) = chat(&proxy, "any", false).await;
+    assert_eq!(s2, StatusCode::OK);
+    assert_eq!(v2["x_upstream"], Value::from(p2));
+    assert_eq!(hits2.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn limited_preferred_until_capacity_then_unlimited_then_recovers() {
+    // Two models: one limited to 5 requests per 0.4s, one unlimited. The first
+    // 5 calls must use the limited model, the next must fall back to the
+    // unlimited one, and once the limited window clears it must be preferred
+    // again.
+    let (p1, hits1) = start_mock_upstream().await;
+    let (p2, hits2) = start_mock_upstream().await;
+    let mut limited = model("a", &format!("http://127.0.0.1:{p1}/v1"), None, None);
+    limited.upstream_models[0].request_limits = vec![RateLimit {
+        value: 5,
+        time:  0.4,
+    }];
+    let cfg = config_with(
+        vec![
+            limited,
+            model("u", &format!("http://127.0.0.1:{p2}/v1"), None, None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    // Preference 1: all five allowance slots go to the limited model.
+    for _ in 0..5 {
+        let (s, v) = chat(&proxy, "any", false).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(v["x_upstream"], Value::from(p1));
+    }
+    assert_eq!(hits1.load(Ordering::SeqCst), 5);
+    assert_eq!(hits2.load(Ordering::SeqCst), 0);
+
+    // Preference 2: window full; the unlimited model handles the next call.
+    let (s, v) = chat(&proxy, "any", false).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["x_upstream"], Value::from(p2));
+    assert_eq!(hits2.load(Ordering::SeqCst), 1);
+
+    // Wait for the limited window to clear; it must be preferred again.
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    let (s, v) = chat(&proxy, "any", false).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["x_upstream"], Value::from(p1));
+    assert_eq!(hits1.load(Ordering::SeqCst), 6);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn injects_configured_reasoning_effort_unless_client_sets_one() {
+    let (port, bodies) = start_recording_upstream().await;
+    let cfg = config_with(
+        vec![model_with_effort(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            "high",
+        )],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    // Plain request: the configured effort is injected.
+    let (status, _) = chat(&proxy, "m", false).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Client-set reasoning parameter wins: nothing injected.
+    let body = json!({
+        "model": "m",
+        "messages": [{"role": "user", "content": "hello"}],
+        "reasoning_effort": "low",
+    });
+    let resp = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let captured = bodies.lock().await.clone();
+    assert_eq!(captured.len(), 2);
+    assert_eq!(captured[0]["reasoning_effort"], "high");
+    // Client-set value wins: preserved as-is, not overwritten by config.
+    assert_eq!(captured[1]["reasoning_effort"], "low");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn drops_injected_reasoning_effort_when_upstream_rejects_it() {
+    let (port, hits, bodies) = start_conditional400_upstream().await;
+    let cfg = config_with(
+        vec![model_with_effort(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            "medium",
+        )],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let (status, v) = chat(&proxy, "m", false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["choices"][0]["message"]["content"], "hi");
+
+    // First attempt carried the injected effort and was rejected; the retry
+    // without it succeeded.
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    let captured = bodies.lock().await.clone();
+    assert!(captured[0].get("reasoning_effort").is_some());
+    assert!(captured[1].get("reasoning_effort").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn admin_status_requires_token_and_reflects_usage() {
+    let (p1, _) = start_mock_upstream().await;
+    let mut cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{p1}/v1"),
+            Some(10),
+            None,
+        )],
+        5,
+    );
+    cfg.admin_token = Some("sekrit".to_string());
+    let proxy = start_proxy(cfg).await;
+    let status_url = format!("{}/v1/admin/status", proxy.base);
+
+    // No token -> 401.
+    let resp = reqwest::Client::new()
+        .get(&status_url)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Wrong token -> 401.
+    let resp = reqwest::Client::new()
+        .get(&status_url)
+        .bearer_auth("wrong")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Correct token -> deployment report with zero usage.
+    let resp = reqwest::Client::new()
+        .get(&status_url)
+        .bearer_auth("sekrit")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: Value = resp.json().await.unwrap();
+    let deployments = v["deployments"].as_array().unwrap();
+    assert_eq!(deployments.len(), 1);
+    let d = &deployments[0];
+    assert_eq!(d["model"], "m");
+    assert_eq!(d["unlimited"], json!(false));
+    assert_eq!(d["requests_served"], json!(0));
+    assert_eq!(d["cooldown_until_secs"], Value::Null);
+    let windows = d["windows"].as_array().unwrap();
+    let req_window = windows.iter().find(|w| w["kind"] == "requests").unwrap();
+    assert_eq!(req_window["used"], json!(0));
+    assert_eq!(req_window["max"], json!(10));
+
+    // Record a request; the report reflects it.
+    let (s, _) = chat(&proxy, "m", false).await;
+    assert_eq!(s, StatusCode::OK);
+    let resp = reqwest::Client::new()
+        .get(&status_url)
+        .bearer_auth("sekrit")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: Value = resp.json().await.unwrap();
+    let d = &v["deployments"][0];
+    assert_eq!(d["requests_served"], json!(1));
+    let windows = d["windows"].as_array().unwrap();
+    let req_window = windows.iter().find(|w| w["kind"] == "requests").unwrap();
+    assert_eq!(req_window["used"], json!(1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn admin_signatures_requires_token_and_reports_size() {
+    let (p1, _) = start_mock_upstream().await;
+    let mut cfg = config_with(
+        vec![model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None)],
+        5,
+    );
+    cfg.admin_token = Some("sekrit".to_string());
+    let proxy = start_proxy(cfg).await;
+    let url = format!("{}/v1/admin/signatures", proxy.base);
+
+    let resp = reqwest::Client::new().get(&url).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let resp = reqwest::Client::new()
+        .get(&url)
+        .bearer_auth("sekrit")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let v: Value = resp.json().await.unwrap();
+    assert_eq!(v["size"], json!(0));
+    assert!(v["capacity"].is_number());
+    assert_eq!(v["recent_keys_masked"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn admin_endpoints_disabled_when_no_token_configured() {
+    let (p1, _) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None)],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let resp = reqwest::Client::new()
+        .get(format!("{}/v1/admin/status", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let resp = reqwest::Client::new()
+        .get(format!("{}/v1/admin/signatures", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}

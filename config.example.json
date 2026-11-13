@@ -1,0 +1,65 @@
+{
+  // JSONC is allowed: comments and trailing commas are fine.
+  "listen_addr": "127.0.0.1:8080",
+  "max_wait_secs": 300,
+  "upstream_timeout_secs": 120,
+  // Base cooldown (seconds) after an upstream error before retrying the same
+  // deployment.
+  "upstream_cooldown_secs": 30,
+  // Exponential backoff multiplier per consecutive failure of a deployment
+  // (30 → 60 → 120 → …, capped at max_wait_secs); reset on success. 1.0
+  // disables escalation.
+  "upstream_backoff_factor": 2.0,
+  "relay_failed_ttl_secs": 300,
+  "limits_state_path": "lithe-limits.state.json",
+  "limits_persist_interval_secs": 5,
+  "signatures_state_path": "lithe-signatures.state.json",
+  // Rate-limit windows with a period above this (seconds) are "long" (e.g.
+  // RPD/day). When a deployment is blocked by a long window, the wait is
+  // probe-capped instead of sleeping to the projected clear.
+  "long_limit_min_secs": 600,
+  // Cap (seconds) on a single wait caused by a long-window block; the
+  // deployment is re-evaluated (probed) after each interval.
+  "probe_interval_secs": 300,
+  // Optional bearer token required for GET /v1/admin/status and
+  // /v1/admin/signatures. Leave unset to disable the admin endpoints.
+  "admin_token": "change-me",
+  "models": [
+    {
+      "id": "inceptionlabs",
+      "base_url": "https://api.inceptionlabs.ai/v1",
+      "api_key": "sk-example",
+      "upstream_models": [
+        {
+          "id": "mercury-3",
+          "upstream_model": "mercury-3",
+          "rpm_limit": 60,
+          "tpm_limit": 100000,
+          "rpd_limit": 5000,
+          "tpd_limit": 10000000,
+          "sleep_between_calls_secs": 0.5,
+          "spacing_ratio": 0.25,
+          "reasoning_effort": "high",
+          "fallback_thought_signature": ""
+        }
+      ]
+    },
+    {
+      "id": "local-gemma",
+      "base_url": "http://127.0.0.1:18081/v1",
+      "api_key": "",
+      "upstream_models": [
+        {
+          "id": "diffusiongemma",
+          "request_limits": [
+            { "value": 10, "time": 60.0 },
+            { "value": 500, "time": 86400.0 }
+          ],
+          "token_limits": [
+            { "value": 100000, "time": 60.0 }
+          ]
+        }
+      ]
+    }
+  ]
+}

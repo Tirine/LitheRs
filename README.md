@@ -1,0 +1,226 @@
+# LitheRs — Rust LLM proxy
+
+A small OpenAI-compatible proxy that routes chat-completion requests across a pool
+of upstream model deployments with per-model rate limiting. It is a
+LiteLLM replacement focused on one job: keep requests flowing to whichever
+backend has headroom, and wait cleanly when everything is throttled.
+
+## Features
+
+- **Endpoint model pools** — each `models[]` entry is an upstream endpoint
+  (`base_url`, `api_key`) serving a list of `upstream_models`. Multiple models
+  sharing the same client-facing `id` (same or different endpoints) form a
+  routing pool; the proxy treats them as interchangeable backends for that model.
+- **Configurable per-period rate limits** — each deployment declares request and
+  token limits as `{value, time}` pairs; e.g. RPM = 60.0s, RPD = 86400.0s.
+  Convenience fields `rpm_limit`/`tpm_limit` (60s) and `rpd_limit`/`tpd_limit`
+  (24h) are provided.
+- **Load-based cycling** — among deployments with capacity, the least-loaded one
+  wins; ties are broken round-robin.
+- **Mix mode (`model: "any"`)** — send `"model": "any"` (or omit `model`) and
+  the proxy picks the best available model across *all* backends for every call,
+  cycling by rate-limit usage. Unlimited models are fallbacks; when everything
+  is throttled the proxy sleeps until the next slot clears.
+- **Tool-aware routing** — models can be flagged `"tool_calling": false`
+  (e.g. Gemini, which requires a `thought_signature` on echoed function calls).
+  Gemini still serves tool requests (so models keep cycling), and the proxy
+  relays the `thought_signature` captured from each response back into the
+  matching echo. Only when an echoed call has no stored/inline signature — so
+  the relay cannot repair the request — is the call steered to a tool-capable
+  backend (mercury-3, local).
+- **Unlimited fallback tier** — deployments with no limits are used only when
+  every limited deployment is at capacity.
+- **Dynamic sleep** — if no deployment is available, the request is held and the
+  proxy sleeps until the earliest limit clears, then retries. Bounded by
+  `max_wait_secs`; on timeout it returns 429.
+- **Streaming (SSE)** — `stream: true` is passed through chunk-by-chunk; usage is
+  recovered from the final SSE chunk.
+
+## Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/healthz` | liveness |
+| GET | `/v1/models` | list configured model ids |
+| GET | `/v1/admin/status` | per-deployment limit/cooldown/usage report (requires `admin_token`) |
+| GET | `/v1/admin/signatures` | thought-signature cache size + masked recent keys (requires `admin_token`) |
+| POST | `/v1/chat/completions` | chat completions, streaming or not |
+
+## Configuration
+
+Copy `config.example.json` to `config.json`. Each entry in `models` is an
+endpoint (`id` label, `base_url`, `api_key`) that serves a list of
+`upstream_models`. Models sharing an `id` — across endpoints or within one —
+form a routing pool.
+
+Config files are parsed as JSONC: `//` and `/* ... */` comments and trailing
+commas are allowed. A limit with value `0` is treated as disabled (no window).
+
+The config file is hot-reloaded: it is re-polled every ~2s (by mtime), and on
+a successful re-parse the active router is swapped atomically — added/removed
+models and changed limits, spacing, fallback signatures, and tool-calling
+flags apply without restarting. Rate-limit windows are carried over by
+deployment key, so a reload does not reset in-progress RPD/TPM budgets. A
+failed parse logs an error and keeps the previous config serving. In-flight
+requests keep the router they started with. Top-level settings (e.g.
+`max_wait_secs`, cooldowns) are read at startup and still require a restart.
+
+```json
+{
+  "listen_addr": "127.0.0.1:8080",
+  "max_wait_secs": 300,
+  "upstream_timeout_secs": 120,
+  "relay_failed_ttl_secs": 300,
+  "models": [
+    {
+      "id": "inceptionlabs",
+      "base_url": "https://api.inceptionlabs.ai/v1",
+      "api_key": "sk-example",
+      "upstream_models": [
+        {
+          "id": "mercury-3",
+          "upstream_model": "mercury-3",
+          "rpm_limit": 60,
+          "tpm_limit": 100000,
+          "rpd_limit": 5000,
+          "tpd_limit": 10000000
+        }
+      ]
+    },
+    {
+      "id": "local-gemma",
+      "base_url": "http://127.0.0.1:18081/v1",
+      "api_key": "",
+      "upstream_models": [
+        {
+          "id": "diffusiongemma",
+          "request_limits": [
+            { "value": 10, "time": 60.0 },
+            { "value": 500, "time": 86400.0 }
+          ],
+          "token_limits": [
+            { "value": 100000, "time": 60.0 }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Per-model rate limits are `{value, time}` pairs: `value` is the maximum over a
+`time` period in seconds. Convenience fields:
+
+- `rpm_limit` / `tpm_limit`: requests/tokens per 60.0s (per-minute).
+- `rpd_limit` / `tpd_limit`: requests/tokens per 86400.0s (per-day).
+- `request_limits` / `token_limits`: arbitrary per-period limits.
+
+Omit a field or set it to `null` for unlimited. All limits can be combined, e.g.
+an RPM + RPD pair; a model is blocked while any limit is at capacity.
+
+Other fields:
+
+- `upstream_model`: model name sent upstream; defaults to the model `id`.
+- `tool_calling`: set to `false` for models that need provider-specific extras
+  for tool calls (Gemini); defaults to `true`.
+- `spacing_ratio`: sleep between calls to this model, as a fraction of its
+  tightest request-limit period. E.g. `rpm_limit: 10` means one request per 6s;
+  a ratio of `0.5` sleeps 3s per call. This spaces requests out, load-balancing
+  across backends. Unset or `0` disables.
+- `sleep_between_calls_secs`: a fixed sleep (seconds) between calls to this
+  model, independent of any rate limit. Unlike `spacing_ratio` it applies even
+  when the model has no RPM/TPM limits (e.g. pacing mercury without adding a
+  limit). When both are set, the larger of the two is used. Unset or `0`
+  disables.
+- `reasoning_effort`: per-model reasoning effort injected into the upstream
+  request when the client does not set one: `minimal` | `low` | `medium` |
+  `high` | `xhigh` (`xhigh` only on gemini-4-hydrogen). It is sent as the
+  OpenAI-standard `reasoning_effort` field, which Gemini's OpenAI-compat
+  endpoint maps to its native `thinking_level`. If the client already sends
+  `reasoning_effort`, `thinkingConfig`, or `internal_reasoning`, the client's
+  value wins and nothing is injected. If the upstream rejects a request
+  carrying the injected value (400/422), the proxy retries the same deployment
+  once without it.
+- `fallback_thought_signature`: an optional `thought_signature` injected into
+  echoed function calls that have no stored signature, so Gemini does not
+  reject them with a 400. Unset uses Google's documented skip-validation value
+  (`skip_thought_signature_validator`); set to `""` to disable the fallback
+  (requests with unrepairable echoes are then steered away from Gemini).
+- `api_key` (endpoint level): bearer token sent to the upstream when set.
+
+Top-level settings:
+
+- `upstream_cooldown_secs` (default 30): base time to avoid a deployment after an
+  upstream error (429/404/5xx/connection failure). The actual cooldown grows
+  with each consecutive failure of the same deployment (see
+  `upstream_backoff_factor`) and is capped at `max_wait_secs`.
+- `upstream_backoff_factor` (default 2.0): multiplier applied to the cooldown
+  for each consecutive failure of a deployment (30 → 60 → 120 → …, capped at
+  `max_wait_secs`), reset on success. `1.0` disables escalation. An
+  upstream-stated reset (Phase 27) takes over when it is later.
+- `relay_failed_ttl_secs` (default 300): how long a deployment that failed a
+  tool request with a 400 (unrepairable echo) stays excluded from tool-capable
+  steering. When the TTL elapses it is tried again.
+- `limits_state_path`: optional path to a state file where rate-limit windows
+  are persisted periodically and restored at startup, so a restart does not
+  reset limits (e.g. a daily RPD budget). Unset disables persistence.
+- `limits_persist_interval_secs` (default 5): how often to persist limiter
+  state when `limits_state_path` is set.
+- `signatures_state_path`: optional path to a state file where the Gemini
+  `thought_signature` cache is persisted periodically and restored at startup,
+  so tool-call signature repair survives restarts. Unset disables persistence.
+- `long_limit_min_secs` (default 600): a rate-limit window whose period
+  exceeds this (seconds) is treated as "long" (e.g. RPD/day or monthly). When
+  every deployment is blocked and at least one blocker is a long window, the
+  dynamic sleep is probe-capped instead of trusting the far-future projected
+  clear: the proxy wakes after `probe_interval_secs`, sends a probe request to
+  the earliest-clearing long-blocked deployment, and if the provider accepts
+  it, clears the local long window so the model is usable again. A 429 from
+  the probe falls through the normal cooldown/reselect path.
+- `probe_interval_secs` (default 300): cap (seconds) on a single wait caused
+  by a long-window block; the deployment is re-evaluated (probed) after each
+  interval.
+- `admin_token`: optional bearer token protecting `GET /v1/admin/status` and
+  `GET /v1/admin/signatures` (`Authorization: Bearer <token>`). When unset,
+  the admin endpoints are disabled (404). The status endpoint reports per
+  deployment: current window usage (used/max per limit, seconds until clear),
+  cooldown-until, relay-failed status, spacing, and cumulative requests/tokens
+  served since start. The signatures endpoint reports cache size, capacity,
+  and up to five most-recent keys masked (`****…abcd`), never signature
+  contents.
+
+## Run
+
+```bash
+cargo run --release -- config.json
+```
+
+First Ctrl+C (or SIGTERM) stops accepting new requests, drains in-flight
+requests, and flushes persisted state. A second Ctrl+C forces an immediate
+exit, bypassing anything still blocked.
+
+## Verify
+
+```bash
+cargo test
+cargo clippy --all-targets
+cargo fmt --check
+```
+
+Works with any OpenAI-compatible upstream (including the local
+[DiffusionGemma adapter](./diffusion_gemma_openai_adapter.py) — note that the
+Python adapter is a separate tool and is being moved out of this repo).
+
+## Design notes
+
+- Single optional bearer token for the admin endpoints; the chat proxy itself
+  is unauthenticated. No database.
+- Token accounting is approximate when an upstream omits `usage`; the estimate is
+  conservative and charged to the window after the response completes.
+- Each rate limit has its own sliding window; a deployment is available only when
+  all of its limits have headroom. The dynamic sleep waits for the worst-case
+  (latest) limit to clear.
+- The request holds while sleeping; concurrent requests each wait for their own
+  earliest slot.
+- Out of scope for later phases: streaming client-disconnect cancellation hooks,
+  retries on upstream 5xx, per-key rate limiting, and an admin/status API.

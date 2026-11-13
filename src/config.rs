@@ -1,0 +1,460 @@
+use {
+    crate::limiter::{Limits, RateLimit},
+    serde::Deserialize,
+    std::{collections::HashMap, path::Path},
+};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Config {
+    #[serde(default = "default_listen")]
+    pub listen_addr:                  String,
+    /// Upper bound on how long a request may wait for a model slot.
+    #[serde(default = "default_max_wait_secs")]
+    pub max_wait_secs:                u64,
+    /// Timeout for a single upstream HTTP call.
+    #[serde(default = "default_upstream_timeout_secs")]
+    pub upstream_timeout_secs:        u64,
+    /// How long to avoid a deployment after an upstream error (429/404/5xx/
+    /// connection failure) before considering it again.
+    #[serde(default = "default_upstream_cooldown_secs")]
+    pub upstream_cooldown_secs:       u64,
+    /// Multiplier applied to the cooldown for each consecutive failure of the
+    /// same deployment (30 → 60 → 120 → capped at `max_wait_secs`), reset on
+    /// success. Values ≤ 1.0 disable escalation (fixed cooldown).
+    #[serde(default = "default_upstream_backoff_factor")]
+    pub upstream_backoff_factor:      f64,
+    /// How long a deployment that failed a tool request with 400 (relay-
+    /// failed) stays excluded from tool-capable steering before it is tried
+    /// again.
+    #[serde(default = "default_relay_failed_ttl_secs")]
+    pub relay_failed_ttl_secs:        u64,
+    /// Optional path to a state file where rate-limit windows are persisted on
+    /// an interval and restored at startup, so a restart does not reset
+    /// limits (e.g. a daily RPD budget). Unset disables persistence.
+    #[serde(default)]
+    pub limits_state_path:            Option<String>,
+    /// How often (seconds) to persist limiter state when `limits_state_path`
+    /// is set.
+    #[serde(default = "default_limits_persist_interval_secs")]
+    pub limits_persist_interval_secs: u64,
+    /// Optional path to a state file where the thought-signature cache is
+    /// persisted on an interval and restored at startup, so Gemini tool
+    /// echoes are repaired immediately after a restart instead of 400ing
+    /// until signatures are re-captured. Unset disables persistence.
+    #[serde(default)]
+    pub signatures_state_path:        Option<String>,
+    /// A `RateLimit` whose `time` (seconds) exceeds this value is "long"
+    /// (e.g. RPD/day, monthly). When a deployment is blocked by a long
+    /// window, the wait is probe-capped (see `probe_interval_secs`) instead
+    /// of sleeping to the projected clear.
+    #[serde(default = "default_long_limit_min_secs")]
+    pub long_limit_min_secs:          u64,
+    /// Cap (seconds) applied to a single wait caused by a long-window block.
+    /// The deployment is re-evaluated after each probe interval instead of
+    /// trusting a far-future projected clear.
+    #[serde(default = "default_probe_interval_secs")]
+    pub probe_interval_secs:          u64,
+    /// Optional bearer token required for `/v1/admin/*` endpoints. When unset,
+    /// the admin endpoints are disabled (404).
+    #[serde(default)]
+    pub admin_token:                  Option<String>,
+    /// Endpoint list. Each endpoint serves one or more upstream models.
+    pub models:                       Vec<ModelConfig>,
+    /// Keys not recognized by serde, captured so we can log them (never fatal).
+    #[serde(flatten)]
+    pub extra:                        HashMap<String, serde_json::Value>,
+}
+
+/// One upstream endpoint (provider) and the models it serves.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModelConfig {
+    /// Endpoint label, e.g. the provider name. Used for identification only.
+    pub id:              String,
+    /// OpenAI-compatible upstream base URL, e.g. http://127.0.0.1:18081/v1.
+    pub base_url:        String,
+    #[serde(default)]
+    pub api_key:         Option<String>,
+    /// Models served by this endpoint.
+    pub upstream_models: Vec<UpstreamModel>,
+    /// Keys not recognized by serde, captured so we can log them (never fatal).
+    #[serde(flatten)]
+    pub extra:           HashMap<String, serde_json::Value>,
+}
+
+/// A single model served by an endpoint. Entries sharing an `id` across
+/// endpoints form a routing pool.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpstreamModel {
+    /// Client-facing model id. Multiple upstream entries may share it.
+    pub id:                         String,
+    /// Model name sent upstream; defaults to `id`.
+    #[serde(default)]
+    pub upstream_model:             Option<String>,
+    /// Whether this model reliably supports OpenAI-style tool calling without
+    /// provider-specific extras (e.g. Gemini's `thought_signature`). Requests
+    /// that carry tools are routed away from models with this set to `false`.
+    #[serde(default)]
+    pub tool_calling:               Option<bool>,
+    /// Convenience: requests per minute (period 60.0s).
+    #[serde(default)]
+    pub rpm_limit:                  Option<u32>,
+    /// Convenience: tokens per minute (period 60.0s).
+    #[serde(default)]
+    pub tpm_limit:                  Option<u64>,
+    /// Convenience: requests per day (period 86400.0s).
+    #[serde(default)]
+    pub rpd_limit:                  Option<u32>,
+    /// Convenience: tokens per day (period 86400.0s).
+    #[serde(default)]
+    pub tpd_limit:                  Option<u64>,
+    /// Arbitrary request limits, each with `value` and `time` (seconds).
+    #[serde(default)]
+    pub request_limits:             Vec<RateLimit>,
+    /// Arbitrary token limits, each with `value` and `time` (seconds).
+    #[serde(default)]
+    pub token_limits:               Vec<RateLimit>,
+    /// Sleep between calls to this model, as a fraction of its tightest
+    /// request-limit period (e.g. rpm 10 → period 6s; ratio 0.5 → sleep 3s
+    /// per call). Spaces requests out to load-balance across backends. Unset
+    /// or 0 disables.
+    #[serde(default)]
+    pub spacing_ratio:              Option<f64>,
+    /// Fixed sleep (seconds) between calls to this model, independent of any
+    /// rate limit. Unlike `spacing_ratio` it applies even when the model has
+    /// no RPM/TPM limits. When both are set, the larger of the two is used.
+    /// Unset or 0 disables.
+    #[serde(default)]
+    pub sleep_between_calls_secs:   Option<f64>,
+    /// Per-model reasoning effort injected into the upstream body when the
+    /// client request does not set one. Sent as the OpenAI-standard
+    /// `reasoning_effort` field (Gemini's OpenAI-compat endpoint maps it to
+    /// its `thinking_level`). Values: `minimal` | `low` | `medium` | `high`
+    /// | `xhigh` (`xhigh` only on gemini-4-hydrogen). If the upstream rejects
+    /// a request carrying the injected value (400/422), the proxy retries
+    /// once without it.
+    #[serde(default)]
+    pub reasoning_effort:           Option<String>,
+    /// Fallback `thought_signature` injected into echoed function calls that
+    /// have no stored signature, so Gemini never rejects them with a 400.
+    /// Unset uses a built-in skip-validation signature; "" disables the
+    /// fallback (old behavior: steer away from Gemini instead).
+    #[serde(default)]
+    pub fallback_thought_signature: Option<String>,
+    /// Keys not recognized by serde, captured so we can log them (never fatal).
+    #[serde(flatten)]
+    pub extra:                      HashMap<String, serde_json::Value>,
+}
+
+/// Built-in fallback signature. Google documents this value as accepted to
+/// skip thought-signature validation for calls that carry no real signature
+/// (e.g. client-mangled ids or transferred traces).
+pub const BUILTIN_FALLBACK_SIGNATURE: &str = "skip_thought_signature_validator";
+
+fn default_listen() -> String { "127.0.0.1:8080".to_string() }
+
+fn default_max_wait_secs() -> u64 { 300 }
+
+fn default_upstream_timeout_secs() -> u64 { 120 }
+
+fn default_upstream_cooldown_secs() -> u64 { 30 }
+
+fn default_upstream_backoff_factor() -> f64 { 2.0 }
+
+fn default_relay_failed_ttl_secs() -> u64 { 300 }
+
+fn default_limits_persist_interval_secs() -> u64 { 5 }
+
+fn default_long_limit_min_secs() -> u64 { 600 }
+
+fn default_probe_interval_secs() -> u64 { 300 }
+
+impl ModelConfig {
+    /// Combined list of models served by this endpoint.
+    pub fn upstream_models(&self) -> &[UpstreamModel] { &self.upstream_models }
+}
+
+impl UpstreamModel {
+    pub fn upstream_model_name(&self) -> &str { self.upstream_model.as_deref().unwrap_or(&self.id) }
+
+    /// Whether this model can serve tool-calling requests directly.
+    pub fn supports_tools(&self) -> bool { self.tool_calling.unwrap_or(true) }
+
+    /// The effective fallback signature for this model: unset -> built-in
+    /// skip-validation value; "" -> disabled (None); otherwise the custom
+    /// value.
+    pub fn effective_fallback_thought_signature(&self) -> Option<&str> {
+        match self.fallback_thought_signature.as_deref() {
+            Some("") => None,
+            s => s.or(Some(BUILTIN_FALLBACK_SIGNATURE)),
+        }
+    }
+
+    /// Collect all configured limits (convenience + arbitrary) into a `Limits`.
+    /// A limit with value `0` means "disabled" and is dropped.
+    pub fn limits(&self) -> Limits {
+        let mut requests = self.request_limits.clone();
+        if let Some(value) = self.rpm_limit {
+            requests.push(RateLimit {
+                value: value as u64,
+                time:  60.0,
+            });
+        }
+        if let Some(value) = self.rpd_limit {
+            requests.push(RateLimit {
+                value: value as u64,
+                time:  86400.0,
+            });
+        }
+
+        let mut tokens = self.token_limits.clone();
+        if let Some(value) = self.tpm_limit {
+            tokens.push(RateLimit { value, time: 60.0 });
+        }
+        if let Some(value) = self.tpd_limit {
+            tokens.push(RateLimit {
+                value,
+                time: 86400.0,
+            });
+        }
+
+        requests.retain(|limit| limit.value != 0);
+        tokens.retain(|limit| limit.value != 0);
+        Limits { requests, tokens }
+    }
+}
+
+impl Config {
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
+        let text = std::fs::read_to_string(path)?;
+        // laxjson accepts `//` and `/* ... */` comments and trailing commas
+        // (JSONC), so hand-written configs can annotate values.
+        let config: Config = laxjson::from_str(&text)?;
+        config.log_unknown_keys();
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Log config keys serde did not recognize (typos, renamed fields) at INFO
+    /// level so they are visible but never fatal.
+    fn log_unknown_keys(&self) {
+        for key in self.extra.keys() {
+            tracing::info!(path = "<root>", key = %key, "unknown config key ignored");
+        }
+        for (i, endpoint) in self.models.iter().enumerate() {
+            for key in endpoint.extra.keys() {
+                tracing::info!(
+                    path = format!("models[{i}]"),
+                    key = %key,
+                    "unknown config key ignored"
+                );
+            }
+            for (j, model) in endpoint.upstream_models.iter().enumerate() {
+                for key in model.extra.keys() {
+                    tracing::info!(
+                        path = format!("models[{i}].upstream_models[{j}]"),
+                        key = %key,
+                        "unknown config key ignored"
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if self.models.is_empty() {
+            anyhow::bail!("config must declare at least one model");
+        }
+        if self.relay_failed_ttl_secs == 0 {
+            anyhow::bail!("relay_failed_ttl_secs must be positive");
+        }
+        if self.limits_persist_interval_secs == 0 {
+            anyhow::bail!("limits_persist_interval_secs must be positive");
+        }
+        for endpoint in &self.models {
+            if endpoint.id.trim().is_empty() {
+                anyhow::bail!("endpoint id must not be empty");
+            }
+            if endpoint.base_url.trim().is_empty() {
+                anyhow::bail!("endpoint '{}' has an empty base_url", endpoint.id);
+            }
+            if endpoint.upstream_models.is_empty() {
+                anyhow::bail!("endpoint '{}' has no upstream_models", endpoint.id);
+            }
+            for model in &endpoint.upstream_models {
+                if model.id.trim().is_empty() {
+                    anyhow::bail!("endpoint '{}' has an empty model id", endpoint.id);
+                }
+                let limits = model.limits();
+                for limit in limits.requests.iter().chain(&limits.tokens) {
+                    if limit.value == 0 {
+                        anyhow::bail!(
+                            "model '{}' (endpoint '{}') limit value must be positive",
+                            model.id,
+                            endpoint.id
+                        );
+                    }
+                    if !limit.time.is_finite() || limit.time <= 0.0 {
+                        anyhow::bail!(
+                            "model '{}' (endpoint '{}') limit time must be positive",
+                            model.id,
+                            endpoint.id
+                        );
+                    }
+                }
+                if let Some(ratio) = model.spacing_ratio
+                    && (!ratio.is_finite() || ratio < 0.0)
+                {
+                    anyhow::bail!(
+                        "model '{}' (endpoint '{}') spacing_ratio must be finite and non-negative",
+                        model.id,
+                        endpoint.id
+                    );
+                }
+                if let Some(sleep) = model.sleep_between_calls_secs
+                    && (!sleep.is_finite() || sleep < 0.0)
+                {
+                    anyhow::bail!(
+                        "model '{}' (endpoint '{}') sleep_between_calls_secs must be finite and \
+                         non-negative",
+                        model.id,
+                        endpoint.id
+                    );
+                }
+                if let Some(effort) = &model.reasoning_effort
+                    && !matches!(
+                        effort.as_str(),
+                        "minimal" | "low" | "medium" | "high" | "xhigh"
+                    )
+                {
+                    anyhow::bail!(
+                        "model '{}' (endpoint '{}') reasoning_effort must be 'minimal', 'low', \
+                         'medium', 'high', or 'xhigh'",
+                        model.id,
+                        endpoint.id
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Config { laxjson::from_str(text).unwrap() }
+
+    #[test]
+    fn load_accepts_comments_and_trailing_commas() {
+        let config: Config = parse(
+            r#"{
+                // top-level comment
+                "listen_addr": "127.0.0.1:0",
+                "max_wait_secs": 300, // trailing comment
+                "upstream_timeout_secs": 45,
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            {
+                                "id": "m",
+                                "rpm_limit": 5, /* block comment */
+                                "tpm_limit": 1000,
+                            },
+                        ],
+                    },
+                ],
+            }"#,
+        );
+        assert_eq!(config.models.len(), 1);
+        assert_eq!(config.models[0].upstream_models.len(), 1);
+        assert_eq!(config.models[0].upstream_models[0].rpm_limit, Some(5));
+    }
+
+    #[test]
+    fn keeps_slashes_inside_strings() {
+        let config: Config = parse(
+            r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1//x",
+                        "upstream_models": [ { "id": "m" } ],
+                    },
+                ],
+            }"#,
+        );
+        assert_eq!(config.models[0].base_url, "https://example.com/v1//x");
+    }
+
+    #[test]
+    fn zero_value_limits_are_disabled() {
+        let model = UpstreamModel {
+            id:                         "m".into(),
+            upstream_model:             None,
+            tool_calling:               Some(true),
+            rpm_limit:                  Some(5),
+            tpm_limit:                  Some(1000),
+            rpd_limit:                  Some(0),
+            tpd_limit:                  Some(0),
+            request_limits:             vec![RateLimit {
+                value: 0,
+                time:  1.0,
+            }],
+            token_limits:               vec![RateLimit {
+                value: 0,
+                time:  1.0,
+            }],
+            spacing_ratio:              None,
+            sleep_between_calls_secs:   None,
+            reasoning_effort:           None,
+            fallback_thought_signature: None,
+            extra:                      HashMap::new(),
+        };
+        let limits = model.limits();
+        assert_eq!(limits.requests.len(), 1); // rpm only
+        assert_eq!(limits.requests[0].value, 5);
+        assert_eq!(limits.tokens.len(), 1); // tpm only
+        assert_eq!(limits.tokens[0].value, 1000);
+    }
+
+    #[test]
+    fn validate_rejects_unknown_reasoning_efforts() {
+        let config = parse(
+            r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "reasoning_effort": "turbo" },
+                        ],
+                    },
+                ],
+            }"#,
+        );
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("reasoning_effort"), "got {err}");
+
+        // Valid levels pass.
+        let valid = parse(
+            r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "reasoning_effort": "xhigh" },
+                        ],
+                    },
+                ],
+            }"#,
+        );
+        valid.validate().unwrap();
+    }
+}
