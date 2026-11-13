@@ -514,9 +514,14 @@ Notes on the implementation:
       handle (watch/Notify channel, or request abort handle); signal on
       client-gone so the provider sees a closed connection even while local
       parse/log work runs
+- [ ] Graceful shutdown: when the shutdown signal arrives, abort in-flight SSE
+      upstream requests after a short grace period (and/or close the response
+      channels), so a single Ctrl+C drains within a bounded time instead of
+      relying on the second-signal force exit
 - [ ] Test: simulate client drop mid-stream and assert upstream body future is
       dropped (e.g. via a mock that observes connection close / no further
-      reads)
+      reads); simulate shutdown signal and assert in-flight streams are
+      aborted after the grace period
 
 ## Phase 31 — Request/response sampling hook
 - [ ] Add optional config `sample_every_n: u32` (default 0 = off) or
