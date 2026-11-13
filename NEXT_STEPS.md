@@ -564,6 +564,23 @@ Notes on the implementation:
 - [ ] Document in `config.example.json` / `README.md`; unit tests for jitter
       bounds and deterministic default
 
+## Phase 35 — Thinking/reasoning content forwarding
+- [ ] Verify the proxy forwards reasoning deltas unchanged (it already passes
+      the SSE stream through byte-for-byte; add a test that pins a
+      `reasoning_content` / `reasoning` delta surviving the relay)
+- [ ] Per-model config `request_thinking: bool` (default false): when set,
+      add the provider-specific parameter that makes the backend include its
+      thinking/CoT tokens in the response (OpenAI o-series delta `reasoning`,
+      DeepSeek `reasoning_content` — included by default, Gemini
+      `thinking_level` via existing `reasoning_effort`)
+- [ ] Diagnose with Phase 26 capture: a full-stream capture should show
+      whether thinking tokens arrive at all before blaming the client UI
+- [ ] Document the client-side requirement: the UI must render the model's
+      reasoning field (e.g. `delta.reasoning` / `reasoning_content`);
+      proxy-side this is pass-through + param support
+- [ ] Live-test per backend once free-tier quota permits; note which models
+      expose thinking and under which params
+
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`
       has placeholders; stray `examples_cfgcheck.rs` removed
