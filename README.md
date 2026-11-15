@@ -36,6 +36,19 @@ backend has headroom, and wait cleanly when everything is throttled.
   it returns 429 immediately with a `Retry-After` header instead of holding.
 - **Streaming (SSE)** — `stream: true` is passed through chunk-by-chunk; usage is
   recovered from the final SSE chunk.
+- **Single active chat request** — chat completions are serialized through one
+  process-wide slot. Later requests wait until the previous response body ends
+  or its client disconnects; each distinct queued request makes its own
+  upstream call.
+- **Duplicate request reuse** — concurrent requests with the same JSON body
+  share one upstream call. One successful response is kept for 30 seconds so
+  short client retry loops can reuse it. SSE still streams to the first caller;
+  duplicates receive a replay after completion. Replay capture is capped at
+  8 MiB; oversized, interrupted, and unsuccessful responses are not reused.
+- **Admin dashboard** — a built-in page at `/v1/admin/` displays protected
+  deployment, rate-window, cooldown, request/token, and signature-cache status.
+  Set `admin_token` to enable the page and enter that token when prompted; the
+  browser keeps it for the current tab session and sends it only to admin APIs.
 
 ## Endpoints
 
@@ -45,6 +58,7 @@ backend has headroom, and wait cleanly when everything is throttled.
 | GET | `/v1/models` | list configured model ids |
 | GET | `/v1/admin/status` | per-deployment limit/cooldown/usage report (requires `admin_token`) |
 | GET | `/v1/admin/signatures` | thought-signature cache size + masked recent keys (requires `admin_token`) |
+| GET | `/v1/admin/` | built-in status dashboard (enabled when `admin_token` is set) |
 | POST | `/v1/chat/completions` | chat completions, streaming or not |
 
 ## Configuration
@@ -64,12 +78,14 @@ flags apply without restarting. Rate-limit windows are carried over by
 deployment key, so a reload does not reset in-progress RPD/TPM budgets. A
 failed parse logs an error and keeps the previous config serving. In-flight
 requests keep the router they started with. Top-level settings (e.g.
-`max_wait_secs`, cooldowns) are read at startup and still require a restart.
+`max_wait_secs`, `max_concurrent_requests`, cooldowns) are read at startup and
+still require a restart.
 
 ```json
 {
   "listen_addr": "127.0.0.1:8080",
   "max_wait_secs": 300,
+  "max_concurrent_requests": 1,
   "upstream_timeout_secs": 120,
   "relay_failed_ttl_secs": 300,
   "models": [
@@ -151,6 +167,10 @@ Other fields:
 
 Top-level settings:
 
+- `max_concurrent_requests` (default 1): maximum number of chat-completion
+  requests active at once. Increase it to allow parallel upstream calls; exact
+  duplicate requests still share one upstream call. Must be positive and is
+  startup-only, so restart the proxy after changing it.
 - `non_blocking_429` (default false): when true, if every model is at its rate
   limits the proxy returns 429 immediately with a `Retry-After` header (time
   until the earliest clear, capped at `max_wait_secs`; long-window blocks are

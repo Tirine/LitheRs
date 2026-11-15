@@ -23,11 +23,18 @@ use {
         task::{Context, Poll},
         time::{Duration, Instant},
     },
-    tokio::{sync::Mutex, task::AbortHandle},
+    tokio::{
+        sync::{Mutex, OwnedSemaphorePermit, Semaphore},
+        task::AbortHandle,
+    },
     tokio_stream::wrappers::ReceiverStream,
+    tracing::Instrument,
 };
 
 static REQ_COUNTER: AtomicU64 = AtomicU64::new(0);
+const DEDUP_RESPONSE_CAP: usize = 1 << 23;
+const DEDUP_CACHE_TTL: Duration = Duration::from_secs(30);
+const ADMIN_DASHBOARD_HTML: &str = include_str!("../admin.html");
 
 /// Short per-request id for correlating log lines across hops.
 fn new_request_id() -> String {
@@ -43,17 +50,23 @@ pub struct AppState {
     /// Active router. Wrapped in a lock so a config hot-reload can swap it
     /// atomically; per-request code clones the `Arc` once and uses a stable
     /// router for the whole request, so in-flight requests are never dropped.
-    pub router:       Arc<std::sync::RwLock<Arc<Router>>>,
-    pub http:         reqwest::Client,
-    pub config:       Config,
+    pub router:                Arc<std::sync::RwLock<Arc<Router>>>,
+    pub http:                  reqwest::Client,
+    pub config:                Config,
     /// Tool-call `id` -> Gemini `thought_signature`, captured from upstream
     /// responses and re-injected into echoed function calls (the relay).
     /// Bounded, oldest-evicted cache (see `sigcache::SignatureCache`).
-    pub signatures:   Arc<std::sync::Mutex<crate::sigcache::SignatureCache>>,
+    pub signatures:            Arc<std::sync::Mutex<crate::sigcache::SignatureCache>>,
+    /// Global chat-request limit. The permit remains held until the response
+    /// body finishes or the client disconnects.
+    pub active_requests:       Arc<Semaphore>,
+    /// Coalesces exact duplicate chat request bodies and retains one bounded
+    /// recent response for short client retry loops.
+    pub deduplicated_requests: Arc<DeduplicatedRequests>,
     /// Abort handles for in-flight SSE upstream forwarders. Graceful shutdown
     /// aborts these after a short grace period so a single Ctrl+C drains
     /// within a bounded time instead of waiting for providers to finish.
-    pub inflight_sse: Arc<InflightSseRegistry>,
+    pub inflight_sse:          Arc<InflightSseRegistry>,
 }
 
 impl AppState {
@@ -65,6 +78,228 @@ impl AppState {
 #[derive(Default)]
 pub struct InflightSseRegistry {
     handles: std::sync::Mutex<Vec<AbortHandle>>,
+}
+
+#[derive(Default)]
+pub struct DeduplicatedRequests {
+    state: std::sync::Mutex<DeduplicatedRequestsState>,
+}
+
+#[derive(Default)]
+struct DeduplicatedRequestsState {
+    running: HashMap<Arc<Vec<u8>>, Arc<DeduplicatedCall>>,
+    recent:  Option<(Arc<Vec<u8>>, Arc<DeduplicatedCall>, Instant)>,
+}
+
+struct DeduplicatedCall {
+    state:   std::sync::Mutex<DeduplicatedCallState>,
+    changed: tokio::sync::watch::Sender<bool>,
+}
+
+enum DeduplicatedCallState {
+    Running,
+    Complete(CachedResponse),
+    Unshareable,
+}
+
+#[derive(Clone)]
+struct CachedResponse {
+    status:  StatusCode,
+    version: axum::http::Version,
+    headers: HeaderMap,
+    body:    axum::body::Bytes,
+}
+
+enum DedupClaim {
+    Leader(DedupLeader),
+    Existing(Arc<DeduplicatedCall>),
+}
+
+struct DedupLeader {
+    registry: Arc<DeduplicatedRequests>,
+    key:      Option<Arc<Vec<u8>>>,
+    call:     Arc<DeduplicatedCall>,
+}
+
+impl DeduplicatedRequests {
+    fn claim(self: &Arc<Self>, key: Arc<Vec<u8>>) -> DedupClaim {
+        let mut state = self.state.lock().unwrap();
+        if state
+            .recent
+            .as_ref()
+            .is_some_and(|(_, _, completed_at)| completed_at.elapsed() >= DEDUP_CACHE_TTL)
+        {
+            state.recent = None;
+        }
+        if let Some((recent_key, call, _)) = &state.recent
+            && recent_key == &key
+        {
+            return DedupClaim::Existing(call.clone());
+        }
+        if let Some(call) = state.running.get(&key) {
+            return DedupClaim::Existing(call.clone());
+        }
+
+        let call = Arc::new(DeduplicatedCall {
+            state:   std::sync::Mutex::new(DeduplicatedCallState::Running),
+            changed: tokio::sync::watch::channel(false).0,
+        });
+        state.running.insert(key.clone(), call.clone());
+        DedupClaim::Leader(DedupLeader {
+            registry: self.clone(),
+            key: Some(key),
+            call,
+        })
+    }
+
+    fn complete(&self, key: Arc<Vec<u8>>, call: Arc<DeduplicatedCall>, response: CachedResponse) {
+        *call.state.lock().unwrap() = DeduplicatedCallState::Complete(response);
+        call.changed.send_replace(true);
+        let mut state = self.state.lock().unwrap();
+        state.running.remove(&key);
+        state.recent = Some((key, call, Instant::now()));
+    }
+
+    fn unshareable(&self, key: &Arc<Vec<u8>>, call: &Arc<DeduplicatedCall>) {
+        *call.state.lock().unwrap() = DeduplicatedCallState::Unshareable;
+        call.changed.send_replace(true);
+        let mut state = self.state.lock().unwrap();
+        if state
+            .running
+            .get(key)
+            .is_some_and(|running| Arc::ptr_eq(running, call))
+        {
+            state.running.remove(key);
+        }
+    }
+}
+
+impl DeduplicatedCall {
+    async fn response(&self) -> Option<CachedResponse> {
+        let mut changed = self.changed.subscribe();
+        loop {
+            let result = {
+                match &*self.state.lock().unwrap() {
+                    DeduplicatedCallState::Running => None,
+                    DeduplicatedCallState::Complete(response) => Some(Some(response.clone())),
+                    DeduplicatedCallState::Unshareable => Some(None),
+                }
+            };
+            if let Some(result) = result {
+                return result;
+            }
+            if changed.changed().await.is_err() {
+                return None;
+            }
+        }
+    }
+}
+
+impl Drop for DedupLeader {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.registry.unshareable(&key, &self.call);
+        }
+    }
+}
+
+impl DedupLeader {
+    fn capture_response(mut self, response: Response, permit: OwnedSemaphorePermit) -> Response {
+        let key = self.key.take().expect("leader key is present");
+        let (parts, body) = response.into_parts();
+        let shareable = parts.status.is_success();
+        if !shareable {
+            self.registry.unshareable(&key, &self.call);
+        }
+        let stream = DeduplicatedResponseStream {
+            inner: Box::pin(body.into_data_stream()),
+            registry: self.registry.clone(),
+            key,
+            call: self.call.clone(),
+            status: parts.status,
+            version: parts.version,
+            headers: parts.headers.clone(),
+            captured: Vec::new(),
+            shareable,
+            permit: Some(permit),
+        };
+        Response::from_parts(parts, Body::from_stream(stream))
+    }
+}
+
+struct DeduplicatedResponseStream {
+    inner:     Pin<Box<dyn Stream<Item = Result<axum::body::Bytes, axum::Error>> + Send>>,
+    registry:  Arc<DeduplicatedRequests>,
+    key:       Arc<Vec<u8>>,
+    call:      Arc<DeduplicatedCall>,
+    status:    StatusCode,
+    version:   axum::http::Version,
+    headers:   HeaderMap,
+    captured:  Vec<u8>,
+    shareable: bool,
+    permit:    Option<OwnedSemaphorePermit>,
+}
+
+impl Stream for DeduplicatedResponseStream {
+    type Item = Result<axum::body::Bytes, axum::Error>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        match this.inner.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(chunk))) => {
+                if this.shareable {
+                    if this.captured.len().saturating_add(chunk.len()) <= DEDUP_RESPONSE_CAP {
+                        this.captured.extend_from_slice(&chunk);
+                    } else {
+                        this.shareable = false;
+                        this.registry.unshareable(&this.key, &this.call);
+                    }
+                }
+                Poll::Ready(Some(Ok(chunk)))
+            },
+            Poll::Ready(Some(Err(error))) => {
+                if this.shareable {
+                    this.shareable = false;
+                    this.registry.unshareable(&this.key, &this.call);
+                }
+                Poll::Ready(Some(Err(error)))
+            },
+            Poll::Ready(None) => {
+                if this.shareable {
+                    this.registry.complete(
+                        this.key.clone(),
+                        this.call.clone(),
+                        CachedResponse {
+                            status:  this.status,
+                            version: this.version,
+                            headers: this.headers.clone(),
+                            body:    axum::body::Bytes::from(std::mem::take(&mut this.captured)),
+                        },
+                    );
+                    this.shareable = false;
+                }
+                this.permit.take();
+                Poll::Ready(None)
+            },
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl Drop for DeduplicatedResponseStream {
+    fn drop(&mut self) {
+        if self.shareable {
+            self.registry.unshareable(&self.key, &self.call);
+        }
+    }
+}
+
+fn cached_response(response: CachedResponse) -> Response {
+    let mut output = Response::new(Body::from(response.body));
+    *output.status_mut() = response.status;
+    *output.version_mut() = response.version;
+    *output.headers_mut() = response.headers;
+    output
 }
 
 impl InflightSseRegistry {
@@ -157,6 +392,23 @@ pub async fn list_models(State(state): State<SharedState>) -> impl IntoResponse 
         StatusCode::OK,
         Json(json!({"object": "list", "data": data})),
     )
+}
+
+/// Serve the static dashboard shell. Data remains protected by the admin API
+/// endpoints, which require the configured bearer token.
+pub async fn admin_dashboard(State(state): State<SharedState>) -> Response {
+    if state.0.config.admin_token.is_none() {
+        return error_response(
+            StatusCode::NOT_FOUND,
+            "admin endpoints not enabled (no admin_token configured)",
+        );
+    }
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        ADMIN_DASHBOARD_HTML,
+    )
+        .into_response()
 }
 
 /// Check the `Authorization: Bearer <token>` header against the config's
@@ -440,6 +692,7 @@ enum UpstreamOutcome {
     Retry {
         status:            StatusCode,
         response:          Response,
+        upstream_message:  Option<String>,
         rate_limit_until:  Option<Instant>,
         rate_limit_source: Option<&'static str>,
     },
@@ -480,10 +733,14 @@ async fn send_once(
     start: Instant,
     request_id: &str,
     inject_thinking: bool,
+    drop_n: bool,
     sampled: bool,
 ) -> UpstreamOutcome {
     let mut upstream_body = body.clone();
     upstream_body["model"] = Value::String(deployment.upstream_model.clone());
+    if drop_n && let Some(object) = upstream_body.as_object_mut() {
+        object.remove("n");
+    }
 
     if inject_thinking && apply_effort_level(&mut upstream_body, deployment) {
         tracing::debug!(
@@ -550,6 +807,7 @@ async fn send_once(
                     StatusCode::BAD_GATEWAY,
                     &format!("upstream error: {e}"),
                 ),
+                upstream_message:  None,
                 rate_limit_until:  None,
                 rate_limit_source: None,
             };
@@ -611,6 +869,7 @@ async fn send_once(
                     bytes,
                 )
                     .into_response(),
+                upstream_message: Some(msg),
                 rate_limit_until,
                 rate_limit_source,
             };
@@ -642,6 +901,7 @@ async fn send_once(
                     StatusCode::BAD_GATEWAY,
                     &format!("failed reading upstream body: {e}"),
                 ),
+                upstream_message:  None,
                 rate_limit_until:  None,
                 rate_limit_source: None,
             };
@@ -684,6 +944,7 @@ async fn send_once(
         return UpstreamOutcome::Retry {
             status,
             response: (status, Json(payload)).into_response(),
+            upstream_message: Some(msg),
             rate_limit_until,
             rate_limit_source,
         };
@@ -775,6 +1036,7 @@ async fn forward_completion(
     let cooldown = Duration::from_secs(state.config.upstream_cooldown_secs.max(1));
     let mut deployment = deployment.clone();
     let mut dropped_thinking = false;
+    let mut dropped_n = false;
     let mut probe_waited = ctx.probe_waited;
 
     loop {
@@ -789,6 +1051,7 @@ async fn forward_completion(
             ctx.start,
             ctx.request_id,
             inject_thinking,
+            dropped_n,
             ctx.sampled,
         )
         .await
@@ -818,10 +1081,27 @@ async fn forward_completion(
             UpstreamOutcome::Retry {
                 status,
                 response,
+                upstream_message,
                 rate_limit_until,
                 rate_limit_source,
             } => {
                 let code = status.as_u16();
+                if !dropped_n
+                    && code == 422
+                    && ctx.body.get("n").is_some()
+                    && upstream_message.as_deref().is_some_and(|message| {
+                        message.to_ascii_lowercase().contains("n is not supported")
+                    })
+                {
+                    dropped_n = true;
+                    tracing::warn!(
+                        request_id = ctx.request_id,
+                        upstream = %deployment.id,
+                        %status,
+                        "upstream rejected n; retrying without it"
+                    );
+                    continue;
+                }
                 // Thinking-level safety net: if the backend rejected the
                 // injected parameter, retry the same deployment once without
                 // it before falling into cooldown/reselect.
@@ -1816,94 +2096,134 @@ pub async fn chat_completions(
 ) -> Response {
     let request_id = new_request_id();
     let span = tracing::info_span!("request", request_id = %request_id);
-    let _guard = span.enter();
+    async move {
+        if let Err(message) = validate_chat_request(&body) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": {
+                        "message": message,
+                        "type": "invalid_request_error",
+                        "param": null,
+                        "code": null,
+                    }
+                })),
+            )
+                .into_response();
+        }
 
-    if let Err(message) = validate_chat_request(&body) {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({
-                "error": {
-                    "message": message,
-                    "type": "invalid_request_error",
-                    "param": null,
-                    "code": null,
-                }
-            })),
-        )
-            .into_response();
-    }
-
-    let model = body.get("model").and_then(|m| m.as_str());
-    // `model: "any"` (or no model field) triggers mix mode: route to whichever
-    // deployment is available across all models, cycling by rate-limit usage.
-    let routed_model = match model {
-        Some(m) if m != "any" => Some(m),
-        _ => None,
-    };
-
-    let estimated_tokens = estimate_tokens(&body);
-    // Sampling: deterministic, counter-based (no entropy). Counter-based
-    // `sample_every_n` takes precedence over `sample_rate`.
-    let sampled = should_sample(
-        REQ_COUNTER.load(Ordering::Relaxed),
-        state.0.config.sample_every_n,
-        state.0.config.sample_rate,
-    );
-    if sampled {
-        log_sampled_transcript(
-            &request_id,
-            None,
-            &serde_json::to_vec(&body).unwrap_or_default(),
-        );
-    }
-
-    // Steer tool requests away from Gemini only when the relay cannot repair
-    // them: an echoed function call with no stored/inline thought signature
-    // AND no fallback signature configured for the deployment.
-    let has_tools = has_tool_calls(&body);
-    let only_capable = {
-        let signatures = state.0.signatures.lock().unwrap();
-        let missing = missing_echo_signatures(&body, &signatures);
-        let has_fallback = state.0.router().has_fallback_signature(routed_model);
-        tracing::debug!(
-            has_tool_calls = has_tools,
-            missing_echo_signatures = missing,
-            has_fallback_signature = has_fallback,
-            "tool-capability steering"
-        );
-        has_tools && missing && !has_fallback
-    };
-
-    tracing::info!(
-        model = ?model,
-        mix = routed_model.is_none(),
-        tokens = estimated_tokens,
-        sampled,
-        "handling chat completion request"
-    );
-    let start = Instant::now();
-    let (deployment, probe_waited) =
-        match acquire_model(&state.0, routed_model, estimated_tokens, only_capable).await {
-            Ok(d) => d,
-            Err(resp) => return *resp,
+        let request_key = Arc::new(serde_json::to_vec(&body).unwrap_or_default());
+        let dedup_leader = loop {
+            match state.0.deduplicated_requests.claim(request_key.clone()) {
+                DedupClaim::Leader(leader) => break leader,
+                DedupClaim::Existing(call) => {
+                    if let Some(response) = call.response().await {
+                        tracing::info!("reused response for duplicate chat request");
+                        return cached_response(response);
+                    }
+                },
+            }
         };
 
-    forward_completion(
-        &state.0,
-        &deployment,
-        CompletionCtx {
-            body: &body,
-            estimated_tokens,
-            start,
-            request_id: &request_id,
-            reselect: ReselectCtx {
-                routed_model,
-                only_capable,
+        let queued_at = Instant::now();
+        let was_queued = state.0.active_requests.available_permits() == 0;
+        if was_queued {
+            tracing::info!("waiting for active request slot");
+        }
+        let permit = match state.0.active_requests.clone().acquire_owned().await {
+            Ok(permit) => permit,
+            Err(_) => {
+                return error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "chat request gate is closed",
+                );
             },
-            probe_waited,
+        };
+        if was_queued {
+            tracing::info!(
+                queued_ms = queued_at.elapsed().as_millis() as u64,
+                "active request slot acquired"
+            );
+        }
+
+        let model = body.get("model").and_then(|m| m.as_str());
+        // `model: "any"` (or no model field) triggers mix mode: route to
+        // whichever deployment is available across all models, cycling
+        // by rate-limit usage.
+        let routed_model = match model {
+            Some(m) if m != "any" => Some(m),
+            _ => None,
+        };
+
+        let estimated_tokens = estimate_tokens(&body);
+        // Sampling: deterministic, counter-based (no entropy). Counter-based
+        // `sample_every_n` takes precedence over `sample_rate`.
+        let sampled = should_sample(
+            REQ_COUNTER.load(Ordering::Relaxed),
+            state.0.config.sample_every_n,
+            state.0.config.sample_rate,
+        );
+        if sampled {
+            log_sampled_transcript(
+                &request_id,
+                None,
+                &serde_json::to_vec(&body).unwrap_or_default(),
+            );
+        }
+
+        // Steer tool requests away from Gemini only when the relay cannot
+        // repair them: an echoed function call with no stored/inline
+        // thought signature AND no fallback signature configured for
+        // the deployment.
+        let has_tools = has_tool_calls(&body);
+        let only_capable = {
+            let signatures = state.0.signatures.lock().unwrap();
+            let missing = missing_echo_signatures(&body, &signatures);
+            let has_fallback = state.0.router().has_fallback_signature(routed_model);
+            tracing::debug!(
+                has_tool_calls = has_tools,
+                missing_echo_signatures = missing,
+                has_fallback_signature = has_fallback,
+                "tool-capability steering"
+            );
+            has_tools && missing && !has_fallback
+        };
+
+        tracing::info!(
+            model = ?model,
+            mix = routed_model.is_none(),
+            tokens = estimated_tokens,
             sampled,
-        },
-    )
+            "handling chat completion request"
+        );
+        let start = Instant::now();
+        let response =
+            match acquire_model(&state.0, routed_model, estimated_tokens, only_capable).await {
+                Ok((deployment, probe_waited)) => {
+                    forward_completion(
+                        &state.0,
+                        &deployment,
+                        CompletionCtx {
+                            body: &body,
+                            estimated_tokens,
+                            start,
+                            request_id: &request_id,
+                            reselect: ReselectCtx {
+                                routed_model,
+                                only_capable,
+                            },
+                            probe_waited,
+                            sampled,
+                        },
+                    )
+                    .await
+                },
+                Err(response) => *response,
+            };
+
+        dedup_leader.capture_response(response, permit)
+    }
+    .instrument(span)
     .await
 }
 

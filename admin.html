@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LitheRs admin</title>
+  <style>
+    :root { color-scheme: dark; font: 14px system-ui, sans-serif; }
+    body { margin: 2rem auto; padding: 0 1rem; max-width: 1100px; background: #111827; color: #e5e7eb; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    button { padding: .55rem .9rem; border: 1px solid #4b5563; border-radius: 6px; background: #1f2937; color: inherit; cursor: pointer; }
+    button:hover { background: #374151; }
+    #message { min-height: 1.5em; color: #fca5a5; }
+    .summary { display: flex; gap: 2rem; margin: 1rem 0; }
+    .summary strong { display: block; font-size: 1.4rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: .7rem; border-bottom: 1px solid #374151; vertical-align: top; }
+    th { color: #9ca3af; font-weight: 600; }
+    .muted { color: #9ca3af; }
+    .window { white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><h1>LitheRs admin</h1><div class="muted">Live deployment and limiter status</div></div>
+    <button id="refresh" type="button">Refresh</button>
+  </header>
+  <p id="message" role="status" aria-live="polite"></p>
+  <section class="summary" aria-label="Signature cache">
+    <div><span class="muted">Cached signatures</span><strong id="signature-count">—</strong></div>
+    <div><span class="muted">Cache capacity</span><strong id="signature-capacity">—</strong></div>
+  </section>
+  <div class="table-wrap">
+    <table>
+      <thead><tr>
+        <th>Deployment</th><th>Model</th><th>Window usage</th><th>Cooldown</th>
+        <th>Requests served</th><th>Tokens served</th>
+      </tr></thead>
+      <tbody id="deployments"><tr><td colspan="6" class="muted">Enter your admin token to load status.</td></tr></tbody>
+    </table>
+  </div>
+  <script>
+    let token = sessionStorage.getItem('lithers-admin-token');
+    const message = document.getElementById('message');
+    const deployments = document.getElementById('deployments');
+    const duration = value => value == null ? '—' : `${Number(value).toFixed(1)} s`;
+    const cell = (row, value) => {
+      const element = document.createElement('td');
+      element.textContent = value;
+      row.append(element);
+    };
+    async function loadStatus() {
+      if (!token) {
+        token = window.prompt('Admin bearer token');
+        if (!token) return;
+        sessionStorage.setItem('lithers-admin-token', token);
+      }
+      message.textContent = 'Loading…';
+      try {
+        const headers = { Authorization: `Bearer ${token}` };
+        const [statusResponse, signaturesResponse] = await Promise.all([
+          fetch('/v1/admin/status', { headers }),
+          fetch('/v1/admin/signatures', { headers })
+        ]);
+        if (statusResponse.status === 401 || signaturesResponse.status === 401) {
+          sessionStorage.removeItem('lithers-admin-token');
+          token = null;
+          message.textContent = 'Token rejected. Refresh to enter it again.';
+          return;
+        }
+        if (!statusResponse.ok || !signaturesResponse.ok) throw new Error('Admin API request failed.');
+        const [status, signatures] = await Promise.all([
+          statusResponse.json(), signaturesResponse.json()
+        ]);
+        deployments.replaceChildren();
+        for (const deployment of status.deployments ?? []) {
+          const row = document.createElement('tr');
+          cell(row, deployment.deployment);
+          cell(row, `${deployment.model} (${deployment.upstream_model})`);
+          const windows = (deployment.windows ?? []).map(window =>
+            `${window.kind}: ${window.used}/${window.max}; clears in ${duration(window.clears_in_secs)}`
+          ).join('\n') || 'Unlimited';
+          const windowCell = document.createElement('td');
+          windowCell.className = 'window';
+          windowCell.textContent = windows;
+          row.append(windowCell);
+          cell(row, duration(deployment.cooldown_until_secs));
+          cell(row, String(deployment.requests_served));
+          cell(row, String(deployment.tokens_served));
+          deployments.append(row);
+        }
+        document.getElementById('signature-count').textContent = signatures.size;
+        document.getElementById('signature-capacity').textContent = signatures.capacity;
+        message.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      } catch (error) {
+        message.textContent = error.message;
+      }
+    }
+    document.getElementById('refresh').addEventListener('click', loadStatus);
+    loadStatus();
+  </script>
+</body>
+</html>

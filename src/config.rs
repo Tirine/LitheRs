@@ -11,6 +11,9 @@ pub struct Config {
     /// Upper bound on how long a request may wait for a model slot.
     #[serde(default = "default_max_wait_secs")]
     pub max_wait_secs:                u64,
+    /// Maximum number of chat completions that may be active at once.
+    #[serde(default = "default_max_concurrent_requests")]
+    pub max_concurrent_requests:      usize,
     /// When true, blocked requests return 429 immediately instead of waiting.
     #[serde(default)]
     pub non_blocking_429:             bool,
@@ -178,6 +181,8 @@ fn default_listen() -> String { "127.0.0.1:8080".to_string() }
 
 fn default_max_wait_secs() -> u64 { 300 }
 
+fn default_max_concurrent_requests() -> usize { 1 }
+
 fn default_upstream_timeout_secs() -> u64 { 120 }
 
 fn default_upstream_cooldown_secs() -> u64 { 30 }
@@ -294,6 +299,14 @@ impl Config {
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.models.is_empty() {
             anyhow::bail!("config must declare at least one model");
+        }
+        if self.max_concurrent_requests == 0
+            || self.max_concurrent_requests > tokio::sync::Semaphore::MAX_PERMITS
+        {
+            anyhow::bail!(
+                "max_concurrent_requests must be between 1 and {}",
+                tokio::sync::Semaphore::MAX_PERMITS
+            );
         }
         if self.relay_failed_ttl_secs == 0 {
             anyhow::bail!("relay_failed_ttl_secs must be positive");

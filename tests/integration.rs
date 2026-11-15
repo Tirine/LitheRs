@@ -16,6 +16,7 @@ use {
             AppState,
             InflightSseRegistry,
             SharedState,
+            admin_dashboard,
             admin_signatures,
             admin_status,
             chat_completions,
@@ -196,6 +197,7 @@ struct RunningProxy {
 async fn start_proxy(config: Config) -> RunningProxy {
     let router = Arc::new(Router::from_config(&config));
     let http = reqwest::Client::builder().build().unwrap();
+    let active_requests = Arc::new(tokio::sync::Semaphore::new(config.max_concurrent_requests));
     let state = SharedState(Arc::new(AppState {
         router: Arc::new(std::sync::RwLock::new(router)),
         http,
@@ -203,11 +205,14 @@ async fn start_proxy(config: Config) -> RunningProxy {
         signatures: Arc::new(std::sync::Mutex::new(
             lithe_proxy::sigcache::SignatureCache::new(),
         )),
+        active_requests,
+        deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(InflightSseRegistry::default()),
     }));
     let app = AxumRouter::new()
         .route("/healthz", axum::routing::get(healthz))
         .route("/v1/models", axum::routing::get(list_models))
+        .route("/v1/admin/", axum::routing::get(admin_dashboard))
         .route("/v1/admin/status", axum::routing::get(admin_status))
         .route("/v1/admin/signatures", axum::routing::get(admin_signatures))
         .route("/v1/chat/completions", post(chat_completions))
@@ -228,6 +233,7 @@ async fn start_proxy(config: Config) -> RunningProxy {
 async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy {
     let router = Arc::new(Router::from_config(&config));
     let http = reqwest::Client::builder().build().unwrap();
+    let active_requests = Arc::new(tokio::sync::Semaphore::new(config.max_concurrent_requests));
     let state = SharedState(Arc::new(AppState {
         router: Arc::new(std::sync::RwLock::new(router)),
         http,
@@ -235,6 +241,8 @@ async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy 
         signatures: Arc::new(std::sync::Mutex::new(
             lithe_proxy::sigcache::SignatureCache::new(),
         )),
+        active_requests,
+        deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(InflightSseRegistry::default()),
     }));
     lithe_proxy::reload::spawn_config_watcher(state.0.clone(), path, Duration::from_millis(150));
@@ -242,6 +250,7 @@ async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy 
     let app = AxumRouter::new()
         .route("/healthz", axum::routing::get(healthz))
         .route("/v1/models", axum::routing::get(list_models))
+        .route("/v1/admin/", axum::routing::get(admin_dashboard))
         .route("/v1/admin/status", axum::routing::get(admin_status))
         .route("/v1/admin/signatures", axum::routing::get(admin_signatures))
         .route("/v1/chat/completions", post(chat_completions))
@@ -327,6 +336,7 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
     Config {
         listen_addr: "127.0.0.1:0".to_string(),
         max_wait_secs,
+        max_concurrent_requests: 1,
         non_blocking_429: false,
         upstream_timeout_secs: 10,
         upstream_cooldown_secs: 2,
@@ -1044,6 +1054,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
     let cfg = Config {
         listen_addr:                  "127.0.0.1:0".to_string(),
         max_wait_secs:                30,
+        max_concurrent_requests:      1,
         upstream_timeout_secs:        10,
         upstream_cooldown_secs:       1,
         upstream_backoff_factor:      2.0,
@@ -1728,6 +1739,36 @@ async fn admin_status_requires_token_and_reflects_usage() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn admin_dashboard_serves_static_page_without_exposing_data() {
+    let (p1, _) = start_mock_upstream().await;
+    let mut cfg = config_with(
+        vec![model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None)],
+        5,
+    );
+    cfg.admin_token = Some("sekrit".to_string());
+    let proxy = start_proxy(cfg).await;
+
+    let resp = reqwest::Client::new()
+        .get(format!("{}/v1/admin/", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "text/html; charset=utf-8");
+    let page = resp.text().await.unwrap();
+    assert!(page.contains("/v1/admin/status"));
+    assert!(page.contains("/v1/admin/signatures"));
+
+    // The page is only a static shell; its data endpoints remain protected.
+    let resp = reqwest::Client::new()
+        .get(format!("{}/v1/admin/status", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn admin_signatures_requires_token_and_reports_size() {
     let (p1, _) = start_mock_upstream().await;
     let mut cfg = config_with(
@@ -1772,6 +1813,13 @@ async fn admin_endpoints_disabled_when_no_token_configured() {
 
     let resp = reqwest::Client::new()
         .get(format!("{}/v1/admin/signatures", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let resp = reqwest::Client::new()
+        .get(format!("{}/v1/admin/", proxy.base))
         .send()
         .await
         .unwrap();

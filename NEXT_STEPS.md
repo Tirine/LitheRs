@@ -624,6 +624,52 @@ Notes on the implementation:
 - [ ] Live-test per backend once free-tier quota permits; note which models
       expose thinking and under which params
 
+## Phase 36 — Prefer low token-limit models when the request fits
+- [ ] In `select()` (pool) and `select_any()` (mix), once a deployment is
+      available (request fits every window), order candidates so the smallest
+      token-limit deployment that can still hold the estimated tokens is tried
+      first — small requests use small-TPM backends, preserving large-TPM
+      headroom for requests that actually need it
+- [ ] Tie-break order: token-limit ascending (smallest first) → `load_score`
+      → round-robin; unlimited deployments stay fallback-only, and a request
+      that exceeds a model's TPM is naturally excluded by availability
+- [ ] Unit tests: small request picks the small-TPM member of a mixed pool
+      (pool + mix); a large request picks the large-TPM member; when the
+      small member is exhausted, selection spills to the next fit; unlimited
+      fallback unchanged
+- [ ] Document the behavior in `README.md`; note it changes *which* model
+      serves a small request, not the limits themselves
+
+## Phase 37 — Shared provider quotas and duplicate-request coalescing
+- [ ] Define a provider quota group that can be shared by several deployments
+      (for example, all Mistral models using one API key); support shared
+      request and token windows alongside each deployment's private windows
+- [ ] Make shared-window admission and reservation atomic with deployment
+      admission so concurrent requests cannot collectively overshoot a
+      provider RPM/TPM quota while selecting different models
+- [ ] Include shared windows in dynamic-sleep calculations, admin status, and
+      persisted limiter state; preserve the group across config reloads by a
+      stable group id
+- [ ] Decide precedence when a provider quota and a deployment quota clear at
+      different times, then add unit tests for combined RPM/TPM limits,
+      concurrent reservations, fallback selection, reload, and persistence
+- [ ] Document the configuration shape and the distinction between provider
+      quotas shared across models and limits private to one deployment
+- [ ] Add an exact-request fingerprint for safe duplicate detection, with a
+      bounded in-flight registry and configurable entry/response size limits
+- [ ] For identical non-streaming requests arriving while one upstream call is
+      in flight, coalesce them onto the same result so client retry bursts do
+      not consume provider quota repeatedly; every waiter still receives its
+      own response
+- [ ] Define behavior for streaming, tool calls, auth-sensitive requests, and
+      requests whose bodies differ only in transient fields; default to no
+      coalescing when replaying could be unsafe
+- [ ] Decide whether completed-result caching belongs in a separate opt-in
+      phase; start with in-flight coalescing only, then add tests proving six
+      identical retries produce one upstream request and six client responses
+- [ ] Add request-id and coalescing metrics/log fields so duplicate bursts can
+      be diagnosed without logging full request bodies
+
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`
       has placeholders; stray `examples_cfgcheck.rs` removed

@@ -9,6 +9,7 @@ use {
         proxy::{
             AppState,
             SharedState,
+            admin_dashboard,
             admin_signatures,
             admin_status,
             chat_completions,
@@ -100,6 +101,8 @@ async fn main() -> anyhow::Result<()> {
         http,
         config: config.clone(),
         signatures: signatures.clone(),
+        active_requests: Arc::new(tokio::sync::Semaphore::new(config.max_concurrent_requests)),
+        deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(lithe_proxy::proxy::InflightSseRegistry::default()),
     }));
     let state_arc = state.0.clone();
@@ -114,6 +117,7 @@ async fn main() -> anyhow::Result<()> {
     let app = AxumRouter::new()
         .route("/healthz", get(healthz))
         .route("/v1/models", get(list_models))
+        .route("/v1/admin/", get(admin_dashboard))
         .route("/v1/admin/status", get(admin_status))
         .route("/v1/admin/signatures", get(admin_signatures))
         .route("/v1/chat/completions", post(chat_completions))
