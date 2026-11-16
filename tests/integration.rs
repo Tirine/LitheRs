@@ -201,13 +201,13 @@ async fn start_proxy(config: Config) -> RunningProxy {
     let state = SharedState(Arc::new(AppState {
         router: Arc::new(std::sync::RwLock::new(router)),
         http,
-        config,
         signatures: Arc::new(std::sync::Mutex::new(
             lithe_proxy::sigcache::SignatureCache::new(),
         )),
         active_requests,
         deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(InflightSseRegistry::default()),
+        config: std::sync::RwLock::new(config),
     }));
     let app = AxumRouter::new()
         .route("/healthz", axum::routing::get(healthz))
@@ -229,7 +229,7 @@ async fn start_proxy(config: Config) -> RunningProxy {
 }
 
 /// Like [`start_proxy`] but also watches `path` for changes and hot-swaps the
-/// active router (config hot-reload).
+/// active router and top-level config (config hot-reload).
 async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy {
     let router = Arc::new(Router::from_config(&config));
     let http = reqwest::Client::builder().build().unwrap();
@@ -237,13 +237,13 @@ async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy 
     let state = SharedState(Arc::new(AppState {
         router: Arc::new(std::sync::RwLock::new(router)),
         http,
-        config,
         signatures: Arc::new(std::sync::Mutex::new(
             lithe_proxy::sigcache::SignatureCache::new(),
         )),
         active_requests,
         deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(InflightSseRegistry::default()),
+        config: std::sync::RwLock::new(config),
     }));
     lithe_proxy::reload::spawn_config_watcher(state.0.clone(), path, Duration::from_millis(150));
 
@@ -1287,6 +1287,191 @@ async fn hot_reload_adds_model_and_rejects_invalid_config() {
     );
     let (s, _) = chat(&proxy, "a", false).await;
     assert_eq!(s, StatusCode::OK);
+
+    let _ = fs::remove_file(&path);
+}
+
+/// Write a full top-level config JSON (with selectable hot-swappable fields)
+/// to `path` and bump its mtime so the reload watcher picks it up.
+fn write_reload_config_json(
+    path: &PathBuf,
+    admin_token: Option<&str>,
+    max_wait_secs: u64,
+    non_blocking_429: bool,
+    models_json: &str,
+) {
+    let token_line = match admin_token {
+        Some(token) => format!("  \"admin_token\": \"{token}\","),
+        None => "  \"admin_token\": null,".to_string(),
+    };
+    let content = format!(
+        r#"{{
+  "listen_addr": "127.0.0.1:0",
+  "max_wait_secs": {max_wait_secs},
+  "upstream_timeout_secs": 10,
+  "upstream_cooldown_secs": 2,
+  "upstream_backoff_factor": 2.0,
+  "relay_failed_ttl_secs": 300,
+  "long_limit_min_secs": 600,
+  "probe_interval_secs": 300,
+  "non_blocking_429": {non_blocking_429},
+  {token_line}
+  "models": [ {models_json} ]
+}}"#
+    );
+    fs::write(path, content).unwrap();
+    let f = fs::OpenOptions::new().write(true).open(path).unwrap();
+    let _ = f.set_modified(SystemTime::now());
+}
+
+fn reload_test_path() -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "lithe-reload-top-{}-{}.json",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ))
+}
+
+fn reload_endpoint_json(port: u16, limits: Option<Value>) -> String {
+    let upstream_model = match limits {
+        Some(limits) => {
+            json!({
+                "id": "m",
+                "upstream_model": "m-up",
+                "tool_calling": true,
+                "request_limits": limits,
+            })
+        },
+        None => {
+            json!({
+                "id": "m",
+                "upstream_model": "m-up",
+                "tool_calling": true,
+            })
+        },
+    };
+    serde_json::to_string(&json!({
+        "id": "endpoint-m",
+        "base_url": format!("http://127.0.0.1:{port}/v1"),
+        "api_key": "",
+        "upstream_models": [upstream_model],
+    }))
+    .unwrap()
+}
+
+async fn admin_status_code(base: &str, token: &str) -> StatusCode {
+    reqwest::Client::new()
+        .get(format!("{base}/v1/admin/status"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Reload hot-swaps the `admin_token` used to gate the admin endpoints.
+#[tokio::test(flavor = "multi_thread")]
+async fn hot_reload_swaps_admin_token() {
+    let (p1, _h1) = start_mock_upstream().await;
+    let path = reload_test_path();
+    let endpoint = reload_endpoint_json(p1, None);
+    write_reload_config_json(&path, Some("token-one"), 5, false, &endpoint);
+    let proxy = start_proxy_with_reload(Config::load(&path).unwrap(), path.clone()).await;
+
+    assert_eq!(
+        admin_status_code(&proxy.base, "token-one").await,
+        StatusCode::OK
+    );
+
+    write_reload_config_json(&path, Some("token-two"), 5, false, &endpoint);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    assert_eq!(
+        admin_status_code(&proxy.base, "token-one").await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        admin_status_code(&proxy.base, "token-two").await,
+        StatusCode::OK
+    );
+
+    let _ = fs::remove_file(&path);
+}
+
+/// Reload hot-swaps `max_wait_secs`: after reducing it, a blocked request
+/// times out much sooner than the previous (larger) wait would allow.
+#[tokio::test(flavor = "multi_thread")]
+async fn hot_reload_applies_max_wait_secs() {
+    let (p1, _h1) = start_mock_upstream().await;
+    let path = reload_test_path();
+    let endpoint = reload_endpoint_json(p1, Some(json!([{"value": 1, "time": 2.0}])));
+    write_reload_config_json(&path, None, 50, false, &endpoint);
+    let proxy = start_proxy_with_reload(Config::load(&path).unwrap(), path.clone()).await;
+
+    let (s1, _) = chat_with_content(&proxy, "m", "first request", false).await;
+    assert_eq!(s1, StatusCode::OK);
+
+    // Blocked for ~2s, but the old 50s max_wait lets it succeed.
+    let start = std::time::Instant::now();
+    let (s2, _) = chat_with_content(&proxy, "m", "second request", false).await;
+    assert_eq!(s2, StatusCode::OK);
+    assert!(
+        start.elapsed() >= Duration::from_millis(1500),
+        "second request should have waited for its window to clear"
+    );
+
+    // Reload with a 1s max_wait: the next blocked request must time out.
+    write_reload_config_json(&path, None, 1, false, &endpoint);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    let start = std::time::Instant::now();
+    let (s3, v3) = chat_with_content(&proxy, "m", "third request", false).await;
+    assert_eq!(s3, StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        start.elapsed() < Duration::from_millis(1500),
+        "reloaded max_wait_secs should cap the wait well under 1.5s"
+    );
+    let message = v3["error"]["message"].as_str().unwrap();
+    assert!(message.contains("timed out"), "unexpected error: {message}");
+
+    let _ = fs::remove_file(&path);
+}
+
+/// Reload hot-swaps `non_blocking_429`: after enabling it, a blocked request
+/// returns an immediate 429 instead of waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn hot_reload_toggles_non_blocking_429() {
+    let (p1, _h1) = start_mock_upstream().await;
+    let path = reload_test_path();
+    let endpoint = reload_endpoint_json(p1, Some(json!([{"value": 1, "time": 1.0}])));
+    write_reload_config_json(&path, None, 5, false, &endpoint);
+    let proxy = start_proxy_with_reload(Config::load(&path).unwrap(), path.clone()).await;
+
+    let (s1, _) = chat_with_content(&proxy, "m", "first request", false).await;
+    assert_eq!(s1, StatusCode::OK);
+
+    // Non-blocking off: the blocked request waits and succeeds.
+    let start = std::time::Instant::now();
+    let (s2, _) = chat_with_content(&proxy, "m", "second request", false).await;
+    assert_eq!(s2, StatusCode::OK);
+    assert!(start.elapsed() >= Duration::from_millis(700));
+
+    // Reload with non_blocking_429 on: the next blocked request is refused
+    // immediately with Retry-After.
+    write_reload_config_json(&path, None, 5, true, &endpoint);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    let start = std::time::Instant::now();
+    let (s3, _, headers) = send_chat_with_headers(&proxy, "m", "third request", false).await;
+    assert_eq!(s3, StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        start.elapsed() < Duration::from_millis(200),
+        "non-blocking 429 should return immediately"
+    );
+    assert_eq!(headers.get("Retry-After").unwrap(), "1");
 
     let _ = fs::remove_file(&path);
 }

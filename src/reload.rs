@@ -31,9 +31,14 @@ pub fn spawn_config_watcher(
                     let old_router = state.router.read().unwrap().clone();
                     let snaps = old_router.limiter_snapshot();
                     new_router.restore_limiter_snapshots(&snaps);
+                    // Swap the full top-level config so timeout/cooldown/admin/
+                    // capture/sampling fields take effect without a restart.
+                    // `listen_addr` stays startup-only (the socket is already
+                    // bound) and `models` is applied via the router swap.
+                    *state.config.write().unwrap() = new_config.clone();
                     tracing::info!(
                         models = new_config.models.len(),
-                        "config reloaded; swapped active router"
+                        "config reloaded; swapped active router and config"
                     );
                     *state.router.write().unwrap() = Arc::new(new_router);
                 },

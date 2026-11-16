@@ -99,11 +99,11 @@ async fn main() -> anyhow::Result<()> {
     let state = SharedState(Arc::new(AppState {
         router: router_lock,
         http,
-        config: config.clone(),
         signatures: signatures.clone(),
         active_requests: Arc::new(tokio::sync::Semaphore::new(config.max_concurrent_requests)),
         deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(lithe_proxy::proxy::InflightSseRegistry::default()),
+        config: std::sync::RwLock::new(config.clone()),
     }));
     let state_arc = state.0.clone();
 
@@ -111,7 +111,8 @@ async fn main() -> anyhow::Result<()> {
     // successful re-parse (failed parses keep the old config serving).
     reload::spawn_config_watcher(state_arc.clone(), config_path, Duration::from_secs(2));
 
-    let listener = tokio::net::TcpListener::bind(&state.0.config.listen_addr).await?;
+    let listen_addr = state.0.cfg().listen_addr.clone();
+    let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
     tracing::info!(addr = %listener.local_addr()?, "listening");
 
     let app = AxumRouter::new()
@@ -194,7 +195,7 @@ async fn shutdown_signal(state: Arc<AppState>) {
         std::process::exit(130);
     });
 
-    let grace = Duration::from_secs(state.config.shutdown_grace_secs.max(1));
+    let grace = Duration::from_secs(state.cfg().shutdown_grace_secs.max(1));
     tokio::spawn(async move {
         tokio::time::sleep(grace).await;
         let aborted = state.inflight_sse.abort_all();

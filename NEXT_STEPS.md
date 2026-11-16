@@ -587,14 +587,28 @@ Notes on the implementation:
 - [ ] No new data plumbing; document route in README
 
 ## Phase 33 — Hot-reload extended to top-level config fields
-- [ ] On reload, swap the full `state.config` (currently only the active
+- [x] On reload, swap the full `state.config` (currently only the active
       router is swapped; `listen_addr`, timeouts, cooldowns, `admin_token`,
       capture_* stay startup-only)
-- [ ] Keep `listen_addr` startup-only (socket already bound) and decide which
+- [x] Keep `listen_addr` startup-only (socket already bound) and decide which
       fields are safe to hot-swap (timeouts, cooldowns, `admin_token`,
       capture_*); document the split
-- [ ] Test: change `max_wait_secs`/`admin_token`/capture fields via reload and
+- [x] Test: change `max_wait_secs`/`admin_token`/capture fields via reload and
       assert new behavior without restart
+
+### Completed — Phase 33 (hot-reload of top-level config)
+`AppState.config` moved behind an `RwLock<Config>` with a `cfg()` snapshot
+accessor; `reload::spawn_config_watcher` now writes the re-parsed config into
+it on success (alongside the router swap). Per-request reads
+(`max_wait_secs`, `non_blocking_429`, `probe_interval_secs`,
+`upstream_cooldown_secs`, `upstream_backoff_factor`, `long_limit_min_secs`,
+`admin_token`, `capture_*`, `sample_*`) now see the reloaded values.
+Startup-only (documented in README): `listen_addr`,
+`max_concurrent_requests`, `upstream_timeout_secs`, `models` (via router
+swap), `limits_state_path`/`signatures_state_path`/`limits_persist_interval_secs`.
+Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
+`hot_reload_toggles_non_blocking_429` (all TDD-red first), plus the existing
+`hot_reload_adds_model_and_rejects_invalid_config`.
 
 ## Phase 34 — Optional retry jitter flag
 - [ ] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic

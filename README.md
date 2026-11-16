@@ -73,14 +73,18 @@ Config files are parsed as JSONC: `//` and `/* ... */` comments and trailing
 commas are allowed. A limit with value `0` is treated as disabled (no window).
 
 The config file is hot-reloaded: it is re-polled every ~2s (by mtime), and on
-a successful re-parse the active router is swapped atomically — added/removed
-models and changed limits, spacing, fallback signatures, and tool-calling
-flags apply without restarting. Rate-limit windows are carried over by
-deployment key, so a reload does not reset in-progress RPD/TPM budgets. A
-failed parse logs an error and keeps the previous config serving. In-flight
-requests keep the router they started with. Top-level settings (e.g.
-`max_wait_secs`, `max_concurrent_requests`, cooldowns) are read at startup and
-still require a restart.
+a successful re-parse the active router **and** the top-level config are
+swapped atomically — added/removed models and changed limits, spacing,
+fallback signatures, tool-calling flags, timeouts, cooldowns, `admin_token`,
+capture settings, and sampling fields apply without restarting. Rate-limit
+windows are carried over by deployment key, so a reload does not reset
+in-progress RPD/TPM budgets. A failed parse logs an error and keeps the
+previous config serving. In-flight requests keep the router they started with.
+Startup-only fields still require a restart: `listen_addr` (the socket is
+already bound), `max_concurrent_requests` (the request semaphore is sized at
+startup), `upstream_timeout_secs` (baked into the HTTP client), `models`
+(handled by the router swap), and the persistence paths/intervals
+(`limits_state_path`, `signatures_state_path`, `limits_persist_interval_secs`).
 
 ```json
 {
@@ -216,7 +220,7 @@ Top-level settings:
 - `capture_full_stream` (default false): when true, tee the entire upstream
   SSE stream into memory (bounded by `capture_stream_cap_bytes`) and log it at
   DEBUG as `stream full capture`, for debugging. When false, only the capped
-  tail is kept for usage/signature recovery. Startup-only (not hot-reloaded).
+  tail is kept for usage/signature recovery. Hot-reloaded.
 - `capture_stream_cap_bytes` (default 8388608 / 8 MiB): cap (bytes) on the
   full-stream capture buffer; further bytes are dropped and the capture is
   logged with `capture_truncated = true`.

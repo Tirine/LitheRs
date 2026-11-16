@@ -52,7 +52,7 @@ pub struct AppState {
     /// router for the whole request, so in-flight requests are never dropped.
     pub router:                Arc<std::sync::RwLock<Arc<Router>>>,
     pub http:                  reqwest::Client,
-    pub config:                Config,
+    pub config:                std::sync::RwLock<Config>,
     /// Tool-call `id` -> Gemini `thought_signature`, captured from upstream
     /// responses and re-injected into echoed function calls (the relay).
     /// Bounded, oldest-evicted cache (see `sigcache::SignatureCache`).
@@ -72,6 +72,12 @@ pub struct AppState {
 impl AppState {
     /// The currently active router.
     pub fn router(&self) -> Arc<Router> { self.router.read().unwrap().clone() }
+
+    /// The currently active top-level config. Hot-reload swaps the whole
+    /// config; per-request fields are read through this snapshot.
+    pub fn cfg(&self) -> std::sync::RwLockReadGuard<'_, Config> {
+        self.config.read().expect("config lock poisoned")
+    }
 }
 
 /// Registry of abort handles for in-flight SSE upstream forwarders.
@@ -399,7 +405,7 @@ pub async fn list_models(State(state): State<SharedState>) -> impl IntoResponse 
 /// Serve the static dashboard shell. Data remains protected by the admin API
 /// endpoints, which require the configured bearer token.
 pub async fn admin_dashboard(State(state): State<SharedState>) -> Response {
-    if state.0.config.admin_token.is_none() {
+    if state.0.cfg().admin_token.is_none() {
         return error_response(
             StatusCode::NOT_FOUND,
             "admin endpoints not enabled (no admin_token configured)",
@@ -417,7 +423,7 @@ pub async fn admin_dashboard(State(state): State<SharedState>) -> Response {
 /// `admin_token`. When no token is configured the admin endpoints are
 /// disabled (404).
 fn authorize_admin(state: &AppState, headers: &HeaderMap) -> Result<(), Box<Response>> {
-    let Some(token) = &state.config.admin_token else {
+    let Some(token) = &state.cfg().admin_token else {
         return Err(Box::new(error_response(
             StatusCode::NOT_FOUND,
             "admin endpoints not enabled (no admin_token configured)",
@@ -572,7 +578,7 @@ async fn acquire_model(
     only_capable: bool,
     mut spacing_slept: Duration,
 ) -> Result<(Arc<crate::router::Deployment>, bool, Duration), Box<Response>> {
-    let deadline = Instant::now() + Duration::from_secs(state.config.max_wait_secs);
+    let deadline = Instant::now() + Duration::from_secs(state.cfg().max_wait_secs);
     let mut waited = Duration::ZERO;
     let waited_probe = false;
     loop {
@@ -605,13 +611,13 @@ async fn acquire_model(
                 )));
             },
             Err(RouteError::Blocked { retry_at, probe }) => {
-                if state.config.non_blocking_429 {
+                if state.cfg().non_blocking_429 {
                     let (sleep_for, _) = blocked_sleep(
                         retry_at,
                         now,
-                        Duration::from_secs(state.config.max_wait_secs),
+                        Duration::from_secs(state.cfg().max_wait_secs),
                         probe,
-                        Duration::from_secs(state.config.probe_interval_secs),
+                        Duration::from_secs(state.cfg().probe_interval_secs),
                     );
                     tracing::warn!(
                         model = ?model,
@@ -627,7 +633,7 @@ async fn acquire_model(
                 if now >= deadline {
                     tracing::warn!(
                         model = ?model,
-                        waited_secs = state.config.max_wait_secs,
+                        waited_secs = state.cfg().max_wait_secs,
                         "all models blocked until the wait deadline; returning 429"
                     );
                     return Err(Box::new(error_response_with_retry(
@@ -641,7 +647,7 @@ async fn acquire_model(
                     now,
                     deadline - now,
                     probe,
-                    Duration::from_secs(state.config.probe_interval_secs),
+                    Duration::from_secs(state.cfg().probe_interval_secs),
                 );
                 tracing::debug!(
                     model = ?model,
@@ -1050,8 +1056,8 @@ async fn forward_completion(
     deployment: &Arc<crate::router::Deployment>,
     ctx: CompletionCtx<'_>,
 ) -> Response {
-    let deadline = Instant::now() + Duration::from_secs(state.config.max_wait_secs);
-    let cooldown = Duration::from_secs(state.config.upstream_cooldown_secs.max(1));
+    let deadline = Instant::now() + Duration::from_secs(state.cfg().max_wait_secs);
+    let cooldown = Duration::from_secs(state.cfg().upstream_cooldown_secs.max(1));
     let mut deployment = deployment.clone();
     let mut dropped_thinking = false;
     let mut dropped_n = false;
@@ -1087,7 +1093,7 @@ async fn forward_completion(
                 // blocked.
                 if probe_waited {
                     let cleared =
-                        deployment.clear_long_limits(state.config.long_limit_min_secs as f64);
+                        deployment.clear_long_limits(state.cfg().long_limit_min_secs as f64);
                     tracing::info!(
                         request_id = ctx.request_id,
                         upstream = %deployment.id,
@@ -1153,8 +1159,8 @@ async fn forward_completion(
                 let cooldown_until = state.router().cooldown_exp(
                     &deployment,
                     cooldown,
-                    state.config.upstream_backoff_factor,
-                    Duration::from_secs(state.config.max_wait_secs),
+                    state.cfg().upstream_backoff_factor,
+                    Duration::from_secs(state.cfg().max_wait_secs),
                     rate_limit_until,
                     Instant::now(),
                 );
@@ -1724,7 +1730,7 @@ fn stream_response(
     let reg_state = state.clone();
     let task = tokio::spawn(async move {
         const BUF_CAP: usize = 1 << 23; // 8 MiB tail cap
-        let capture_cap = state.config.capture_stream_cap_bytes.max(1);
+        let capture_cap = state.cfg().capture_stream_cap_bytes.max(1);
         let mut gone = client_gone_rx;
         let mut stream = response.bytes_stream();
         let mut complete = false;
@@ -1759,7 +1765,7 @@ fn stream_response(
                                 let mut buf = buffer.lock().await;
                                 push_capped_tail(&mut buf, &bytes, BUF_CAP);
                             }
-                            if state.config.capture_full_stream {
+                            if state.cfg().capture_full_stream {
                                 capture_truncated |=
                                     push_full_capture(&mut full_capture, &bytes, capture_cap);
                             }
@@ -1787,7 +1793,7 @@ fn stream_response(
         if sampled {
             // Prefer the full capture when available; otherwise the capped
             // tail.
-            let sample_bytes = if state.config.capture_full_stream && !full_capture.is_empty() {
+            let sample_bytes = if state.cfg().capture_full_stream && !full_capture.is_empty() {
                 full_capture.as_slice()
             } else {
                 text.as_bytes()
@@ -1834,7 +1840,7 @@ fn stream_response(
             captured,
             "stream response summary"
         );
-        if state.config.capture_full_stream {
+        if state.cfg().capture_full_stream {
             let capture_text = String::from_utf8_lossy(&full_capture).into_owned();
             tracing::debug!(
                 request_id,
@@ -2181,8 +2187,8 @@ pub async fn chat_completions(
         // `sample_every_n` takes precedence over `sample_rate`.
         let sampled = should_sample(
             REQ_COUNTER.load(Ordering::Relaxed),
-            state.0.config.sample_every_n,
-            state.0.config.sample_rate,
+            state.0.cfg().sample_every_n,
+            state.0.cfg().sample_rate,
         );
         if sampled {
             log_sampled_transcript(
