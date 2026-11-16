@@ -126,6 +126,15 @@ impl Deployment {
 
     pub fn is_unlimited(&self) -> bool { !self.limits.has_limits() }
 
+    pub fn min_token_limit(&self) -> u64 {
+        self.limits
+            .tokens
+            .iter()
+            .map(|r| r.value)
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+
     /// Drop events from limit windows whose period exceeds
     /// `long_limit_min_secs` (e.g. RPD/day). Called after a successful probe
     /// of a long-blocked deployment so a stale local window cannot keep the
@@ -501,12 +510,22 @@ impl Router {
         if candidates.is_empty() {
             return None;
         }
-        candidates.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        candidates.sort_by(|a, b| {
+            let token_cmp = a.0.min_token_limit().cmp(&b.0.min_token_limit());
+            if token_cmp != std::cmp::Ordering::Equal {
+                token_cmp
+            } else {
+                a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
+            }
+        });
+        let best_token_limit = candidates[0].0.min_token_limit();
         let best_load = candidates[0].1;
         let eps = 1e-6f32;
         let tied: Vec<Arc<Deployment>> = candidates
             .into_iter()
-            .take_while(|(_, load)| (*load - best_load).abs() <= eps)
+            .take_while(|(d, load)| {
+                d.min_token_limit() == best_token_limit && (*load - best_load).abs() <= eps
+            })
             .map(|(d, _)| d)
             .collect();
         let idx = {
@@ -1069,22 +1088,32 @@ mod tests {
 
     #[tokio::test]
     async fn tpm_limits_contribute_to_selection() {
-        // Two deployments: one with a tight TPM, one looser. The looser one
-        // should be preferred once the first accumulates token usage.
+        // Two deployments: one with a tight TPM, one looser. The tight one is
+        // preferred while it can still hold the request; once the request
+        // exceeds the tight deployment's remaining headroom it spills to the
+        // looser one.
         let router = Router::new(&[
             test_model("m", "tight", None, Some(1000)),
             test_model("m", "loose", None, Some(10_000)),
         ]);
         let now = Instant::now();
         let first = router.select("m", now, 0).await.unwrap();
-        // Charge a lot of tokens to the first deployment.
+        assert_eq!(first.upstream_model, "tight");
+        // Charge most of the tight window; a small request still fits.
         router.record_tokens(&first, now, 900).await;
 
         let second = router
-            .select("m", now + Duration::from_secs(1), 0)
+            .select("m", now + Duration::from_secs(1), 100)
             .await
             .unwrap();
-        assert_ne!(first.upstream_model, second.upstream_model);
+        assert_eq!(second.upstream_model, "tight");
+
+        // A request exceeding the remaining tight headroom spills to loose.
+        let third = router
+            .select("m", now + Duration::from_secs(2), 200)
+            .await
+            .unwrap();
+        assert_eq!(third.upstream_model, "loose");
     }
 
     #[tokio::test]
@@ -1233,5 +1262,82 @@ mod tests {
 
         let d = router.select_any(Instant::now(), 0, true).await.unwrap();
         assert_eq!(d.id, "g");
+    }
+
+    #[tokio::test]
+    async fn pool_prefers_smaller_token_limit_when_request_fits() {
+        // Pool with small-TPM (8k), large-TPM (100k), and unlimited fallback.
+        let router = Router::new(&[
+            test_model("m", "large", Some(10), Some(100_000)),
+            test_model("m", "small", Some(10), Some(8_000)),
+            test_model("m", "unlim", None, None),
+        ]);
+        let now = Instant::now();
+
+        // Small request (1k tokens) fits both: small-TPM must win.
+        let d1 = router.select("m", now, 1_000).await.unwrap();
+        assert_eq!(d1.upstream_model, "small");
+
+        // Second small request: even though `small` now has higher load_score,
+        // it still has headroom so it continues to serve small requests first.
+        let d2 = router.select("m", now, 1_000).await.unwrap();
+        assert_eq!(d2.upstream_model, "small");
+
+        // Large request (20k tokens) exceeds small-TPM (8k): skips straight to
+        // large-TPM.
+        let d3 = router.select("m", now, 20_000).await.unwrap();
+        assert_eq!(d3.upstream_model, "large");
+
+        // Saturate `small` tokens (record 7_500 tokens used); a 1k request now
+        // spills to `large`.
+        router.record_tokens(&d1, now, 7_500).await;
+        let d4 = router.select("m", now, 1_000).await.unwrap();
+        assert_eq!(d4.upstream_model, "large");
+
+        // Exhaust `large` as well; falls back to unlimited.
+        router.record_tokens(&d3, now, 100_000).await;
+        let d5 = router.select("m", now, 1_000).await.unwrap();
+        assert_eq!(d5.upstream_model, "unlim");
+    }
+
+    #[tokio::test]
+    async fn mix_prefers_smaller_token_limit_when_request_fits() {
+        let router = Router::new(&[
+            test_model("big", "big-up", Some(10), Some(100_000)),
+            test_model("tiny", "tiny-up", Some(10), Some(8_000)),
+            test_model("rpm_only", "rpm-up", Some(10), None),
+        ]);
+        let now = Instant::now();
+
+        // Small request picks tiny-TPM first, preserving big-TPM and rpm-only
+        // (no TPM cap).
+        let d1 = router.select_any(now, 1_000, false).await.unwrap();
+        assert_eq!(d1.id, "tiny");
+
+        // Large request (20k) cannot fit tiny (8k); picks big (100k) before
+        // rpm-only (u64::MAX).
+        let d2 = router.select_any(now, 20_000, false).await.unwrap();
+        assert_eq!(d2.id, "big");
+
+        // Huge request (200k) exceeds both tiny and big; falls through to
+        // rpm-only (no token limit).
+        let d3 = router.select_any(now, 200_000, false).await.unwrap();
+        assert_eq!(d3.id, "rpm_only");
+    }
+
+    #[tokio::test]
+    async fn equal_token_limits_still_cycle_by_load_and_round_robin() {
+        let router = Router::new(&[
+            test_model("m", "a", Some(10), Some(10_000)),
+            test_model("m", "b", Some(10), Some(10_000)),
+        ]);
+        let now = Instant::now();
+
+        let d1 = router.select("m", now, 100).await.unwrap();
+        let d2 = router.select("m", now, 100).await.unwrap();
+        assert_ne!(
+            d1.upstream_model, d2.upstream_model,
+            "equal-TPM deployments must still cycle"
+        );
     }
 }

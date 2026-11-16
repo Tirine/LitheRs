@@ -632,20 +632,31 @@ Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
       expose thinking and under which params
 
 ## Phase 36 — Prefer low token-limit models when the request fits
-- [ ] In `select()` (pool) and `select_any()` (mix), once a deployment is
+- [x] In `select()` (pool) and `select_any()` (mix), once a deployment is
       available (request fits every window), order candidates so the smallest
       token-limit deployment that can still hold the estimated tokens is tried
       first — small requests use small-TPM backends, preserving large-TPM
       headroom for requests that actually need it
-- [ ] Tie-break order: token-limit ascending (smallest first) → `load_score`
+- [x] Tie-break order: token-limit ascending (smallest first) → `load_score`
       → round-robin; unlimited deployments stay fallback-only, and a request
       that exceeds a model's TPM is naturally excluded by availability
-- [ ] Unit tests: small request picks the small-TPM member of a mixed pool
+- [x] Unit tests: small request picks the small-TPM member of a mixed pool
       (pool + mix); a large request picks the large-TPM member; when the
       small member is exhausted, selection spills to the next fit; unlimited
       fallback unchanged
-- [ ] Document the behavior in `README.md`; note it changes *which* model
+- [x] Document the behavior in `README.md`; note it changes *which* model
       serves a small request, not the limits themselves
+
+### Completed — Phase 36 (prefer low token-limit models)
+`Deployment::min_token_limit()` returns the smallest token-window value, or
+`u64::MAX` when a deployment has no token limit. `pick_least_loaded` now sorts
+candidates by `min_token_limit` ascending, then `load_score`; the round-robin
+tie group is those with equal token limit and load score. A request that
+exceeds a model's TPM is naturally excluded by availability, and unlimited
+deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_request_fits`,
+`mix_prefers_smaller_token_limit_when_request_fits`,
+`equal_token_limits_still_cycle_by_load_and_round_robin`; updated
+`tpm_limits_contribute_to_selection` to pin the new preference semantics.
 
 ## Phase 37 — Shared provider quotas and duplicate-request coalescing
 - [ ] Define a provider quota group that can be shared by several deployments

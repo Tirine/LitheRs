@@ -16,7 +16,11 @@ backend has headroom, and wait cleanly when everything is throttled.
   Convenience fields `rpm_limit`/`tpm_limit` (60s) and `rpd_limit`/`tpd_limit`
   (24h) are provided.
 - **Load-based cycling** — among deployments with capacity, the least-loaded one
-  wins; ties are broken round-robin.
+  wins; ties are broken round-robin. Among deployments whose token limits can
+  all hold the request, the smallest token-limit deployment is preferred, so
+  small requests use small-TPM backends and large-TPM headroom is preserved for
+  requests that need it; deployments with no token limit rank after all
+  token-limited ones.
 - **Mix mode (`model: "mix"`)** — select the advertised `mix` model or send
   `"model": "mix"` (the legacy `"any"` alias and omitted `model` also work).
   The proxy picks the best available model across *all* backends for every
