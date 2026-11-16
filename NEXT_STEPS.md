@@ -610,13 +610,6 @@ Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
 `hot_reload_toggles_non_blocking_429` (all TDD-red first), plus the existing
 `hot_reload_adds_model_and_rejects_invalid_config`.
 
-## Phase 34 — Optional retry jitter flag
-- [ ] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic
-      backoff unchanged); when set, add bounded jitter in [0, value] to the
-      computed cooldown
-- [ ] Document in `config.example.json` / `README.md`; unit tests for jitter
-      bounds and deterministic default
-
 ## Phase 35 — Thinking/reasoning content forwarding
 - [ ] Verify the proxy forwards reasoning deltas unchanged (it already passes
       the SSE stream through byte-for-byte; add a test that pins a
@@ -721,6 +714,13 @@ Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
       instructions and tool history, quota accounting, and clear failure paths
 - [ ] Document that summaries can omit details and that token-fit checks use
       estimates; verify with a small-context model and inspect routing logs
+
+## Phase 34 — Optional retry jitter flag
+- [ ] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic
+      backoff unchanged); when set, add bounded jitter in [0, value] to the
+      computed cooldown
+- [ ] Document in `config.example.json` / `README.md`; unit tests for jitter
+      bounds and deterministic default
 
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`
