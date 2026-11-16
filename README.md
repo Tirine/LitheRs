@@ -17,10 +17,11 @@ backend has headroom, and wait cleanly when everything is throttled.
   (24h) are provided.
 - **Load-based cycling** — among deployments with capacity, the least-loaded one
   wins; ties are broken round-robin.
-- **Mix mode (`model: "any"`)** — send `"model": "any"` (or omit `model`) and
-  the proxy picks the best available model across *all* backends for every call,
-  cycling by rate-limit usage. Unlimited models are fallbacks; when everything
-  is throttled the proxy sleeps until the next slot clears.
+- **Mix mode (`model: "mix"`)** — select the advertised `mix` model or send
+  `"model": "mix"` (the legacy `"any"` alias and omitted `model` also work).
+  The proxy picks the best available model across *all* backends for every
+  call, cycling by rate-limit usage. Unlimited models are fallbacks; when
+  everything is throttled the proxy sleeps until the next slot clears.
 - **Tool-aware routing** — models can be flagged `"tool_calling": false`
   (e.g. Gemini, which requires a `thought_signature` on echoed function calls).
   Gemini still serves tool requests (so models keep cycling), and the proxy
@@ -143,7 +144,9 @@ Other fields:
 - `spacing_ratio`: sleep between calls to this model, as a fraction of its
   tightest request-limit period. E.g. `rpm_limit: 10` means one request per 6s;
   a ratio of `0.5` sleeps 3s per call. This spaces requests out, load-balancing
-  across backends. Unset or `0` disables.
+  across backends. During upstream fallback retries for one client request, the
+  proxy waits only the additional time needed to meet the largest spacing seen
+  so far. Unset or `0` disables.
 - `sleep_between_calls_secs`: a fixed sleep (seconds) between calls to this
   model, independent of any rate limit. Unlike `spacing_ratio` it applies even
   when the model has no RPM/TPM limits (e.g. pacing mercury without adding a

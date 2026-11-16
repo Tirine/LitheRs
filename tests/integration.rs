@@ -363,15 +363,34 @@ async fn chat(proxy: &RunningProxy, model: &str, streaming: bool) -> (StatusCode
     (status, value)
 }
 
+async fn chat_with_content(
+    proxy: &RunningProxy,
+    model: &str,
+    content: &str,
+    streaming: bool,
+) -> (StatusCode, Value) {
+    let (status, value, _) = send_chat_with_headers(proxy, model, content, streaming).await;
+    (status, value)
+}
+
 async fn chat_with_headers(
     proxy: &RunningProxy,
     model: &str,
     streaming: bool,
 ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+    send_chat_with_headers(proxy, model, "hello", streaming).await
+}
+
+async fn send_chat_with_headers(
+    proxy: &RunningProxy,
+    model: &str,
+    content: &str,
+    streaming: bool,
+) -> (StatusCode, Value, reqwest::header::HeaderMap) {
     let body = json!({
         "model": model,
         "stream": streaming,
-        "messages": [{"role": "user", "content": "hello"}],
+        "messages": [{"role": "user", "content": content}],
     });
     let resp = reqwest::Client::new()
         .post(format!("{}/v1/chat/completions", proxy.base))
@@ -430,8 +449,8 @@ async fn routes_across_two_limited_deployments() {
     );
     let proxy = start_proxy(cfg).await;
 
-    let (s1, v1) = chat(&proxy, "m", false).await;
-    let (s2, v2) = chat(&proxy, "m", false).await;
+    let (s1, v1) = chat_with_content(&proxy, "m", "first request", false).await;
+    let (s2, v2) = chat_with_content(&proxy, "m", "second request", false).await;
     assert_eq!(s1, StatusCode::OK);
     assert_eq!(s2, StatusCode::OK);
     // Load-based cycling: second request must hit the other deployment.
@@ -456,13 +475,13 @@ async fn falls_back_to_unlimited_when_limited_deployment_exhausted() {
     let proxy = start_proxy(cfg).await;
 
     // First request uses the limited deployment.
-    let (s1, v1) = chat(&proxy, "m", false).await;
+    let (s1, v1) = chat_with_content(&proxy, "m", "first request", false).await;
     assert_eq!(s1, StatusCode::OK);
     assert_eq!(v1["x_upstream"], Value::from(p1));
 
     // Limited slot exhausted; second immediately goes to the unlimited
     // fallback.
-    let (s2, v2) = chat(&proxy, "m", false).await;
+    let (s2, v2) = chat_with_content(&proxy, "m", "second request", false).await;
     assert_eq!(s2, StatusCode::OK);
     assert_eq!(v2["x_upstream"], Value::from(p2));
     assert_eq!(hits2.load(Ordering::SeqCst), 1);
@@ -629,6 +648,36 @@ async fn upstream_error_falls_back_to_another_deployment() {
     let (status2, value2) = chat(&proxy, "m", false).await;
     assert_eq!(status2, StatusCode::OK);
     assert_eq!(value2["x_upstream"], Value::from(p_ok));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fallback_spacing_only_waits_for_the_remaining_request_delay() {
+    let (p_flaky, ..) = start_flaky_upstream(1).await;
+    let (p_ok, _) = start_mock_upstream().await;
+    let mut first = model(
+        "m",
+        &format!("http://127.0.0.1:{p_flaky}/v1"),
+        Some(100),
+        None,
+    );
+    first.upstream_models[0].sleep_between_calls_secs = Some(0.2);
+    let mut second = model("m", &format!("http://127.0.0.1:{p_ok}/v1"), None, None);
+    second.upstream_models[0].sleep_between_calls_secs = Some(0.4);
+    let proxy = start_proxy(config_with(vec![first, second], 5)).await;
+
+    let started = std::time::Instant::now();
+    let (status, _) = chat(&proxy, "m", false).await;
+    let elapsed = started.elapsed();
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        elapsed >= Duration::from_millis(350),
+        "both attempts should satisfy the 400ms largest spacing, elapsed={elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(550),
+        "fallback should wait only the extra 200ms, elapsed={elapsed:?}"
+    );
 }
 
 /// An upstream that rejects tool-calling requests with 400 (like Gemini when
@@ -810,21 +859,29 @@ async fn tool_400_marks_relay_failed_and_skips_next_time() {
 
     // An unrepairable tool echo (no stored thought_signature): `only_capable`
     // steering is active, so the bad deployment is tried first, 400s, and is
-    // marked relay-failed before falling back.
-    let echo_body = json!({
-        "model": "any",
-        "messages": [
-            {"role": "assistant", "tool_calls": [
-                {"id": "call_x", "type": "function",
-                 "function": {"name": "bash", "arguments": "{}"}}
-            ]},
-            {"role": "tool", "tool_call_id": "call_x", "content": "ok"}
-        ],
-    });
+    // marked relay-failed before falling back. Each echo carries distinct
+    // content so request deduplication does not coalesce them.
+    let make_echo = |content: &str| {
+        json!({
+            "model": "any",
+            "messages": [
+                {"role": "assistant", "tool_calls": [
+                    {"id": "call_x", "type": "function",
+                     "function": {"name": "bash", "arguments": "{}"}}
+                ]},
+                {"role": "tool", "tool_call_id": "call_x", "content": content}
+            ],
+        })
+    };
     let client = reqwest::Client::new();
     let url = format!("{}/v1/chat/completions", proxy.base);
 
-    let resp = client.post(&url).json(&echo_body).send().await.unwrap();
+    let resp = client
+        .post(&url)
+        .json(&make_echo("ok one"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let v: Value = resp.json().await.unwrap();
     assert_eq!(v["x_upstream"], Value::from(p_ok));
@@ -833,7 +890,12 @@ async fn tool_400_marks_relay_failed_and_skips_next_time() {
 
     // Second echo: the bad deployment is excluded (sticky), so only the
     // healthy one is hit again.
-    let resp2 = client.post(&url).json(&echo_body).send().await.unwrap();
+    let resp2 = client
+        .post(&url)
+        .json(&make_echo("ok two"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp2.status(), StatusCode::OK);
     assert_eq!(hits_bad.load(Ordering::SeqCst), 1);
     assert_eq!(hits_ok.load(Ordering::SeqCst), 2);
@@ -860,34 +922,53 @@ async fn tool_400_relay_exclusion_decays_after_ttl() {
     cfg.relay_failed_ttl_secs = 2;
     let proxy = start_proxy(cfg).await;
 
-    let echo_body = json!({
-        "model": "any",
-        "messages": [
-            {"role": "assistant", "tool_calls": [
-                {"id": "call_x", "type": "function",
-                 "function": {"name": "bash", "arguments": "{}"}}
-            ]},
-            {"role": "tool", "tool_call_id": "call_x", "content": "ok"}
-        ],
-    });
+    // Distinct content per echo so request deduplication does not coalesce
+    // the repeated tool echo bodies.
+    let make_echo = |content: &str| {
+        json!({
+            "model": "any",
+            "messages": [
+                {"role": "assistant", "tool_calls": [
+                    {"id": "call_x", "type": "function",
+                     "function": {"name": "bash", "arguments": "{}"}}
+                ]},
+                {"role": "tool", "tool_call_id": "call_x", "content": content}
+            ],
+        })
+    };
     let client = reqwest::Client::new();
     let url = format!("{}/v1/chat/completions", proxy.base);
 
     // First echo: bad tried (400), marked relay-failed, falls back to healthy.
-    let resp = client.post(&url).json(&echo_body).send().await.unwrap();
+    let resp = client
+        .post(&url)
+        .json(&make_echo("ok one"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(hits_bad.load(Ordering::SeqCst), 1);
     assert_eq!(hits_ok.load(Ordering::SeqCst), 1);
 
     // Immediately after: bad excluded, only healthy hit.
-    let resp2 = client.post(&url).json(&echo_body).send().await.unwrap();
+    let resp2 = client
+        .post(&url)
+        .json(&make_echo("ok two"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp2.status(), StatusCode::OK);
     assert_eq!(hits_bad.load(Ordering::SeqCst), 1);
     assert_eq!(hits_ok.load(Ordering::SeqCst), 2);
 
     // After both the relay TTL and cooldown elapse, bad is tried again.
     tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
-    let resp3 = client.post(&url).json(&echo_body).send().await.unwrap();
+    let resp3 = client
+        .post(&url)
+        .json(&make_echo("ok three"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp3.status(), StatusCode::OK);
     assert_eq!(hits_bad.load(Ordering::SeqCst), 2);
     assert_eq!(hits_ok.load(Ordering::SeqCst), 3);
@@ -985,12 +1066,12 @@ async fn blocks_and_waits_until_slot_clears() {
     let cfg = config_with(vec![limited], 5);
     let proxy = start_proxy(cfg).await;
 
-    let (s1, _) = chat(&proxy, "m", false).await;
+    let (s1, _) = chat_with_content(&proxy, "m", "first request", false).await;
     assert_eq!(s1, StatusCode::OK);
 
     // Immediately after, all limits are hit. The proxy should sleep and retry.
     let start = std::time::Instant::now();
-    let (s2, v2) = chat(&proxy, "m", false).await;
+    let (s2, v2) = chat_with_content(&proxy, "m", "second request", false).await;
     assert_eq!(s2, StatusCode::OK);
     assert!(start.elapsed() >= Duration::from_millis(300));
     assert_eq!(hits1.load(Ordering::SeqCst), 2);
@@ -1014,11 +1095,11 @@ async fn long_limit_block_is_probe_capped_and_recovers_on_success() {
 
     let proxy = start_proxy(cfg).await;
 
-    let (s1, _) = chat(&proxy, "m", false).await;
+    let (s1, _) = chat_with_content(&proxy, "m", "first request", false).await;
     assert_eq!(s1, StatusCode::OK);
 
     let start = std::time::Instant::now();
-    let (s2, _) = chat(&proxy, "m", false).await;
+    let (s2, _) = chat_with_content(&proxy, "m", "second request", false).await;
     assert_eq!(s2, StatusCode::OK);
     let elapsed2 = start.elapsed();
     assert!(
@@ -1034,7 +1115,7 @@ async fn long_limit_block_is_probe_capped_and_recovers_on_success() {
     // A third immediate request must not block: the probe success cleared the
     // long window.
     let start = std::time::Instant::now();
-    let (s3, _) = chat(&proxy, "m", false).await;
+    let (s3, _) = chat_with_content(&proxy, "m", "third request", false).await;
     assert_eq!(s3, StatusCode::OK);
     let elapsed3 = start.elapsed();
     assert!(
@@ -1111,13 +1192,13 @@ async fn non_blocking_429_returns_immediately_with_retry_after() {
     cfg.non_blocking_429 = true;
     let proxy = start_proxy(cfg).await;
 
-    let (s1, _) = chat(&proxy, "m", false).await;
+    let (s1, _) = chat_with_content(&proxy, "m", "first request", false).await;
     assert_eq!(s1, StatusCode::OK);
 
     // Immediately after, all limits are hit. The proxy should return 429
     // immediately.
     let start = std::time::Instant::now();
-    let (s2, _, headers) = chat_with_headers(&proxy, "m", false).await;
+    let (s2, _, headers) = send_chat_with_headers(&proxy, "m", "second request", false).await;
     assert_eq!(s2, StatusCode::TOO_MANY_REQUESTS);
     assert!(start.elapsed() < Duration::from_millis(200));
     assert_eq!(headers.get("Retry-After").unwrap(), "1");
@@ -1505,7 +1586,45 @@ async fn models_endpoint_lists_ids() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let body: Value = resp.json().await.unwrap();
-    assert_eq!(body["data"][0]["id"], "a");
+    let model_ids = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|model| model["id"].as_str())
+        .collect::<Vec<_>>();
+    assert!(model_ids.contains(&"a"));
+    assert!(model_ids.contains(&"mix"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mix_model_selection_routes_across_models() {
+    let (p1, hits1) = start_mock_upstream().await;
+    let (p2, hits2) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![
+            model("a", &format!("http://127.0.0.1:{p1}/v1"), Some(10), None),
+            model("b", &format!("http://127.0.0.1:{p2}/v1"), Some(10), None),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+    let client = reqwest::Client::new();
+
+    for content in ["first mix request", "second mix request"] {
+        let response = client
+            .post(format!("{}/v1/chat/completions", proxy.base))
+            .json(&json!({
+                "model": "mix",
+                "messages": [{"role": "user", "content": content}],
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    assert_eq!(hits1.load(Ordering::SeqCst), 1);
+    assert_eq!(hits2.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1521,8 +1640,8 @@ async fn any_mode_cycles_across_models() {
     );
     let proxy = start_proxy(cfg).await;
 
-    let (s1, v1) = chat(&proxy, "any", false).await;
-    let (s2, v2) = chat(&proxy, "any", false).await;
+    let (s1, v1) = chat_with_content(&proxy, "any", "first request", false).await;
+    let (s2, v2) = chat_with_content(&proxy, "any", "second request", false).await;
     assert_eq!(s1, StatusCode::OK);
     assert_eq!(s2, StatusCode::OK);
     // Mix mode: second request must land on the other model/deployment.
@@ -1547,12 +1666,12 @@ async fn any_mode_falls_back_to_unlimited() {
     let proxy = start_proxy(cfg).await;
 
     // First mix call uses the limited model.
-    let (s1, v1) = chat(&proxy, "any", false).await;
+    let (s1, v1) = chat_with_content(&proxy, "any", "first request", false).await;
     assert_eq!(s1, StatusCode::OK);
     assert_eq!(v1["x_upstream"], Value::from(p1));
 
     // Limited slot exhausted; the next mix call goes to the unlimited model.
-    let (s2, v2) = chat(&proxy, "any", false).await;
+    let (s2, v2) = chat_with_content(&proxy, "any", "second request", false).await;
     assert_eq!(s2, StatusCode::OK);
     assert_eq!(v2["x_upstream"], Value::from(p2));
     assert_eq!(hits2.load(Ordering::SeqCst), 1);
@@ -1581,8 +1700,8 @@ async fn limited_preferred_until_capacity_then_unlimited_then_recovers() {
     let proxy = start_proxy(cfg).await;
 
     // Preference 1: all five allowance slots go to the limited model.
-    for _ in 0..5 {
-        let (s, v) = chat(&proxy, "any", false).await;
+    for i in 0..5 {
+        let (s, v) = chat_with_content(&proxy, "any", &format!("preference {i}"), false).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(v["x_upstream"], Value::from(p1));
     }
@@ -1590,14 +1709,14 @@ async fn limited_preferred_until_capacity_then_unlimited_then_recovers() {
     assert_eq!(hits2.load(Ordering::SeqCst), 0);
 
     // Preference 2: window full; the unlimited model handles the next call.
-    let (s, v) = chat(&proxy, "any", false).await;
+    let (s, v) = chat_with_content(&proxy, "any", "fallback request", false).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["x_upstream"], Value::from(p2));
     assert_eq!(hits2.load(Ordering::SeqCst), 1);
 
     // Wait for the limited window to clear; it must be preferred again.
     tokio::time::sleep(Duration::from_millis(450)).await;
-    let (s, v) = chat(&proxy, "any", false).await;
+    let (s, v) = chat_with_content(&proxy, "any", "recovery request", false).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["x_upstream"], Value::from(p1));
     assert_eq!(hits1.load(Ordering::SeqCst), 6);

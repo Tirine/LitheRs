@@ -381,10 +381,12 @@ fn upstream_url(base: &str) -> String { format!("{}/chat/completions", base.trim
 pub async fn healthz() -> impl IntoResponse { (StatusCode::OK, Json(json!({"status": "ok"}))) }
 
 pub async fn list_models(State(state): State<SharedState>) -> impl IntoResponse {
-    let data: Vec<Value> = state
-        .0
-        .router()
-        .model_ids()
+    let mut model_ids = state.0.router().model_ids();
+    if !model_ids.iter().any(|id| id == "mix") {
+        model_ids.push("mix".to_owned());
+    }
+    model_ids.sort_unstable();
+    let data: Vec<Value> = model_ids
         .into_iter()
         .map(|id| json!({"id": id, "object": "model", "owned_by": "lithe-proxy"}))
         .collect();
@@ -568,7 +570,8 @@ async fn acquire_model(
     model: Option<&str>,
     estimated_tokens: u64,
     only_capable: bool,
-) -> Result<(Arc<crate::router::Deployment>, bool), Box<Response>> {
+    mut spacing_slept: Duration,
+) -> Result<(Arc<crate::router::Deployment>, bool, Duration), Box<Response>> {
     let deadline = Instant::now() + Duration::from_secs(state.config.max_wait_secs);
     let mut waited = Duration::ZERO;
     let waited_probe = false;
@@ -592,15 +595,8 @@ async fn acquire_model(
                         "deployment selected after waiting"
                     );
                 }
-                if !d.spacing.is_zero() {
-                    tracing::debug!(
-                        selected = %d.id,
-                        spacing_ms = d.spacing.as_millis() as u64,
-                        "waiting inter-call spacing"
-                    );
-                    tokio::time::sleep(d.spacing).await;
-                }
-                return Ok((d, waited_probe));
+                spacing_slept = wait_for_spacing(&d, spacing_slept).await;
+                return Ok((d, waited_probe, spacing_slept));
             },
             Err(RouteError::UnknownModel(m)) => {
                 return Err(Box::new(error_response(
@@ -666,11 +662,32 @@ async fn acquire_model(
                         .probe_candidate(model, Instant::now(), estimated_tokens, only_capable)
                         .await
                 {
-                    return Ok((d, true));
+                    spacing_slept = wait_for_spacing(&d, spacing_slept).await;
+                    return Ok((d, true, spacing_slept));
                 }
             },
         }
     }
+}
+
+fn remaining_spacing(required: Duration, already_slept: Duration) -> Duration {
+    required.saturating_sub(already_slept)
+}
+
+async fn wait_for_spacing(
+    deployment: &crate::router::Deployment,
+    already_slept: Duration,
+) -> Duration {
+    let spacing_to_wait = remaining_spacing(deployment.spacing, already_slept);
+    if !spacing_to_wait.is_zero() {
+        tracing::debug!(
+            selected = %deployment.id,
+            spacing_ms = spacing_to_wait.as_millis() as u64,
+            "waiting inter-call spacing"
+        );
+        tokio::time::sleep(spacing_to_wait).await;
+    }
+    already_slept.max(deployment.spacing)
 }
 
 /// Routing context needed to re-select a deployment after an upstream error.
@@ -1023,6 +1040,7 @@ struct CompletionCtx<'a> {
     start:            Instant,
     request_id:       &'a str,
     reselect:         ReselectCtx<'a>,
+    spacing_slept:    Duration,
     probe_waited:     bool,
     sampled:          bool,
 }
@@ -1037,6 +1055,7 @@ async fn forward_completion(
     let mut deployment = deployment.clone();
     let mut dropped_thinking = false;
     let mut dropped_n = false;
+    let mut spacing_slept = ctx.spacing_slept;
     let mut probe_waited = ctx.probe_waited;
 
     loop {
@@ -1156,11 +1175,13 @@ async fn forward_completion(
                     ctx.reselect.routed_model,
                     ctx.estimated_tokens,
                     ctx.reselect.only_capable,
+                    spacing_slept,
                 )
                 .await
                 {
-                    Ok((next, probe)) => {
+                    Ok((next, probe, updated_spacing_slept)) => {
                         deployment = next;
+                        spacing_slept = updated_spacing_slept;
                         probe_waited |= probe;
                     },
                     Err(err) => return *err,
@@ -2147,12 +2168,12 @@ pub async fn chat_completions(
         }
 
         let model = body.get("model").and_then(|m| m.as_str());
-        // `model: "any"` (or no model field) triggers mix mode: route to
-        // whichever deployment is available across all models, cycling
-        // by rate-limit usage.
+        // `model: "mix"`, `model: "any"`, or no model field triggers mix mode:
+        // route to whichever deployment is available across all models,
+        // cycling by rate-limit usage.
         let routed_model = match model {
-            Some(m) if m != "any" => Some(m),
-            _ => None,
+            Some("mix" | "any") | None => None,
+            Some(m) => Some(m),
         };
 
         let estimated_tokens = estimate_tokens(&body);
@@ -2197,29 +2218,37 @@ pub async fn chat_completions(
             "handling chat completion request"
         );
         let start = Instant::now();
-        let response =
-            match acquire_model(&state.0, routed_model, estimated_tokens, only_capable).await {
-                Ok((deployment, probe_waited)) => {
-                    forward_completion(
-                        &state.0,
-                        &deployment,
-                        CompletionCtx {
-                            body: &body,
-                            estimated_tokens,
-                            start,
-                            request_id: &request_id,
-                            reselect: ReselectCtx {
-                                routed_model,
-                                only_capable,
-                            },
-                            probe_waited,
-                            sampled,
+        let response = match acquire_model(
+            &state.0,
+            routed_model,
+            estimated_tokens,
+            only_capable,
+            Duration::ZERO,
+        )
+        .await
+        {
+            Ok((deployment, probe_waited, spacing_slept)) => {
+                forward_completion(
+                    &state.0,
+                    &deployment,
+                    CompletionCtx {
+                        body: &body,
+                        estimated_tokens,
+                        start,
+                        request_id: &request_id,
+                        reselect: ReselectCtx {
+                            routed_model,
+                            only_capable,
                         },
-                    )
-                    .await
-                },
-                Err(response) => *response,
-            };
+                        spacing_slept,
+                        probe_waited,
+                        sampled,
+                    },
+                )
+                .await
+            },
+            Err(response) => *response,
+        };
 
         dedup_leader.capture_response(response, permit)
     }
@@ -2230,6 +2259,18 @@ pub async fn chat_completions(
 #[cfg(test)]
 mod tests {
     use {super::*, crate::router::cooldown_until};
+
+    #[test]
+    fn remaining_spacing_covers_only_additional_delay() {
+        assert_eq!(
+            remaining_spacing(Duration::from_secs(1), Duration::from_secs(2)),
+            Duration::ZERO
+        );
+        assert_eq!(
+            remaining_spacing(Duration::from_secs(3), Duration::from_secs(2)),
+            Duration::from_secs(1)
+        );
+    }
 
     #[tokio::test]
     async fn inflight_registry_aborts_tracked_tasks() {

@@ -670,6 +670,44 @@ Notes on the implementation:
 - [ ] Add request-id and coalescing metrics/log fields so duplicate bursts can
       be diagnosed without logging full request bodies
 
+## Phase 38 — Context-window metadata and compaction-only models
+- [ ] Add `context_window_tokens` as model context capacity, separate from
+      `token_limits`, which remain sliding-window provider quotas
+- [ ] Add `compaction_only` so a small-context model can summarize history but
+      is excluded from normal response routing and tool-capability fallback
+- [ ] Use context-window capacity and the requested output reserve when
+      checking whether a request fits; keep the existing token-limit check for
+      TPM/RPT accounting
+- [ ] Report context-window and compaction-only settings in admin status; do
+      not advertise compaction-only model IDs as normal chat choices
+- [ ] Test that context capacity and TPM quotas are independent, and that a
+      compaction-only deployment never serves a normal chat completion
+- [ ] Document both settings and update `config.example.json`
+
+## Phase 39 — Compact oversized chat histories with small models
+- [ ] Leave requests that fit the selected response model unchanged; trigger
+      compaction only when the estimated input plus output reserve exceeds its
+      configured context window
+- [ ] Select only configured `compaction_only` deployments for compaction;
+      send bounded chunks of older history and combine chunk summaries when
+      the history exceeds one compactor request's context window
+- [ ] Preserve system/developer instructions and recent complete turns; keep
+      recent tool-call/result exchanges structurally valid and do not let the
+      compactor invoke tools
+- [ ] Rebuild the final chat request from preserved instructions, the
+      compacted-history summary, and recent messages; verify it fits the
+      response model's context budget before forwarding
+- [ ] If no compactor is available, the request contains unsupported content,
+      or compaction still exceeds the budget, return a clear OpenAI-style
+      error without sending an oversized request upstream
+- [ ] Charge every compaction call to that deployment's request/token limits;
+      log compaction model, chunk count, estimated sizes, and final size without
+      logging prompt contents
+- [ ] Test unchanged in-budget requests, multi-chunk compaction, preserved
+      instructions and tool history, quota accounting, and clear failure paths
+- [ ] Document that summaries can omit details and that token-fit checks use
+      estimates; verify with a small-context model and inspect routing logs
+
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`
       has placeholders; stray `examples_cfgcheck.rs` removed
