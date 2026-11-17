@@ -51,6 +51,7 @@ use super::*;
     fn zero_value_limits_are_disabled() {
         let model = UpstreamModel {
             id:                         "m".into(),
+            quota_group:                None,
             upstream_model:             None,
             tool_calling:               Some(true),
             rpm_limit:                  Some(5),
@@ -77,6 +78,100 @@ use super::*;
         assert_eq!(limits.requests[0].value, 5);
         assert_eq!(limits.tokens.len(), 1); // tpm only
         assert_eq!(limits.tokens[0].value, 1000);
+    }
+
+    #[test]
+    fn parses_quota_groups_and_model_group_reference() {
+        let config: Config = parse(
+            r#"{
+                "listen_addr": "127.0.0.1:0",
+                "quota_groups": {
+                    "mistral": {
+                        "requests": [ { "value": 100, "time": 60 } ],
+                        "tokens": [ { "value": 100000, "time": 60 } ],
+                    },
+                },
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "quota_group": "mistral" },
+                        ],
+                    },
+                ],
+            }"#,
+        );
+        let group = config.quota_groups.get("mistral").unwrap();
+        assert_eq!(group.requests[0].value, 100);
+        assert_eq!(group.requests[0].time, 60.0);
+        assert_eq!(group.tokens[0].value, 100000);
+        assert_eq!(
+            config.models[0].upstream_models[0].quota_group.as_deref(),
+            Some("mistral")
+        );
+    }
+
+    #[test]
+    fn validate_rejects_model_referencing_undefined_quota_group() {
+        let config = parse(
+            r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "quota_group": "missing" },
+                        ],
+                    },
+                ],
+            }"#,
+        );
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("quota_group"), "got {err}");
+    }
+
+    #[test]
+    fn validate_accepts_defined_quota_group_and_rejects_zero_value_group_limits() {
+        let ok = parse(
+            r#"{
+                "listen_addr": "127.0.0.1:0",
+                "quota_groups": {
+                    "group-a": { "requests": [ { "value": 5, "time": 60 } ], "tokens": [] },
+                },
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "quota_group": "group-a" },
+                        ],
+                    },
+                ],
+            }"#,
+        );
+        ok.validate().unwrap();
+
+        let zero = parse(
+            r#"{
+                "listen_addr": "127.0.0.1:0",
+                "quota_groups": {
+                    "group-a": { "requests": [ { "value": 0, "time": 60 } ], "tokens": [] },
+                },
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "quota_group": "group-a" },
+                        ],
+                    },
+                ],
+            }"#,
+        );
+        let err = zero.validate().unwrap_err().to_string();
+        assert!(err.contains("quota_group") || err.contains("limit"), "got {err}");
     }
 
     #[test]

@@ -144,6 +144,46 @@ Per-model rate limits are `{value, time}` pairs: `value` is the maximum over a
 Omit a field or set it to `null` for unlimited. All limits can be combined, e.g.
 an RPM + RPD pair; a model is blocked while any limit is at capacity.
 
+### Shared provider quotas
+
+Models that hit the same upstream provider (e.g. several Gemini models behind
+one API key) can be grouped so they collectively draw from one budget:
+
+```json
+{
+  "quota_groups": {
+    "gemini": {
+      "requests": [ { "value": 100, "time": 60.0 } ],
+      "tokens": [ { "value": 1000000, "time": 60.0 } ]
+    }
+  },
+  "models": [
+    {
+      "id": "gemini-ep",
+      "base_url": "https://api.example.com/v1",
+      "upstream_models": [
+        { "id": "gemini-3.6-flash", "quota_group": "gemini" },
+        { "id": "gemini-3.5-flash-lite", "quota_group": "gemini" }
+      ]
+    }
+  ]
+}
+```
+
+- `quota_groups`: map of group name to `{requests, tokens}` limits (same
+  `{value, time}` shape as per-model limits).
+- `quota_group` (per model): names the group the model draws from. A model
+  referencing an undefined group is a config error.
+- A deployment is available only when both its private limiter and its group
+  limiter have headroom; the reported retry time is the later of the two
+  clears. Concurrent selections across models in one group serialize on the
+  group lock, so they cannot collectively overshoot the shared budget.
+- An unlimited deployment (no private limits) inside a limited group is still
+  bounded by the group. If a model is not in a group, its private limits apply
+  as before.
+- Group windows persist and survive hot-reload by stable group name, exactly
+  like per-deployment windows.
+
 Other fields:
 
 - `upstream_model`: model name sent upstream; defaults to the model `id`.

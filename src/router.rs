@@ -1,7 +1,7 @@
 use {
     crate::{
         config::{Config, ModelConfig, UpstreamModel},
-        limiter::{Availability, Limiter, LimiterSnapshot, Limits},
+        limiter::{Availability, Limiter, LimiterSnapshot, Limits, QuotaGroup},
     },
     std::{
         collections::HashMap,
@@ -59,6 +59,8 @@ pub struct Deployment {
     /// no `reasoning_effort` is configured, a default `medium` effort is
     /// injected; the client's own thinking parameter always wins.
     pub request_thinking:           bool,
+    /// Optional shared quota group name.
+    pub quota_group:                Option<String>,
     /// Cumulative requests served by this deployment since process start.
     pub requests_served:            AtomicU64,
     /// Cumulative upstream tokens recorded for this deployment since process
@@ -119,6 +121,7 @@ impl Deployment {
                 model.sleep_between_calls_secs,
             ),
             request_thinking:           model.request_thinking.unwrap_or(false),
+            quota_group:                model.quota_group.clone(),
             fallback_thought_signature: model
                 .effective_fallback_thought_signature()
                 .map(str::to_string),
@@ -129,7 +132,7 @@ impl Deployment {
         }
     }
 
-    pub fn is_unlimited(&self) -> bool { !self.limits.has_limits() }
+    pub fn is_unlimited(&self) -> bool { !self.limits.has_limits() && self.quota_group.is_none() }
 
     pub fn min_token_limit(&self) -> u64 {
         self.limits
@@ -179,6 +182,8 @@ pub struct Router {
     /// Window period (seconds) above which a block is considered "long" and
     /// the client wait is probe-capped instead of sleeping the full retry.
     long_limit_min_secs: f64,
+    /// Shared provider quotas, keyed by group name.
+    quota_groups:        HashMap<String, Arc<QuotaGroup>>,
 }
 
 #[derive(Debug)]
@@ -203,6 +208,7 @@ impl Router {
             Duration::from_secs(config.relay_failed_ttl_secs),
         )
         .with_long_limit_min_secs(config.long_limit_min_secs as f64)
+        .with_quota_groups(config.quota_groups.clone())
     }
 
     /// Build a router with a custom relay-failure exclusion TTL.
@@ -228,6 +234,7 @@ impl Router {
             relay_failed,
             relay_failed_ttl,
             long_limit_min_secs: 600.0,
+            quota_groups: HashMap::new(),
         }
     }
 
@@ -235,6 +242,15 @@ impl Router {
     /// blocks are probe-capped).
     pub fn with_long_limit_min_secs(mut self, secs: f64) -> Self {
         self.long_limit_min_secs = secs;
+        self
+    }
+
+    /// Populate shared quota groups.
+    pub fn with_quota_groups(mut self, groups: HashMap<String, Limits>) -> Self {
+        self.quota_groups = groups
+            .into_iter()
+            .map(|(k, limits)| (k.clone(), Arc::new(QuotaGroup::new(k, limits))))
+            .collect();
         self
     }
 
@@ -354,6 +370,10 @@ impl Router {
                 out.push((d.key.clone(), snap));
             }
         }
+        for (key, group) in &self.quota_groups {
+            let snap = group.limiter.lock().unwrap().snapshot();
+            out.push((format!("group:{}", key), snap));
+        }
         out
     }
 
@@ -364,6 +384,11 @@ impl Router {
         for (key, snap) in snapshots {
             if let Some(d) = self.find_deployment(key) {
                 d.limiter.lock().unwrap().restore(snap, now);
+            } else if let Some(group) = key
+                .strip_prefix("group:")
+                .and_then(|k| self.quota_groups.get(k))
+            {
+                group.limiter.lock().unwrap().restore(snap, now);
             }
         }
     }
@@ -376,6 +401,87 @@ impl Router {
             .cloned()
     }
 
+    /// The quota group a deployment belongs to, if any.
+    fn group_of(&self, d: &Deployment) -> Option<Arc<QuotaGroup>> {
+        d.quota_group
+            .as_ref()
+            .and_then(|name| self.quota_groups.get(name))
+            .cloned()
+    }
+
+    /// Combined availability of a deployment: both its private limiter and its
+    /// quota group (if any) must have headroom. When either is blocked, the
+    /// reported `retry_at` is the later of the two clear times (both must
+    /// clear) and `long` is the OR of the two flags.
+    fn combined_availability(
+        &self,
+        d: &Deployment,
+        now: Instant,
+        estimated_tokens: u64,
+    ) -> Availability {
+        let private = {
+            let mut limiter = d.limiter.lock().unwrap();
+            limiter.availability(now, estimated_tokens, self.long_limit_min_secs)
+        };
+        let group = self.group_of(d).map(|g| {
+            let mut limiter = g.limiter.lock().unwrap();
+            limiter.availability(now, estimated_tokens, self.long_limit_min_secs)
+        });
+        match (private, group) {
+            (Availability::Available, None | Some(Availability::Available)) => {
+                Availability::Available
+            },
+            (Availability::Available, Some(g)) => g,
+            (g, None | Some(Availability::Available)) => g,
+            (
+                Availability::BlockedUntil {
+                    retry_at: a,
+                    long: la,
+                },
+                Some(Availability::BlockedUntil {
+                    retry_at: b,
+                    long: lb,
+                }),
+            ) => {
+                Availability::BlockedUntil {
+                    retry_at: a.max(b),
+                    long:     la || lb,
+                }
+            },
+        }
+    }
+
+    /// Reserve a seat on both the deployment and its quota group (group lock
+    /// first, then deployment lock, so concurrent selections across models in
+    /// one group serialize on the group and cannot collectively overshoot).
+    /// Returns false if the seat is gone by the time the locks are taken (a
+    /// concurrent request drained it).
+    fn reserve(&self, d: &Arc<Deployment>, now: Instant, estimated_tokens: u64) -> bool {
+        // Lock order: group first, then deployment. Every path takes the
+        // group lock before the deployment lock, so holding both here cannot
+        // deadlock with a concurrent reservation.
+        let group = self.group_of(d);
+        let group_guard = group.as_ref().map(|g| g.limiter.lock().unwrap());
+        let mut deployment_guard = d.limiter.lock().unwrap();
+        if !matches!(
+            deployment_guard.availability(now, estimated_tokens, self.long_limit_min_secs),
+            Availability::Available
+        ) {
+            return false;
+        }
+        if let Some(mut group_guard) = group_guard {
+            if !matches!(
+                group_guard.availability(now, estimated_tokens, self.long_limit_min_secs),
+                Availability::Available
+            ) {
+                return false;
+            }
+            group_guard.record_request(now);
+        }
+        deployment_guard.record_request(now);
+        true
+    }
+
     pub fn model_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.pools.keys().cloned().collect();
         ids.sort();
@@ -383,10 +489,17 @@ impl Router {
     }
 
     /// Fractional load 0..=1 relative to limits (used for least-loaded pick).
-    /// Higher = busier. Unlimited deployments always return 0.0.
+    /// Higher = busier. Unlimited deployments with no group return 0.0.
     async fn load_score(&self, d: &Arc<Deployment>, now: Instant, estimated_tokens: u64) -> f32 {
-        let mut limiter = d.limiter.lock().unwrap();
-        limiter.load_score(now, estimated_tokens)
+        let mut score = {
+            let mut limiter = d.limiter.lock().unwrap();
+            limiter.load_score(now, estimated_tokens)
+        };
+        if let Some(group) = self.group_of(d) {
+            let mut limiter = group.limiter.lock().unwrap();
+            score = score.max(limiter.load_score(now, estimated_tokens));
+        }
+        score
     }
 
     /// Reserve the least-loaded available deployment for `model`. Returns
@@ -426,30 +539,18 @@ impl Router {
         let mut probe = false;
         for d in &limited {
             let score = self.load_score(d, now, estimated_tokens).await;
-            {
-                let mut limiter = d.limiter.lock().unwrap();
-                match limiter.availability(now, estimated_tokens, self.long_limit_min_secs) {
-                    Availability::Available => {
-                        candidates.push(((*d).clone(), score));
-                    },
-                    Availability::BlockedUntil { retry_at: t, long } => {
-                        let detail =
-                            limiter.blocked_detail(now, estimated_tokens, self.long_limit_min_secs);
-                        let retry_in_ms = t.saturating_duration_since(now).as_millis() as u64;
-                        tracing::debug!(
-                            deployment = %d.id,
-                            detail = %detail,
-                            retry_in_ms,
-                            "deployment at capacity"
-                        );
-                        // Earliest clear wins: sleeping until the latest clear
-                        // oversleeps a slot that frees sooner.
-                        retry_at = Some(retry_at.map_or(t, |a| a.min(t)));
-                        if long {
-                            probe = true;
-                        }
-                    },
-                }
+            match self.combined_availability(d, now, estimated_tokens) {
+                Availability::Available => {
+                    candidates.push(((*d).clone(), score));
+                },
+                Availability::BlockedUntil { retry_at: t, long } => {
+                    // Earliest clear wins: sleeping until the latest clear
+                    // oversleeps a slot that frees sooner.
+                    retry_at = Some(retry_at.map_or(t, |a| a.min(t)));
+                    if long {
+                        probe = true;
+                    }
+                },
             }
         }
 
@@ -457,16 +558,17 @@ impl Router {
             let pick = self
                 .pick_least_loaded(candidates, model)
                 .expect("candidates non-empty");
-            pick.limiter.lock().unwrap().record_request(now);
-            pick.requests_served.fetch_add(1, Ordering::Relaxed);
-            tracing::info!(
-                model = %model,
-                selected = %pick.id,
-                mode = "pool",
-                reason = "headroom",
-                "selected deployment"
-            );
-            return Ok(pick);
+            if self.reserve(&pick, now, estimated_tokens) {
+                pick.requests_served.fetch_add(1, Ordering::Relaxed);
+                tracing::info!(
+                    model = %model,
+                    selected = %pick.id,
+                    mode = "pool",
+                    reason = "headroom",
+                    "selected deployment"
+                );
+                return Ok(pick);
+            }
         }
 
         // Preference 2: unlimited fallback deployments (used only when every
@@ -593,19 +695,9 @@ impl Router {
         let mut probe = false;
         for d in &limited {
             let score = self.load_score(d, now, estimated_tokens).await;
-            let mut limiter = d.limiter.lock().unwrap();
-            match limiter.availability(now, estimated_tokens, self.long_limit_min_secs) {
+            match self.combined_availability(d, now, estimated_tokens) {
                 Availability::Available => candidates.push(((*d).clone(), score)),
                 Availability::BlockedUntil { retry_at: t, long } => {
-                    let detail =
-                        limiter.blocked_detail(now, estimated_tokens, self.long_limit_min_secs);
-                    let retry_in_ms = t.saturating_duration_since(now).as_millis() as u64;
-                    tracing::debug!(
-                        deployment = %d.id,
-                        detail = %detail,
-                        retry_in_ms,
-                        "deployment at capacity"
-                    );
                     // Earliest clear wins: sleeping until the latest clear
                     // oversleeps a slot that frees sooner.
                     retry_at = Some(retry_at.map_or(t, |a| a.min(t)));
@@ -620,15 +712,16 @@ impl Router {
             let pick = self
                 .pick_least_loaded(candidates, ANY_CURSOR)
                 .expect("candidates non-empty");
-            pick.limiter.lock().unwrap().record_request(now);
-            pick.requests_served.fetch_add(1, Ordering::Relaxed);
-            tracing::info!(
-                selected = %pick.id,
-                mode = "mix",
-                reason = "headroom",
-                "selected deployment"
-            );
-            return Ok(pick);
+            if self.reserve(&pick, now, estimated_tokens) {
+                pick.requests_served.fetch_add(1, Ordering::Relaxed);
+                tracing::info!(
+                    selected = %pick.id,
+                    mode = "mix",
+                    reason = "headroom",
+                    "selected deployment"
+                );
+                return Ok(pick);
+            }
         }
 
         if !unlimited.is_empty() {
@@ -729,7 +822,14 @@ impl Router {
     /// Record token usage for a completed request on a deployment.
     pub async fn record_tokens(&self, d: &Arc<Deployment>, now: Instant, tokens: u64) {
         d.limiter.lock().unwrap().record_tokens(now, tokens);
+        if let Some(group) = self.group_of(d) {
+            group.limiter.lock().unwrap().record_tokens(now, tokens);
+        }
         d.tokens_served.fetch_add(tokens, Ordering::Relaxed);
+    }
+
+    pub fn quota_groups(&self) -> Vec<Arc<QuotaGroup>> {
+        self.quota_groups.values().cloned().collect()
     }
 
     /// All deployments across every pool, deduplicated by key.

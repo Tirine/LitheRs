@@ -287,6 +287,7 @@ fn model(id: &str, base_url: &str, rpm: Option<u32>, tpm: Option<u64>) -> ModelC
         base_url:        base_url.to_string(),
         api_key:         None,
         upstream_models: vec![UpstreamModel {
+            quota_group:                None,
             id:                         id.to_string(),
             upstream_model:             None,
             tool_calling:               None,
@@ -314,6 +315,7 @@ fn model_with_effort(id: &str, base_url: &str, effort: &str) -> ModelConfig {
         base_url:        base_url.to_string(),
         api_key:         None,
         upstream_models: vec![UpstreamModel {
+            quota_group:                None,
             id:                         id.to_string(),
             upstream_model:             None,
             tool_calling:               None,
@@ -336,6 +338,7 @@ fn model_with_effort(id: &str, base_url: &str, effort: &str) -> ModelConfig {
 
 fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
     Config {
+        quota_groups: HashMap::new(),
         listen_addr: "127.0.0.1:0".to_string(),
         max_wait_secs,
         max_concurrent_requests: 1,
@@ -503,6 +506,7 @@ fn spaced_model(
         base_url:        base_url.to_string(),
         api_key:         None,
         upstream_models: vec![UpstreamModel {
+            quota_group:                None,
             id:                         id.to_string(),
             upstream_model:             None,
             tool_calling:               None,
@@ -1136,6 +1140,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
     // short spin).
     let (p1, hits, _left) = start_flaky_upstream(2).await;
     let cfg = Config {
+        quota_groups:                 HashMap::new(),
         listen_addr:                  "127.0.0.1:0".to_string(),
         max_wait_secs:                30,
         max_concurrent_requests:      1,
@@ -1475,6 +1480,49 @@ async fn hot_reload_toggles_non_blocking_429() {
         "non-blocking 429 should return immediately"
     );
     assert_eq!(headers.get("Retry-After").unwrap(), "1");
+
+    let _ = fs::remove_file(&path);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hot_reload_carries_over_quota_group_state() {
+    let (p1, _) = start_mock_upstream().await;
+    let path = reload_test_path();
+    let config_json = format!(
+        r#"{{
+            "listen_addr": "127.0.0.1:0",
+            "max_wait_secs": 5,
+            "non_blocking_429": true,
+            "quota_groups": {{
+                "g": {{ "requests": [ {{ "value": 1, "time": 60.0 }} ], "tokens": [] }}
+            }},
+            "models": [
+                {{
+                    "id": "ep",
+                    "base_url": "http://127.0.0.1:{p1}/v1",
+                    "upstream_models": [ {{ "id": "m", "quota_group": "g" }} ]
+                }}
+            ]
+        }}"#
+    );
+    fs::write(&path, &config_json).unwrap();
+    let proxy = start_proxy_with_reload(Config::load(&path).unwrap(), path.clone()).await;
+
+    // Consume the group slot
+    let (s1, _) = chat_with_content(&proxy, "m", "first request", false).await;
+    assert_eq!(s1, StatusCode::OK);
+
+    // Second request fails (group limit 1); distinct content avoids dedup.
+    let (s2, _) = chat_with_content(&proxy, "m", "second request", false).await;
+    assert_eq!(s2, StatusCode::TOO_MANY_REQUESTS);
+
+    // Reload with same config
+    fs::write(&path, &config_json).unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    // Still blocked
+    let (s3, _) = chat_with_content(&proxy, "m", "third request", false).await;
+    assert_eq!(s3, StatusCode::TOO_MANY_REQUESTS);
 
     let _ = fs::remove_file(&path);
 }

@@ -8,6 +8,7 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
             api_key:         None,
             upstream_models: vec![UpstreamModel {
                 id:                         id.to_string(),
+                quota_group:                None,
                 upstream_model:             Some(name.to_string()),
                 tool_calling:               None,
                 rpm_limit:                  rpm,
@@ -35,6 +36,7 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
             api_key:         None,
             upstream_models: vec![UpstreamModel {
                 id:                         id.to_string(),
+                quota_group:                None,
                 upstream_model:             Some(name.to_string()),
                 tool_calling:               None,
                 rpm_limit:                  None,
@@ -580,3 +582,180 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
             "equal-TPM deployments must still cycle"
         );
     }
+
+    #[tokio::test]
+    async fn shared_quota_group_limits_both_deployments() {
+        let config: Config = laxjson::from_str(r#"{
+            "listen_addr": "127.0.0.1:0",
+            "quota_groups": {
+                "g": { "requests": [ { "value": 1, "time": 60 } ], "tokens": [] }
+            },
+            "models": [
+                {
+                    "id": "ep1",
+                    "base_url": "http://1",
+                    "upstream_models": [ { "id": "m", "quota_group": "g" } ]
+                },
+                {
+                    "id": "ep2",
+                    "base_url": "http://2",
+                    "upstream_models": [ { "id": "m", "quota_group": "g" } ]
+                }
+            ]
+        }"#).unwrap();
+        let router = Router::from_config(&config);
+        let now = Instant::now();
+
+        // First request succeeds
+        router.select("m", now, 100).await.unwrap();
+        // Second request fails (group limit 1)
+        let err = router.select("m", now, 100).await.unwrap_err();
+        assert!(matches!(err, RouteError::Blocked { .. }));
+    }
+
+    #[tokio::test]
+    async fn shared_quota_group_retry_at_is_max_of_deployment_and_group() {
+        // The deployment's own limit clears at 10s, but the group's limit
+        // clears at 60s; since both must clear, retry_at must be ~60s.
+        let config: Config = laxjson::from_str(r#"{
+            "listen_addr": "127.0.0.1:0",
+            "quota_groups": {
+                "g": { "requests": [ { "value": 1, "time": 60 } ], "tokens": [] }
+            },
+            "models": [
+                {
+                    "id": "ep",
+                    "base_url": "http://1",
+                    "upstream_models": [
+                        {
+                            "id": "m",
+                            "quota_group": "g",
+                            "request_limits": [ { "value": 1, "time": 10 } ]
+                        }
+                    ]
+                }
+            ]
+        }"#).unwrap();
+        let router = Router::from_config(&config);
+        let now = Instant::now();
+
+        router.select("m", now, 100).await.unwrap();
+        let err = router.select("m", now, 100).await.unwrap_err();
+        match err {
+            RouteError::Blocked { retry_at, .. } => {
+                let wait = retry_at.duration_since(now);
+                assert!(
+                    wait >= Duration::from_secs(55) && wait <= Duration::from_secs(65),
+                    "expected ~60s wait, got {wait:?}"
+                );
+            },
+            other => panic!("expected Blocked, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn unlimited_deployment_in_limited_group_is_group_bounded() {
+        // Deployment has no private limits but belongs to a group with a 1/min
+        // request budget: after the group slot is used, selection is blocked.
+        let config: Config = laxjson::from_str(r#"{
+            "listen_addr": "127.0.0.1:0",
+            "quota_groups": {
+                "g": { "requests": [ { "value": 1, "time": 60 } ], "tokens": [] }
+            },
+            "models": [
+                {
+                    "id": "ep",
+                    "base_url": "http://1",
+                    "upstream_models": [
+                        { "id": "m", "quota_group": "g" }
+                    ]
+                }
+            ]
+        }"#).unwrap();
+        let router = Router::from_config(&config);
+        let now = Instant::now();
+
+        router.select("m", now, 100).await.unwrap();
+        let err = router.select("m", now, 100).await.unwrap_err();
+        assert!(matches!(err, RouteError::Blocked { .. }));
+    }
+
+    #[tokio::test]
+    async fn concurrent_selections_cannot_overshoot_shared_group() {
+        let config: Config = laxjson::from_str(r#"{
+            "listen_addr": "127.0.0.1:0",
+            "quota_groups": {
+                "g": { "requests": [ { "value": 5, "time": 60 } ], "tokens": [] }
+            },
+            "models": [
+                {
+                    "id": "ep1",
+                    "base_url": "http://1",
+                    "upstream_models": [ { "id": "m", "quota_group": "g" } ]
+                },
+                {
+                    "id": "ep2",
+                    "base_url": "http://2",
+                    "upstream_models": [ { "id": "m", "quota_group": "g" } ]
+                }
+            ]
+        }"#).unwrap();
+        let router = std::sync::Arc::new(Router::from_config(&config));
+        let now = Instant::now();
+
+        let mut handles = Vec::new();
+        for _ in 0..12 {
+            let router = router.clone();
+            handles.push(tokio::spawn(async move {
+                router.select("m", now, 100).await.is_ok()
+            }));
+        }
+        let mut ok_count = 0;
+        for h in handles {
+            if h.await.unwrap() {
+                ok_count += 1;
+            }
+        }
+        assert!(
+            ok_count <= 5,
+            "shared group overshot: {ok_count}/12 succeeded (limit 5)"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_restore_roundtrip_preserves_shared_group_state() {
+        let config: Config = laxjson::from_str(r#"{
+            "listen_addr": "127.0.0.1:0",
+            "quota_groups": {
+                "g": { "requests": [ { "value": 1, "time": 60 } ], "tokens": [] }
+            },
+            "models": [
+                {
+                    "id": "ep",
+                    "base_url": "http://1",
+                    "upstream_models": [
+                        { "id": "m", "quota_group": "g" }
+                    ]
+                }
+            ]
+        }"#).unwrap();
+        let router = Router::from_config(&config);
+        let now = Instant::now();
+
+        router.select("m", now, 100).await.unwrap();
+
+        // Snapshot includes the group under its "group:<id>" key.
+        let snaps = router.limiter_snapshot();
+        assert!(
+            snaps.iter().any(|(k, _)| k == "group:g"),
+            "snapshot missing group key: {snaps:?}"
+        );
+
+        // A fresh router built from the same config restores the group window
+        // and stays blocked until it clears.
+        let restored = Router::from_config(&config);
+        restored.restore_limiter_snapshots(&snaps);
+        let err = restored.select("m", now, 100).await.unwrap_err();
+        assert!(matches!(err, RouteError::Blocked { .. }));
+    }
+

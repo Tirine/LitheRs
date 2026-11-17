@@ -47,6 +47,16 @@
   // Optional: sample requests with this probability (0.0–1.0). 0.0 disables.
   // Deterministic (hash of the request counter), not random.
   "sample_rate": 0.0,
+  // Shared provider quotas: models with `quota_group` set to one of these keys
+  // draw from the same windows across deployments, so e.g. several models
+  // behind one provider API key collectively respect the provider's real
+  // budget. Limits use the same {value, time} shape as per-model limits.
+  "quota_groups": {
+    "example-group": {
+      "requests": [ { "value": 100, "time": 60.0 } ],
+      "tokens": [ { "value": 1000000, "time": 60.0 } ]
+    }
+  },
   "models": [
     {
       "id": "inceptionlabs",
@@ -56,6 +66,7 @@
         {
           "id": "mercury-3",
           "upstream_model": "mercury-3",
+          "quota_group": "example-group",
           "rpm_limit": 60,
           "tpm_limit": 100000,
           "rpd_limit": 5000,

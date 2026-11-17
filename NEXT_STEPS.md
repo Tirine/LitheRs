@@ -667,33 +667,33 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 `tpm_limits_contribute_to_selection` to pin the new preference semantics.
 
 ## Phase 37 — Shared provider quotas and duplicate-request coalescing
-- [ ] Define a provider quota group that can be shared by several deployments
+- [x] Define a provider quota group that can be shared by several deployments
       (for example, all Mistral models using one API key); support shared
       request and token windows alongside each deployment's private windows
-- [ ] Make shared-window admission and reservation atomic with deployment
+- [x] Make shared-window admission and reservation atomic with deployment
       admission so concurrent requests cannot collectively overshoot a
       provider RPM/TPM quota while selecting different models
-- [ ] Include shared windows in dynamic-sleep calculations, admin status, and
+- [x] Include shared windows in dynamic-sleep calculations, admin status, and
       persisted limiter state; preserve the group across config reloads by a
       stable group id
-- [ ] Decide precedence when a provider quota and a deployment quota clear at
+- [x] Decide precedence when a provider quota and a deployment quota clear at
       different times, then add unit tests for combined RPM/TPM limits,
       concurrent reservations, fallback selection, reload, and persistence
-- [ ] Document the configuration shape and the distinction between provider
+- [x] Document the configuration shape and the distinction between provider
       quotas shared across models and limits private to one deployment
-- [ ] Add an exact-request fingerprint for safe duplicate detection, with a
+- [x] Add an exact-request fingerprint for safe duplicate detection, with a
       bounded in-flight registry and configurable entry/response size limits
-- [ ] For identical non-streaming requests arriving while one upstream call is
+- [x] For identical non-streaming requests arriving while one upstream call is
       in flight, coalesce them onto the same result so client retry bursts do
       not consume provider quota repeatedly; every waiter still receives its
       own response
-- [ ] Define behavior for streaming, tool calls, auth-sensitive requests, and
+- [x] Define behavior for streaming, tool calls, auth-sensitive requests, and
       requests whose bodies differ only in transient fields; default to no
       coalescing when replaying could be unsafe
-- [ ] Decide whether completed-result caching belongs in a separate opt-in
+- [x] Decide whether completed-result caching belongs in a separate opt-in
       phase; start with in-flight coalescing only, then add tests proving six
       identical retries produce one upstream request and six client responses
-- [ ] Add request-id and coalescing metrics/log fields so duplicate bursts can
+- [x] Add request-id and coalescing metrics/log fields so duplicate bursts can
       be diagnosed without logging full request bodies
 
 ## Phase 38 — Context-window metadata and compaction-only models
@@ -784,7 +784,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 - [ ] Boot-level gate test: start the real release binary (not a test-built
       axum app) and assert routes (`/healthz`, `/v1/models`, `/v1/admin/*`,
       chat) plus hot-reload work — closes the route-table duplication between
-      `main.rs` and `tests/integration.rs`
+      `main.rs` and `tests/integration/main.rs`
 - [ ] Config parity test: load `config.example.json` through `Config::load`
       so the documented example stays a valid contract for user configs
 - [ ] Phase commit hygiene: each completed phase gets its own atomic commit

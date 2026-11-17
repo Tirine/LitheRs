@@ -109,6 +109,7 @@ pub async fn admin_status(State(state): State<SharedState>, headers: HeaderMap) 
                 "upstream_model": d.upstream_model,
                 "base_url": d.base_url,
                 "unlimited": d.is_unlimited(),
+                "quota_group": d.quota_group,
                 "tool_calling": d.tool_calling,
                 "spacing_secs": d.spacing.as_secs_f64(),
                 "reasoning_effort": d.reasoning_effort,
@@ -122,7 +123,39 @@ pub async fn admin_status(State(state): State<SharedState>, headers: HeaderMap) 
             })
         })
         .collect();
-    (StatusCode::OK, Json(json!({"deployments": deployments}))).into_response()
+
+    let quota_groups: Vec<Value> = router
+        .quota_groups()
+        .into_iter()
+        .map(|g| {
+            let windows: Vec<Value> = g
+                .window_summary(now)
+                .into_iter()
+                .map(|w| {
+                    json!({
+                        "kind": w.kind,
+                        "used": w.used,
+                        "max": w.max,
+                        "period_secs": w.period_secs,
+                        "clears_in_secs": secs_remaining(w.next_slot, now),
+                    })
+                })
+                .collect();
+            json!({
+                "group": g.key,
+                "windows": windows,
+            })
+        })
+        .collect();
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "deployments": deployments,
+            "quota_groups": quota_groups,
+        })),
+    )
+        .into_response()
 }
 
 pub async fn admin_signatures(State(state): State<SharedState>, headers: HeaderMap) -> Response {

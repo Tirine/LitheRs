@@ -481,6 +481,7 @@ use {super::*, crate::router::cooldown_until};
     fn deployment_with_options(effort: Option<&str>, request_thinking: bool) -> Deployment {
         let model = crate::config::UpstreamModel {
             id:                         "m".to_string(),
+            quota_group:                None,
             upstream_model:             None,
             tool_calling:               None,
             rpm_limit:                  None,

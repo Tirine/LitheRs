@@ -85,6 +85,12 @@ pub struct Config {
     /// Optional: sample requests with this probability (0.0–1.0). 0.0 disables.
     #[serde(default)]
     pub sample_rate:                  f64,
+    /// Shared provider quotas. Models whose `quota_group` names one of these
+    /// keys draw from the same windows across deployments, so e.g. several
+    /// models behind one provider API key collectively respect the
+    /// provider's real budget.
+    #[serde(default)]
+    pub quota_groups:                 HashMap<String, Limits>,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
@@ -114,6 +120,9 @@ pub struct ModelConfig {
 pub struct UpstreamModel {
     /// Client-facing model id. Multiple upstream entries may share it.
     pub id:                         String,
+    /// Optional: shared quota group name.
+    #[serde(default)]
+    pub quota_group:                Option<String>,
     /// Model name sent upstream; defaults to `id`.
     #[serde(default)]
     pub upstream_model:             Option<String>,
@@ -331,6 +340,16 @@ impl Config {
                 if model.id.trim().is_empty() {
                     anyhow::bail!("endpoint '{}' has an empty model id", endpoint.id);
                 }
+                if let Some(group) = &model.quota_group
+                    && !self.quota_groups.contains_key(group)
+                {
+                    anyhow::bail!(
+                        "model '{}' (endpoint '{}') references undefined quota_group '{}'",
+                        model.id,
+                        endpoint.id,
+                        group
+                    );
+                }
                 let limits = model.limits();
                 for limit in limits.requests.iter().chain(&limits.tokens) {
                     if limit.value == 0 {
@@ -379,6 +398,19 @@ impl Config {
                         model.id,
                         endpoint.id
                     );
+                }
+            }
+        }
+        for (name, limits) in &self.quota_groups {
+            if name.trim().is_empty() {
+                anyhow::bail!("quota_group name must not be empty");
+            }
+            for limit in limits.requests.iter().chain(&limits.tokens) {
+                if limit.value == 0 {
+                    anyhow::bail!("quota_group '{}' limit value must be positive", name);
+                }
+                if !limit.time.is_finite() || limit.time <= 0.0 {
+                    anyhow::bail!("quota_group '{}' limit time must be positive", name);
                 }
             }
         }

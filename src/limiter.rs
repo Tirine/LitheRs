@@ -50,8 +50,9 @@ impl RateLimit {
     fn period(&self) -> Duration { Duration::from_secs_f64(self.time.max(0.05)) }
 }
 
-/// Per-deployment limits. Empty vectors mean unlimited.
-#[derive(Debug, Clone, Default)]
+/// Per-deployment (or per-shared-quota-group) limits. Empty vectors mean
+/// unlimited.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct Limits {
     pub requests: Vec<RateLimit>,
     pub tokens:   Vec<RateLimit>,
@@ -70,6 +71,26 @@ pub struct WindowStatus {
     pub max:         u64,
     pub period_secs: f64,
     pub next_slot:   Option<Instant>,
+}
+
+/// A shared quota group wrapping a `Limiter` across multiple deployments.
+#[derive(Debug)]
+pub struct QuotaGroup {
+    pub key:     String,
+    pub limiter: std::sync::Mutex<Limiter>,
+}
+
+impl QuotaGroup {
+    pub fn new(key: String, limits: Limits) -> Self {
+        Self {
+            key,
+            limiter: std::sync::Mutex::new(Limiter::new(limits)),
+        }
+    }
+
+    pub fn window_summary(&self, now: Instant) -> Vec<WindowStatus> {
+        self.limiter.lock().unwrap().window_summary(now, 0)
+    }
 }
 
 /// A sliding window counting weighted events (requests weigh 1, tokens weigh n)
