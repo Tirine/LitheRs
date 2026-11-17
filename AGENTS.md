@@ -11,7 +11,9 @@ skill wins.
    code/tests you are about to touch before making a change.
 2. **Test-first.** For new behavior or bug fixes: write a focused failing test
    first (red), implement the smallest change that passes it (green), then
-   refactor while keeping tests green. Run the project's formatter, linter,
+   refactor while keeping tests green. Unit tests reside in `tests/unit/`
+   and are included via `include!` stubs in source files; integration tests
+   reside in `tests/integration/`. Run the project's formatter, linter,
    and the focused test command; run the full suite for cross-cutting changes
    or phase gates.
 3. **Report exact results.** State the commands run and their outcomes. Never
