@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod compaction;
 pub mod forward;
 pub mod limits;
 pub mod reserve;
@@ -527,6 +528,44 @@ pub async fn chat_completions(
             has_tools && missing && !has_fallback
         };
 
+        // For pool mode, when the request exceeds every response deployment's
+        // context window, compact the history with a compaction-only model and
+        // forward the rebuilt request instead.
+        let request_body = if let Some(m) = routed_model
+            && state.0.router().needs_compaction(m, estimated_tokens)
+        {
+            if !state.0.router().has_compactor(m) {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    "request exceeds context window and no compactor is configured",
+                );
+            }
+            match crate::proxy::compaction::compact_history(
+                &state.0,
+                m,
+                &body,
+                estimated_tokens,
+                &request_id,
+            )
+            .await
+            {
+                Ok(rebuilt) => {
+                    let rebuilt_tokens = estimate_tokens(&rebuilt);
+                    if !state.0.router().fits_any_response(m, rebuilt_tokens) {
+                        return error_response(
+                            StatusCode::BAD_REQUEST,
+                            "request still exceeds context window after compaction",
+                        );
+                    }
+                    rebuilt
+                },
+                Err(response) => return *response,
+            }
+        } else {
+            body.clone()
+        };
+        let estimated_tokens = estimate_tokens(&request_body);
+
         tracing::info!(
             model = ?model,
             mix = routed_model.is_none(),
@@ -549,7 +588,7 @@ pub async fn chat_completions(
                     &state.0,
                     &deployment,
                     CompletionCtx {
-                        body: &body,
+                        body: &request_body,
                         estimated_tokens,
                         start,
                         request_id: &request_id,

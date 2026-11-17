@@ -623,6 +623,66 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
     }
 
     #[tokio::test]
+    async fn needs_compaction_logic() {
+        // Pool with small-context (100), large-context (1000), and compactor.
+        let router = Router::new(&[
+            test_model_ctx("m", "small", Some(100), false, Some(10), None),
+            test_model_ctx("m", "large", Some(1000), false, Some(10), None),
+            test_model_ctx("m", "compactor", None, true, Some(10), None),
+        ]);
+
+        // Request fits small: no compaction needed.
+        assert!(!router.needs_compaction("m", 50));
+        // Request fits large: no compaction needed.
+        assert!(!router.needs_compaction("m", 500));
+        // Request exceeds both: compaction needed.
+        assert!(router.needs_compaction("m", 2000));
+        // Unknown model: no compaction.
+        assert!(!router.needs_compaction("unknown", 2000));
+    }
+
+    #[tokio::test]
+    async fn has_compactor_and_fits_any_response() {
+        let router = Router::new(&[
+            test_model_ctx("m", "normal", Some(100), false, Some(10), None),
+            test_model_ctx("m", "compactor", None, true, Some(10), None),
+        ]);
+
+        assert!(router.has_compactor("m"));
+        assert!(!router.has_compactor("unknown"));
+        assert!(router.fits_any_response("m", 50));
+        assert!(!router.fits_any_response("m", 2000));
+        assert!(!router.fits_any_response("unknown", 50));
+    }
+
+    #[tokio::test]
+    async fn select_compactor_logic() {
+        let router = Router::new(&[
+            test_model_ctx("m", "normal", Some(100), false, Some(10), None),
+            test_model_ctx("m", "compactor", None, true, Some(10), None),
+        ]);
+        let now = Instant::now();
+
+        // Should select compactor.
+        let d = router.select_compactor("m", now, 2000).await.unwrap();
+        assert_eq!(d.upstream_model, "compactor");
+
+        // Unknown model.
+        let err = router.select_compactor("unknown", now, 2000).await.unwrap_err();
+        assert!(matches!(err, RouteError::UnknownModel(_)));
+    }
+
+    #[tokio::test]
+    async fn select_compactor_returns_unknown_when_no_compactor() {
+        let router = Router::new(&[
+            test_model_ctx("m", "normal", Some(100), false, Some(10), None),
+        ]);
+
+        let err = router.select_compactor("m", Instant::now(), 2000).await.unwrap_err();
+        assert!(matches!(err, RouteError::UnknownModel(_)));
+    }
+
+    #[tokio::test]
     async fn mix_prefers_smaller_token_limit_when_request_fits() {
         let router = Router::new(&[
             test_model("big", "big-up", Some(10), Some(100_000)),

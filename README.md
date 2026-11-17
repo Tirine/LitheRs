@@ -144,6 +144,29 @@ Per-model rate limits are `{value, time}` pairs: `value` is the maximum over a
 Omit a field or set it to `null` for unlimited. All limits can be combined, e.g.
 an RPM + RPD pair; a model is blocked while any limit is at capacity.
 
+### Context windows & compaction
+
+Each `upstream_model` may declare a `context_window_tokens` cap and a
+`compaction_only` flag:
+
+- `context_window_tokens`: deployment is only selected when the estimated
+  request (prompt chars/4 plus an output reserve) fits the cap. With no cap,
+  the deployment is treated as unbounded.
+- `compaction_only`: a "compactor" deployment that never serves client
+  requests directly. It is hidden from `/v1/models` and from normal selection.
+
+When a pool-mode request (`model` names a specific pool) exceeds every
+non-compaction deployment's context window, the proxy compacts before
+forwarding: it preserves system/developer messages and recent complete turns
+(including tool-call/result exchanges verbatim), summarizes the older history
+in bounded chunks with a `compaction_only` deployment (no tools sent to it),
+merges multiple chunk summaries when needed, and rebuilds the request. If the
+rebuilt request still exceeds the response model's budget — or the pool has no
+compactor — the proxy returns a 400 without sending the oversized request
+upstream. Mix mode (`model: "mix"` / `"any"` / omitted) does not compact;
+it keeps the normal block-and-sleep behavior. Compaction calls are charged
+against the compactor's request/token limits; token-fit checks are estimates.
+
 ### Shared provider quotas
 
 Models that hit the same upstream provider (e.g. several Gemini models behind

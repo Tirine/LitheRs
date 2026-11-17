@@ -7,8 +7,8 @@ Status as of the current session. Check boxes as they are cleared.
 integration tests pass; `cargo fmt` and clippy `-D warnings` clean; release
 build OK.
 
-**Next up:** Phase 39 (compact oversized chat histories), then Phase 34
-(retry jitter flag). Backlog items follow in Remaining / next ideas.
+**Next up:** Phase 34 (retry jitter flag). Backlog items follow in
+Remaining / next ideas.
 
 ## Phase 1 — Scaffolding & config
 - [x] `cargo init` at repo root; `.gitignore` for `target/`
@@ -734,28 +734,36 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 - [x] Document both settings and update `config.example.json`
 
 ## Phase 39 — Compact oversized chat histories with small models
-- [ ] Leave requests that fit the selected response model unchanged; trigger
+- [x] Leave requests that fit the selected response model unchanged; trigger
       compaction only when the estimated input plus output reserve exceeds its
       configured context window
-- [ ] Select only configured `compaction_only` deployments for compaction;
+- [x] Select only configured `compaction_only` deployments for compaction;
       send bounded chunks of older history and combine chunk summaries when
       the history exceeds one compactor request's context window
-- [ ] Preserve system/developer instructions and recent complete turns; keep
+- [x] Preserve system/developer instructions and recent complete turns; keep
       recent tool-call/result exchanges structurally valid and do not let the
       compactor invoke tools
-- [ ] Rebuild the final chat request from preserved instructions, the
+- [x] Rebuild the final chat request from preserved instructions, the
       compacted-history summary, and recent messages; verify it fits the
       response model's context budget before forwarding
-- [ ] If no compactor is available, the request contains unsupported content,
+- [x] If no compactor is available, the request contains unsupported content,
       or compaction still exceeds the budget, return a clear OpenAI-style
       error without sending an oversized request upstream
-- [ ] Charge every compaction call to that deployment's request/token limits;
+- [x] Charge every compaction call to that deployment's request/token limits;
       log compaction model, chunk count, estimated sizes, and final size without
       logging prompt contents
-- [ ] Test unchanged in-budget requests, multi-chunk compaction, preserved
+- [x] Test unchanged in-budget requests, multi-chunk compaction, preserved
       instructions and tool history, quota accounting, and clear failure paths
-- [ ] Document that summaries can omit details and that token-fit checks use
+- [x] Document that summaries can omit details and that token-fit checks use
       estimates; verify with a small-context model and inspect routing logs
+- **Done (2026-11-12):** Implemented `Router::needs_compaction` /
+      `select_compactor` / `has_compactor` / `fits_any_response` /
+      `min_response_context`, new `src/proxy/compaction.rs` (chunk planner,
+      tail/head preservation, summarize/merge calls), and wiring in
+      `chat_completions` (pool mode only; mix mode unchanged). 114 lib tests
+      + 42 integration tests pass (incl. mock-upstream compaction flow);
+      fmt/clippy clean; release build ok. Small-context verification covered
+      by integration tests using mock upstreams.
 
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`

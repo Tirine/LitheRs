@@ -1221,6 +1221,136 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn compaction_flow_oversized_request_triggers_compaction() {
+    let (up_port, _) = start_recording_upstream().await;
+    let (compactor_port, compactor_bodies) = start_recording_upstream().await;
+
+    let proxy = start_proxy(config_with(
+        vec![
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{up_port}/v1"),
+                Some(2000),
+                false,
+            ),
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        10,
+    ))
+    .await;
+
+    // Oversized request (estimated tokens > 2000).
+    let content = "a".repeat(20_000);
+    let (status, body) = chat_with_content(&proxy, "m", &content, false).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    // Compactor should have been called.
+    let bodies = compactor_bodies.lock().await;
+    assert_eq!(bodies.len(), 1);
+    assert!(bodies[0]["messages"].as_array().unwrap().len() > 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compaction_flow_no_compactor_returns_400() {
+    let (up_port, _) = start_recording_upstream().await;
+
+    let proxy = start_proxy(config_with(
+        vec![model_ctx(
+            "m",
+            &format!("http://127.0.0.1:{up_port}/v1"),
+            Some(2000),
+            false,
+        )],
+        10,
+    ))
+    .await;
+
+    // Oversized request (estimated tokens > 2000).
+    let content = "a".repeat(20_000);
+    let (status, body) = chat_with_content(&proxy, "m", &content, false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no compactor")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compaction_flow_forwarded_body_contains_summary() {
+    let (up_port, up_bodies) = start_recording_upstream().await;
+    let (compactor_port, _compactor_bodies) = start_recording_upstream().await;
+
+    let proxy = start_proxy(config_with(
+        vec![
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{up_port}/v1"),
+                Some(2000),
+                false,
+            ),
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        10,
+    ))
+    .await;
+
+    let content = "a".repeat(20_000);
+    let (status, _) = chat_with_content(&proxy, "m", &content, false).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The response model must receive a rebuilt request whose first message is
+    // the summary produced by the compactor ("hi" from the mock).
+    let up = up_bodies.lock().await;
+    assert_eq!(up.len(), 1);
+    let messages = up[0]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"], "hi");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compaction_flow_in_budget_request_skips_compactor() {
+    let (up_port, _) = start_recording_upstream().await;
+    let (compactor_port, compactor_bodies) = start_recording_upstream().await;
+
+    let proxy = start_proxy(config_with(
+        vec![
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{up_port}/v1"),
+                Some(2000),
+                false,
+            ),
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        10,
+    ))
+    .await;
+
+    // In-budget request: must not touch the compactor.
+    let (status, _) = chat_with_content(&proxy, "m", "hello", false).await;
+    assert_eq!(status, StatusCode::OK);
+    let bodies = compactor_bodies.lock().await;
+    assert!(bodies.is_empty(), "compactor called for in-budget request");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn non_blocking_429_returns_immediately_with_retry_after() {
     // Single limited deployment with a short period (0.4s).
     // First request succeeds, second request hits limit and must return 429
