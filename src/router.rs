@@ -61,6 +61,10 @@ pub struct Deployment {
     pub request_thinking:           bool,
     /// Optional shared quota group name.
     pub quota_group:                Option<String>,
+    /// Optional: context window capacity (tokens) for this model.
+    pub context_window_tokens:      Option<u64>,
+    /// Whether this model is used only for history compaction.
+    pub compaction_only:            bool,
     /// Cumulative requests served by this deployment since process start.
     pub requests_served:            AtomicU64,
     /// Cumulative upstream tokens recorded for this deployment since process
@@ -122,6 +126,8 @@ impl Deployment {
             ),
             request_thinking:           model.request_thinking.unwrap_or(false),
             quota_group:                model.quota_group.clone(),
+            context_window_tokens:      model.context_window_tokens,
+            compaction_only:            model.compaction_only,
             fallback_thought_signature: model
                 .effective_fallback_thought_signature()
                 .map(str::to_string),
@@ -154,6 +160,16 @@ impl Deployment {
             .clear_long_windows(long_limit_min_secs)
     }
 
+    /// Check if a request with estimated_tokens would fit the model's context
+    /// window. Returns false if context_window_tokens is set and
+    /// estimated_tokens exceeds it.
+    pub fn fits_context(&self, estimated_tokens: u64) -> bool {
+        match self.context_window_tokens {
+            Some(cap) => estimated_tokens <= cap,
+            None => true,
+        }
+    }
+
     /// Per-window usage snapshot for the admin status endpoint.
     pub fn window_summary(&self, now: Instant) -> Vec<crate::limiter::WindowStatus> {
         self.limiter.lock().unwrap().window_summary(now, 0)
@@ -162,7 +178,6 @@ impl Deployment {
 
 #[derive(Debug)]
 pub struct Router {
-    /// model id -> deployments serving it, in config order.
     pools:               HashMap<String, Vec<Arc<Deployment>>>,
     /// Round-robin cursor per pool.
     cursors:             Mutex<HashMap<String, usize>>,
@@ -488,6 +503,20 @@ impl Router {
         ids
     }
 
+    /// Model ids that can serve normal chat completions: those with at least
+    /// one deployment that is not `compaction_only` in their pool. Compaction-
+    /// only models are hidden from the public model list.
+    pub fn chat_model_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .pools
+            .iter()
+            .filter(|(_, pool)| pool.iter().any(|d| !d.compaction_only))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
     /// Fractional load 0..=1 relative to limits (used for least-loaded pick).
     /// Higher = busier. Unlimited deployments with no group return 0.0.
     async fn load_score(&self, d: &Arc<Deployment>, now: Instant, estimated_tokens: u64) -> f32 {
@@ -519,7 +548,9 @@ impl Router {
         let cooled = self.cooled_down_keys(now);
         let pool: Vec<Arc<Deployment>> = original_pool
             .iter()
-            .filter(|d| !cooled.contains(&d.key))
+            .filter(|d| {
+                !cooled.contains(&d.key) && !d.compaction_only && d.fits_context(estimated_tokens)
+            })
             .cloned()
             .collect();
         if pool.is_empty() {
@@ -662,7 +693,9 @@ impl Router {
         let cooled = self.cooled_down_keys(now);
         let all: Vec<Arc<Deployment>> = all_deployments
             .iter()
-            .filter(|d| !cooled.contains(&d.key))
+            .filter(|d| {
+                !cooled.contains(&d.key) && !d.compaction_only && d.fits_context(estimated_tokens)
+            })
             .cloned()
             .collect();
         let mut eligible = all;

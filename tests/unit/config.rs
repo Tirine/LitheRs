@@ -19,6 +19,8 @@ use super::*;
                                 "id": "m",
                                 "rpm_limit": 5, /* block comment */
                                 "tpm_limit": 1000,
+                                "context_window_tokens": 8192,
+                                "compaction_only": false,
                             },
                         ],
                     },
@@ -71,6 +73,8 @@ use super::*;
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,
             fallback_thought_signature: None,
+            context_window_tokens:      None,
+            compaction_only:            false,
             extra:                      HashMap::new(),
         };
         let limits = model.limits();

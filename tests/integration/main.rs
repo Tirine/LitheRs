@@ -302,6 +302,37 @@ fn model(id: &str, base_url: &str, rpm: Option<u32>, tpm: Option<u64>) -> ModelC
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,
             fallback_thought_signature: None,
+            context_window_tokens:      None,
+            compaction_only:            false,
+            extra:                      HashMap::new(),
+        }],
+        extra:           HashMap::new(),
+    }
+}
+
+fn model_ctx(id: &str, base_url: &str, ctx: Option<u64>, compaction: bool) -> ModelConfig {
+    ModelConfig {
+        id:              format!("endpoint-{id}"),
+        base_url:        base_url.to_string(),
+        api_key:         None,
+        upstream_models: vec![UpstreamModel {
+            quota_group:                None,
+            id:                         id.to_string(),
+            upstream_model:             None,
+            tool_calling:               None,
+            rpm_limit:                  None,
+            tpm_limit:                  None,
+            rpd_limit:                  None,
+            tpd_limit:                  None,
+            request_limits:             vec![],
+            token_limits:               vec![],
+            request_thinking:           None,
+            spacing_ratio:              None,
+            sleep_between_calls_secs:   None,
+            reasoning_effort:           None,
+            fallback_thought_signature: None,
+            context_window_tokens:      ctx,
+            compaction_only:            compaction,
             extra:                      HashMap::new(),
         }],
         extra:           HashMap::new(),
@@ -330,6 +361,8 @@ fn model_with_effort(id: &str, base_url: &str, effort: &str) -> ModelConfig {
             sleep_between_calls_secs:   None,
             reasoning_effort:           Some(effort.to_string()),
             fallback_thought_signature: None,
+            context_window_tokens:      None,
+            compaction_only:            false,
             extra:                      HashMap::new(),
         }],
         extra:           HashMap::new(),
@@ -521,6 +554,8 @@ fn spaced_model(
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,
             fallback_thought_signature: None,
+            context_window_tokens:      None,
+            compaction_only:            false,
             extra:                      HashMap::new(),
         }],
         extra:           HashMap::new(),
@@ -1890,6 +1925,34 @@ async fn models_endpoint_lists_ids() {
         .filter_map(|model| model["id"].as_str())
         .collect::<Vec<_>>();
     assert!(model_ids.contains(&"a"));
+    assert!(model_ids.contains(&"mix"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compaction_only_models_are_hidden_from_models_list() {
+    let cfg = config_with(
+        vec![
+            model_ctx("normal", "http://127.0.0.1:9/v1", None, false),
+            model_ctx("compactor", "http://127.0.0.1:9/v1", None, true),
+        ],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+    let resp = reqwest::Client::new()
+        .get(format!("{}/v1/models", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    let model_ids = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|model| model["id"].as_str())
+        .collect::<Vec<_>>();
+    assert!(model_ids.contains(&"normal"));
+    assert!(!model_ids.contains(&"compactor"));
     assert!(model_ids.contains(&"mix"));
 }
 

@@ -5,7 +5,7 @@ const ADMIN_DASHBOARD_HTML: &str = include_str!("../../admin.html");
 pub async fn healthz() -> impl IntoResponse { (StatusCode::OK, Json(json!({"status": "ok"}))) }
 
 pub async fn list_models(State(state): State<SharedState>) -> impl IntoResponse {
-    let mut model_ids = state.0.router().model_ids();
+    let mut model_ids = state.0.router().chat_model_ids();
     if !model_ids.iter().any(|id| id == "mix") {
         model_ids.push("mix".to_owned());
     }
@@ -111,6 +111,8 @@ pub async fn admin_status(State(state): State<SharedState>, headers: HeaderMap) 
                 "unlimited": d.is_unlimited(),
                 "quota_group": d.quota_group,
                 "tool_calling": d.tool_calling,
+                "context_window_tokens": d.context_window_tokens,
+                "compaction_only": d.compaction_only,
                 "spacing_secs": d.spacing.as_secs_f64(),
                 "reasoning_effort": d.reasoning_effort,
                 "requests_served": d.requests_served.load(Ordering::Relaxed),

@@ -134,6 +134,17 @@ pub struct UpstreamModel {
     /// Whether to request thinking/CoT tokens from the upstream model.
     #[serde(default)]
     pub request_thinking:           Option<bool>,
+    /// Model context capacity in tokens, separate from `token_limits` (which
+    /// remain sliding-window provider quotas). Used to reject requests whose
+    /// estimated input plus output reserve would exceed the model's context
+    /// window.
+    #[serde(default)]
+    pub context_window_tokens:      Option<u64>,
+    /// When true, this model is used only for history compaction (Phase 39)
+    /// and is excluded from normal response routing and tool-capability
+    /// fallback.
+    #[serde(default)]
+    pub compaction_only:            bool,
     /// Convenience: requests per minute (period 60.0s).
     #[serde(default)]
     pub rpm_limit:                  Option<u32>,
@@ -339,6 +350,15 @@ impl Config {
             for model in &endpoint.upstream_models {
                 if model.id.trim().is_empty() {
                     anyhow::bail!("endpoint '{}' has an empty model id", endpoint.id);
+                }
+                if let Some(window) = model.context_window_tokens
+                    && window == 0
+                {
+                    anyhow::bail!(
+                        "model '{}' (endpoint '{}') context_window_tokens must be positive",
+                        model.id,
+                        endpoint.id
+                    );
                 }
                 if let Some(group) = &model.quota_group
                     && !self.quota_groups.contains_key(group)

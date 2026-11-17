@@ -71,6 +71,8 @@
           "tpm_limit": 100000,
           "rpd_limit": 5000,
           "tpd_limit": 10000000,
+          "context_window_tokens": 128000,
+          "compaction_only": false,
           "sleep_between_calls_secs": 0.5,
           "spacing_ratio": 0.25,
           "reasoning_effort": "high",

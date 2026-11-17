@@ -22,6 +22,8 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,
                 fallback_thought_signature: None,
+                context_window_tokens:      None,
+                compaction_only:            false,
                 extra:                      HashMap::new(),
             }],
             extra:           HashMap::new(),
@@ -50,6 +52,46 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,
                 fallback_thought_signature: None,
+                context_window_tokens:      None,
+                compaction_only:            false,
+                extra:                      HashMap::new(),
+            }],
+            extra:           HashMap::new(),
+        }
+    }
+
+    /// Build a config exposing one upstream model with context-window and
+    /// compaction metadata.
+    fn test_model_ctx(
+        id: &str,
+        name: &str,
+        context_window_tokens: Option<u64>,
+        compaction_only: bool,
+        rpm: Option<u32>,
+        tpm: Option<u64>,
+    ) -> ModelConfig {
+        ModelConfig {
+            id:              format!("endpoint-{id}"),
+            base_url:        "http://127.0.0.1:9/v1".to_string(),
+            api_key:         None,
+            upstream_models: vec![UpstreamModel {
+                id:                         id.to_string(),
+                quota_group:                None,
+                upstream_model:             Some(name.to_string()),
+                tool_calling:               None,
+                rpm_limit:                  rpm,
+                tpm_limit:                  tpm,
+                rpd_limit:                  None,
+                tpd_limit:                  None,
+                request_limits:             vec![],
+                token_limits:               vec![],
+                request_thinking:           None,
+                spacing_ratio:              None,
+                sleep_between_calls_secs:   None,
+                reasoning_effort:           None,
+                fallback_thought_signature: None,
+                context_window_tokens,
+                compaction_only,
                 extra:                      HashMap::new(),
             }],
             extra:           HashMap::new(),
@@ -540,6 +582,44 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
         router.record_tokens(&d3, now, 100_000).await;
         let d5 = router.select("m", now, 1_000).await.unwrap();
         assert_eq!(d5.upstream_model, "unlim");
+    }
+
+    #[tokio::test]
+    async fn compaction_only_models_are_excluded_from_selection() {
+        let router = Router::new(&[
+            test_model_ctx("normal", "normal-up", Some(1000), false, Some(10), None),
+            test_model_ctx("compactor", "compactor-up", Some(1000), true, Some(10), None),
+        ]);
+        let now = Instant::now();
+
+        // Normal model should be selected.
+        let d = router.select("normal", now, 100).await.unwrap();
+        assert_eq!(d.id, "normal");
+
+        // Compaction-only model should not be selectable.
+        let err = router.select("compactor", now, 100).await.unwrap_err();
+        assert!(matches!(err, RouteError::Blocked { .. }));
+    }
+
+    #[tokio::test]
+    async fn context_window_check_filters_deployments() {
+        let router = Router::new(&[
+            test_model_ctx("m", "small", Some(100), false, Some(10), None),
+            test_model_ctx("m", "large", Some(1000), false, Some(10), None),
+        ]);
+        let now = Instant::now();
+
+        // Request fits both: should pick one (least loaded).
+        let d = router.select("m", now, 50).await.unwrap();
+        assert!(d.upstream_model == "small" || d.upstream_model == "large");
+
+        // Request exceeds small's context (100): should pick large.
+        let d = router.select("m", now, 500).await.unwrap();
+        assert_eq!(d.upstream_model, "large");
+
+        // Request exceeds both: should be blocked.
+        let err = router.select("m", now, 2000).await.unwrap_err();
+        assert!(matches!(err, RouteError::Blocked { .. }));
     }
 
     #[tokio::test]

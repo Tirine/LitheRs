@@ -495,6 +495,8 @@ use {super::*, crate::router::cooldown_until};
             sleep_between_calls_secs:   None,
             reasoning_effort:           effort.map(str::to_string),
             fallback_thought_signature: None,
+            context_window_tokens:      None,
+            compaction_only:            false,
             extra:                      HashMap::new(),
         };
         let endpoint = crate::config::ModelConfig {
