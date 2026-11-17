@@ -456,10 +456,17 @@ pub async fn chat_completions(
             match state.0.deduplicated_requests.claim(request_key.clone()) {
                 DedupClaim::Leader(leader) => break leader,
                 DedupClaim::Existing(call) => {
-                    if let Some(response) = call.response().await {
-                        tracing::info!("reused response for duplicate chat request");
-                        return cached_response(response);
-                    }
+                    tracing::debug!("duplicate chat request waiting on in-flight leader");
+                    let Some(response) = call.response().await else {
+                        tracing::debug!("duplicate leader became unshareable; re-claiming");
+                        continue;
+                    };
+                    tracing::info!(
+                        status = %response.status,
+                        bytes = response.body.len(),
+                        "reused response for duplicate chat request"
+                    );
+                    return cached_response(response);
                 },
             }
         };
