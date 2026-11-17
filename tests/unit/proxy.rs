@@ -155,6 +155,28 @@ use {super::*, crate::router::cooldown_until};
     }
 
     #[test]
+    fn content_filter_detection_matches_standard_and_text_shapes() {
+        // OpenAI-style: type + code set.
+        assert!(is_content_filter_error(&json!({
+            "error": {
+                "message": "I'm sorry, but I can't help with this.",
+                "type": "content_filter_error",
+                "param": null,
+                "code": "content_filter",
+            }
+        })));
+        // Text-only refusal (provider omits type/code).
+        assert!(is_content_filter_error(&json!({
+            "error": {"message": "this involves potentially dangerous or harmful content"}
+        })));
+        // Generic errors are not content-filter refusals.
+        assert!(!is_content_filter_error(&json!({
+            "error": {"message": "quota exceeded", "type": "rate_limit_error"}
+        })));
+        assert!(!is_content_filter_error(&json!({"id": "x"})));
+    }
+
+    #[test]
     fn parse_usage_from_sse_finds_usage() {
         let sse = "data: {\"choices\":[]}\n\ndata: \
                    {\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":7}}\n\n";

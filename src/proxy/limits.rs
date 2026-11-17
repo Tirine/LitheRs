@@ -119,6 +119,32 @@ pub(super) fn extract_error_message(value: &Value) -> Option<String> {
     }
 }
 
+/// True when the upstream rejected the request content (safety filter) rather
+/// than failing transiently. Such rejections are deterministic per request:
+/// retrying or re-selecting another deployment cannot succeed, so callers
+/// should return the refusal immediately instead of entering the cooldown /
+/// retry loop.
+pub(super) fn is_content_filter_error(value: &Value) -> bool {
+    let error = value.get("error").unwrap_or(&Value::Null);
+    let kind = error
+        .get("type")
+        .and_then(|t| t.as_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let code = error
+        .get("code")
+        .and_then(|c| c.as_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if kind == "content_filter_error" || code == "content_filter" {
+        return true;
+    }
+    extract_error_message(value).is_some_and(|msg| {
+        let msg = msg.to_ascii_lowercase();
+        msg.contains("content filter") || msg.contains("potentially dangerous or harmful content")
+    })
+}
+
 pub(super) fn usage_tokens(payload: &Value) -> Option<u64> {
     let usage = payload.get("usage")?;
     let prompt = usage

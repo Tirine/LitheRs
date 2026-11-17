@@ -1,7 +1,7 @@
 use {
     super::*,
     crate::proxy::{
-        limits::{extract_error_message, limit_reset_time, usage_tokens},
+        limits::{extract_error_message, is_content_filter_error, limit_reset_time, usage_tokens},
         sample::log_sampled_transcript,
         sse::stream_response,
         tools::{capture_thought_signatures, has_tool_calls, inject_thought_signatures},
@@ -180,6 +180,26 @@ async fn send_once(
                 "upstream returned an error for a streaming request"
             );
             let body_value = serde_json::from_slice::<Value>(&bytes).ok();
+            if body_value.as_ref().is_some_and(is_content_filter_error) {
+                tracing::warn!(
+                    request_id,
+                    upstream = %deployment.id,
+                    %status,
+                    message = %msg,
+                    "upstream refused request content; returning 400 immediately"
+                );
+                return UpstreamOutcome::Done(
+                    (
+                        StatusCode::BAD_REQUEST,
+                        [(
+                            header::CONTENT_TYPE,
+                            HeaderValue::from_static("application/json"),
+                        )],
+                        bytes,
+                    )
+                        .into_response(),
+                );
+            }
             let (rate_limit_until, rate_limit_source) =
                 limit_reset_time(&headers, body_value.as_ref())
                     .map(|(d, source, scheme)| {
@@ -278,6 +298,16 @@ async fn send_once(
                 (Some(Instant::now() + d), Some(source))
             })
             .unwrap_or((None, None));
+        if is_content_filter_error(&payload) {
+            tracing::warn!(
+                request_id,
+                upstream = %deployment.id,
+                %status,
+                message = %msg,
+                "upstream refused request content; returning 400 immediately"
+            );
+            return UpstreamOutcome::Done((StatusCode::BAD_REQUEST, Json(payload)).into_response());
+        }
         return UpstreamOutcome::Retry {
             status,
             response: (status, Json(payload)).into_response(),

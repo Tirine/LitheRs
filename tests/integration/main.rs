@@ -659,6 +659,43 @@ async fn start_flaky_upstream(failures: usize) -> (u16, Arc<AtomicUsize>, Arc<At
     (port, hits, failures_left)
 }
 
+/// An upstream that always refuses with a content-filter error at status 502,
+/// mimicking a provider gateway that wraps safety refusals as 5xx.
+#[derive(Clone)]
+struct ContentFilterUpstream {
+    hits: Arc<AtomicUsize>,
+}
+
+async fn content_filter_chat(
+    State(mock): State<ContentFilterUpstream>,
+    Json(_body): Json<Value>,
+) -> Response {
+    mock.hits.fetch_add(1, Ordering::SeqCst);
+    let error = json!({
+        "error": {
+            "message": "I'm sorry, but I can't help with this because it involves \
+                        potentially dangerous or harmful content.",
+            "type": "content_filter_error",
+            "param": null,
+            "code": "content_filter",
+        }
+    });
+    (StatusCode::BAD_GATEWAY, Json(error)).into_response()
+}
+
+async fn start_content_filter_upstream() -> (u16, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(content_filter_chat))
+        .with_state(ContentFilterUpstream { hits: hits.clone() });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, hits)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn upstream_error_falls_back_to_another_deployment() {
     let (p_flaky, hits_flaky, left_flaky) = start_flaky_upstream(2).await;
@@ -719,6 +756,41 @@ async fn fallback_spacing_only_waits_for_the_remaining_request_delay() {
     assert!(
         elapsed < Duration::from_millis(550),
         "fallback should wait only the extra 200ms, elapsed={elapsed:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn content_filter_refusal_returns_400_immediately_without_retries() {
+    let (p_filter, hits_filter) = start_content_filter_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{p_filter}/v1"),
+            None,
+            None,
+        )],
+        30,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    for streaming in [false, true] {
+        let started = std::time::Instant::now();
+        let (status, value) = chat(&proxy, "m", streaming).await;
+        let elapsed = started.elapsed();
+
+        // Terminal 400, not the upstream's 502, and no retry loop.
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(value["error"]["type"], "content_filter_error");
+        assert_eq!(value["error"]["code"], "content_filter");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "content-filter refusal must fail fast, elapsed={elapsed:?}"
+        );
+    }
+    assert_eq!(
+        hits_filter.load(Ordering::SeqCst),
+        2,
+        "each request must hit upstream exactly once (no retries)"
     );
 }
 
