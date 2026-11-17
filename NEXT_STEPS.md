@@ -324,7 +324,7 @@ Notes on the implementation:
 - [x] Tests for each rejected shape; existing happy-path tests unchanged
 
 Notes on the implementation:
-- `validate_chat_request` in `src/proxy.rs` runs before routing. It checks:
+- `validate_chat_request` in `src/proxy/validate.rs` runs before routing. It checks:
   `model` non-empty string; `messages` non-empty array with allowed roles
   (`system`/`user`/`assistant`/`tool`/`developer`) and string/array/null
   content; `stream` boolean; `tools` array of `function` objects with a
@@ -747,7 +747,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 - [x] Unknown config keys: `Config`/`ModelConfig`/`UpstreamModel` flatten unknown
       keys into `extra` and log them at INFO with their path at load; never
       fatal (a typo like `rpm-limit` is now visible instead of silent)
-- [x] SSE tail buffer raised from 256 KiB to 8 MiB (`BUF_CAP`, proxy.rs) so
+- [x] SSE tail buffer raised from 256 KiB to 8 MiB (`BUF_CAP`, `src/proxy/sse.rs`) so
       `usage`/`thought_signature` chunks earlier in long streams are retained
 - [x] The review's proposal to filter `select()` by `tool_calling` was
       **rejected** (recorded): pools are keyed by model id, so a named
