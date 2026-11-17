@@ -2,6 +2,14 @@
 
 Status as of the current session. Check boxes as they are cleared.
 
+**Status:** Phases 1–33 and 35–38 complete; Phases 34 (retry jitter) and 39
+(history compaction) open. Last full-gate verification: 107 lib tests + 38
+integration tests pass; `cargo fmt` and clippy `-D warnings` clean; release
+build OK.
+
+**Next up:** Phase 39 (compact oversized chat histories), then Phase 34
+(retry jitter flag). Backlog items follow in Remaining / next ideas.
+
 ## Phase 1 — Scaffolding & config
 - [x] `cargo init` at repo root; `.gitignore` for `target/`
 - [x] Add dependencies (tokio, axum, reqwest, serde, serde_json, futures,
@@ -77,7 +85,9 @@ Status as of the current session. Check boxes as they are cleared.
       pending daily-quota reset (~12h)
 - [x] Docs updated; config.json flags Gemini models; removed deprecated
       `gemini-2.5-flash-lite` (404 "no longer available")
-- [ ] Re-verify live Gemini tool echo once free-tier quota resets
+- [x] Re-verify live Gemini tool echo once free-tier quota resets — verified in
+      Phase 17 (2026-11-13 00:02 live log: 10/10 tool-calling requests 200,
+      no signature-related 400s)
 
 ## Phase 10 — Failure logging
 - [x] Warn logs: upstream connection failure, non-success upstream status
@@ -114,7 +124,7 @@ Status as of the current session. Check boxes as they are cleared.
 - [x] Integration test: tool-400 marks relay-failed, next request skips it,
       then after TTL it is selected again
 
-## Phase 13 — Per-model thought levels (tomorrow, once we can test properly)
+## Phase 13 — Per-model thought levels
 - [x] Add a per-model `reasoning_effort` config field
       (`upstream_models[*].reasoning_effort`: `minimal` | `low` | `medium` |
       `high` | `xhigh` | unset) with validation
@@ -580,11 +590,17 @@ Notes on the implementation:
   tests pass; release build OK
 
 ## Phase 32 — Admin dashboard (minimal static HTML behind admin_token)
-- [ ] Serve a single static HTML page (embedded in the binary) at
+- [x] Serve a single static HTML page (embedded in the binary) at
       `GET /v1/admin/` behind `admin_token`, fetching `/v1/admin/status` +
       `/v1/admin/signatures` via fetch and rendering deployments, window
       usage, cooldowns, counters
-- [ ] No new data plumbing; document route in README
+- [x] No new data plumbing; document route in README
+
+### Completed — Phase 32 (admin dashboard)
+`admin.html` is embedded via `include_str!` and served by `admin_dashboard` at
+`/v1/admin/` (404 when `admin_token` is unset); the page fetches
+`/v1/admin/status` and `/v1/admin/signatures` with the user-entered token.
+README endpoint table documents the route.
 
 ## Phase 33 — Hot-reload extended to top-level config fields
 - [x] On reload, swap the full `state.config` (currently only the active
@@ -609,6 +625,13 @@ swap), `limits_state_path`/`signatures_state_path`/`limits_persist_interval_secs
 Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
 `hot_reload_toggles_non_blocking_429` (all TDD-red first), plus the existing
 `hot_reload_adds_model_and_rejects_invalid_config`.
+
+## Phase 34 — Optional retry jitter flag
+- [ ] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic
+      backoff unchanged); when set, add bounded jitter in [0, value] to the
+      computed cooldown
+- [ ] Document in `config.example.json` / `README.md`; unit tests for jitter
+      bounds and deterministic default
 
 ## Phase 35 — Thinking/reasoning content forwarding
 - [x] Verify the proxy forwards reasoning deltas unchanged (it already passes
@@ -734,13 +757,6 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 - [ ] Document that summaries can omit details and that token-fit checks use
       estimates; verify with a small-context model and inspect routing logs
 
-## Phase 34 — Optional retry jitter flag
-- [ ] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic
-      backoff unchanged); when set, add bounded jitter in [0, value] to the
-      computed cooldown
-- [ ] Document in `config.example.json` / `README.md`; unit tests for jitter
-      bounds and deterministic default
-
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`
       has placeholders; stray `examples_cfgcheck.rs` removed
@@ -777,8 +793,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       remains under the repo root; README reference removed
 - [ ] Per-API-key rate limiting or auth layer
 - [ ] Prometheus metrics endpoint (`/metrics`): counters for requests, tokens,
-      upstream errors, 429s, per-deployment latency histograms — lower priority
-      than Phases 29–34
+      upstream errors, 429s, per-deployment latency histograms — backlog
 
 ### Guidelines review additions (2026-11-13)
 - [ ] Boot-level gate test: start the real release binary (not a test-built
