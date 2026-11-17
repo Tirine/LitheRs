@@ -763,6 +763,20 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       compact). 115 lib tests + 43 integration tests pass (incl. mix-mode
       compaction flow and explicit-model-no-compaction); fmt/clippy clean;
       release build ok.
+- [x] When compaction fails (compactor upstream error, quota/429, or the
+      rebuilt request still exceeds every response context), fall back to the
+      original request and route it exactly like a regular request instead of
+      returning the compactor's error to the client
+- [x] Cool a compactor down after an upstream failure (honoring a parsed
+      rate-limit reset) so later mix requests skip it, mirroring how regular
+      deployments are cooled; `select_compactor_any` then reports blocked
+      until the cooldown ends and the request falls back to normal routing
+- **Done (2026-11-17, follow-up):** Compaction failures no longer fail the
+      client request: `chat_completions` logs a warning and forwards the
+      original body through normal mix routing (new integration test
+      `compaction_flow_mix_quota_failure_falls_back_to_regular_routing`
+      covers a 429 quota compactor followed by a cooled-down skip). 115 lib
+      tests + 44 integration tests pass; fmt/clippy clean; release build ok.
 
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`

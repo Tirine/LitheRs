@@ -190,6 +190,38 @@ async fn start_conditional400_upstream() -> (u16, Arc<AtomicUsize>, Arc<Mutex<Ve
     (port, hits, bodies)
 }
 
+/// Answers every request with a 429 quota error, so the proxy's compactor
+/// attempts fail with an upstream rate-limit refusal.
+#[derive(Clone)]
+struct QuotaUpstream {
+    hits: Arc<AtomicUsize>,
+}
+
+async fn quota_chat(State(mock): State<QuotaUpstream>, Json(_body): Json<Value>) -> Response {
+    mock.hits.fetch_add(1, Ordering::SeqCst);
+    let message = "You exceeded your current quota, please check your plan and billing details.";
+    let error = json!({
+        "error": {
+            "message": message,
+            "type": "rate_limit_error",
+        }
+    });
+    (StatusCode::TOO_MANY_REQUESTS, Json(error)).into_response()
+}
+
+async fn start_quota_upstream() -> (u16, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(quota_chat))
+        .with_state(QuotaUpstream { hits: hits.clone() });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, hits)
+}
+
 struct RunningProxy {
     base: String,
 }
@@ -1430,6 +1462,62 @@ async fn compaction_flow_mix_in_budget_skips_compactor() {
     assert_eq!(status, StatusCode::OK);
     let bodies = compactor_bodies.lock().await;
     assert!(bodies.is_empty(), "compactor called for in-budget request");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compaction_flow_mix_quota_failure_falls_back_to_regular_routing() {
+    let (small_port, _) = start_recording_upstream().await;
+    let (big_port, up_bodies) = start_recording_upstream().await;
+    let (compactor_port, compactor_hits) = start_quota_upstream().await;
+
+    let proxy = start_proxy(config_with(
+        vec![
+            model_ctx(
+                "small",
+                &format!("http://127.0.0.1:{small_port}/v1"),
+                Some(2000),
+                false,
+            ),
+            model_ctx(
+                "big",
+                &format!("http://127.0.0.1:{big_port}/v1"),
+                None,
+                false,
+            ),
+            model_ctx(
+                "c",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        10,
+    ))
+    .await;
+
+    // Oversized mix request: compaction attempts the compactor, which refuses
+    // with 429 quota. The proxy must fall back to regular mix routing instead
+    // of failing the request: the original body reaches the response model.
+    let content = "a".repeat(20_000);
+    let (status, _) = chat_with_content(&proxy, "any", &content, false).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let bodies = up_bodies.lock().await;
+    assert_eq!(bodies.len(), 1, "response model must receive the request");
+    let messages = bodies[0]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"].as_str().unwrap().len(), 20_000);
+    drop(bodies);
+
+    // The compactor's 429 cooled it down; a second (distinct) request must
+    // skip it and route straight to the response model.
+    let content2 = "b".repeat(20_000);
+    let (status, _) = chat_with_content(&proxy, "any", &content2, false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(compactor_hits.load(Ordering::SeqCst), 1);
+
+    let bodies = up_bodies.lock().await;
+    assert_eq!(bodies.len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]

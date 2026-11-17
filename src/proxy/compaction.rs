@@ -1,7 +1,7 @@
 use {
     super::*,
     crate::{
-        proxy::limits::{extract_error_message, usage_tokens},
+        proxy::limits::{extract_error_message, limit_reset_time, usage_tokens},
         router::RouteError,
     },
 };
@@ -124,6 +124,27 @@ pub(super) fn plan_compaction(
     CompactionPlan { head, chunks, tail }
 }
 
+/// Cool down a compactor after an upstream failure so later requests skip it,
+/// mirroring how `forward_completion` treats regular deployments.
+fn mark_compactor_cooldown(
+    state: &Arc<AppState>,
+    compactor: &Arc<Deployment>,
+    rate_limit_until: Option<Instant>,
+    now: Instant,
+) {
+    let cfg = state.cfg();
+    let base = Duration::from_secs(cfg.upstream_cooldown_secs.max(1));
+    let cap = Duration::from_secs(cfg.max_wait_secs);
+    state.router().cooldown_exp(
+        compactor,
+        base,
+        cfg.upstream_backoff_factor,
+        cap,
+        rate_limit_until,
+        now,
+    );
+}
+
 /// Send one chunk to the compactor and return its summary text. Charges the
 /// compactor's token windows from the response usage.
 async fn summarize_chunk(
@@ -159,6 +180,7 @@ async fn summarize_chunk(
                 error = %e,
                 "compactor request failed"
             );
+            mark_compactor_cooldown(state, compactor, None, now);
             return Err(Box::new(error_response(
                 StatusCode::BAD_GATEWAY,
                 &format!("compactor upstream error: {e}"),
@@ -166,6 +188,7 @@ async fn summarize_chunk(
         },
     };
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = match response.bytes().await {
         Ok(b) => b,
         Err(e) => {
@@ -175,6 +198,7 @@ async fn summarize_chunk(
                 error = %e,
                 "failed reading compactor body"
             );
+            mark_compactor_cooldown(state, compactor, None, now);
             return Err(Box::new(error_response(
                 StatusCode::BAD_GATEWAY,
                 "failed reading compactor body",
@@ -191,6 +215,9 @@ async fn summarize_chunk(
             message = %msg,
             "compactor returned an error"
         );
+        let rate_limit_until =
+            limit_reset_time(&headers, Some(&payload)).map(|(d, ..)| Instant::now() + d);
+        mark_compactor_cooldown(state, compactor, rate_limit_until, now);
         return Err(Box::new(
             (
                 status,

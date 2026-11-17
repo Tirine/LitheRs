@@ -538,7 +538,9 @@ pub async fn chat_completions(
         // For mix mode, when the request exceeds every response deployment's
         // context window, compact the history with a compaction-only model and
         // forward the rebuilt request instead. Explicit model requests are
-        // never rewritten onto another model.
+        // never rewritten onto another model. When compaction fails or still
+        // does not fit (e.g. the compactor hit its quota), fall back to the
+        // original request and route it exactly like a regular request.
         let request_body = if routed_model.is_none()
             && state.0.router().needs_compaction_mix(estimated_tokens)
             && state.0.router().has_compactor_any()
@@ -553,15 +555,21 @@ pub async fn chat_completions(
             {
                 Ok(rebuilt) => {
                     let rebuilt_tokens = estimate_tokens(&rebuilt);
-                    if !state.0.router().fits_any_mix_response(rebuilt_tokens) {
-                        return error_response(
-                            StatusCode::BAD_REQUEST,
-                            "request still exceeds context window after compaction",
+                    if state.0.router().fits_any_mix_response(rebuilt_tokens) {
+                        rebuilt
+                    } else {
+                        tracing::warn!(
+                            request_id,
+                            "compaction result still exceeds response context; forwarding \
+                             original request"
                         );
+                        body.clone()
                     }
-                    rebuilt
                 },
-                Err(response) => return *response,
+                Err(_) => {
+                    tracing::warn!(request_id, "compaction failed; forwarding original request");
+                    body.clone()
+                },
             }
         } else {
             body.clone()
