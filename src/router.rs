@@ -517,11 +517,12 @@ impl Router {
         ids
     }
 
-    /// Whether mix-mode routing (`model: "any"` / `"mix"` / absent) should
-    /// compact the history before forwarding: true when the request exceeds
-    /// the smallest context-window cap among all response deployments and at
-    /// least one compactor exists anywhere. Explicit model requests never
-    /// compact.
+    /// Whether mix-mode routing should attempt compaction.
+    ///
+    /// Returns true when a compactor exists and the estimated token count
+    /// exceeds a minimum threshold (ensuring we try compaction even when the
+    /// optimistic estimate suggests the request might fit). Explicit model
+    /// requests never compact.
     pub fn needs_compaction_mix(&self, estimated_tokens: u64) -> bool {
         self.min_response_context_any()
             .is_some_and(|min_cap| estimated_tokens > min_cap)
