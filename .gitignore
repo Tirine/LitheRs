@@ -1,5 +1,4 @@
 /target
-config.json
-output.log
-output-debug.log
+conf*.json
+*.log
 *.state.json
