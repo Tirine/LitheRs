@@ -231,19 +231,18 @@ async fn merge_summaries(
     summarize_chunk(state, compactor, std::slice::from_ref(&msg), request_id).await
 }
 
-/// Compact an oversized chat request using the model pool's compaction-only
-/// deployment. Returns the rebuilt request body; on failure returns a ready
-/// client response.
+/// Compact an oversized chat request for mix mode using a compaction-only
+/// deployment from any pool. Returns the rebuilt request body; on failure
+/// returns a ready client response.
 pub async fn compact_history(
     state: &Arc<AppState>,
-    model: &str,
     body: &Value,
     estimated_tokens: u64,
     request_id: &str,
 ) -> Result<Value, Box<Response>> {
     let now = Instant::now();
     let router = state.router();
-    let compactor = match router.select_compactor(model, now, estimated_tokens).await {
+    let compactor = match router.select_compactor_any(now, estimated_tokens).await {
         Ok(d) => d,
         Err(RouteError::Blocked { retry_at, .. }) => {
             let wait = retry_at.saturating_duration_since(now);
@@ -253,10 +252,10 @@ pub async fn compact_history(
                 Some(wait),
             )));
         },
-        Err(RouteError::UnknownModel(m)) => {
+        Err(RouteError::UnknownModel(_)) => {
             return Err(Box::new(error_response(
                 StatusCode::BAD_REQUEST,
-                &format!("no compactor configured for model {m}"),
+                "no compactor configured",
             )));
         },
     };
@@ -266,7 +265,7 @@ pub async fn compact_history(
         .unwrap_or(DEFAULT_COMPACTOR_BUDGET);
     let compactor_budget = cap.saturating_sub(COMPACTOR_OUTPUT_RESERVE).max(256);
     let response_budget = router
-        .min_response_context(model)
+        .min_response_context_any()
         .unwrap_or(DEFAULT_COMPACTOR_BUDGET);
 
     let messages: Vec<Value> = body
@@ -300,12 +299,11 @@ pub async fn compact_history(
 
     tracing::info!(
         request_id,
-        model = %model,
         compactor = %compactor.id,
         chunks = plan.chunks.len(),
         head = plan.head.len(),
         tail = plan.tail.len(),
-        "compacted oversized chat history"
+        "compacted oversized chat history for mix"
     );
 
     let mut rebuilt = body.clone();

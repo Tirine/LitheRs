@@ -2,10 +2,9 @@
 
 Status as of the current session. Check boxes as they are cleared.
 
-**Status:** Phases 1–33 and 35–38 complete; Phases 34 (retry jitter) and 39
-(history compaction) open. Last full-gate verification: 107 lib tests + 38
-integration tests pass; `cargo fmt` and clippy `-D warnings` clean; release
-build OK.
+**Status:** Phases 1–33 and 35–39 complete; Phase 34 (retry jitter) open. Last
+full-gate verification: 115 lib tests + 43 integration tests pass; `cargo fmt`
+and clippy `-D warnings` clean; release build OK.
 
 **Next up:** Phase 34 (retry jitter flag). Backlog items follow in
 Remaining / next ideas.
@@ -734,21 +733,21 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 - [x] Document both settings and update `config.example.json`
 
 ## Phase 39 — Compact oversized chat histories with small models
-- [x] Leave requests that fit the selected response model unchanged; trigger
-      compaction only when the estimated input plus output reserve exceeds its
-      configured context window
-- [x] Select only configured `compaction_only` deployments for compaction;
-      send bounded chunks of older history and combine chunk summaries when
-      the history exceeds one compactor request's context window
+- [x] Leave requests that fit the smallest response context cap unchanged;
+      trigger compaction for mix-mode requests only when the estimated input
+      plus output reserve exceeds the smallest cap across all response models
+- [x] Select only configured `compaction_only` deployments (across all pools)
+      for compaction; send bounded chunks of older history and combine chunk
+      summaries when the history exceeds one compactor request's context window
 - [x] Preserve system/developer instructions and recent complete turns; keep
       recent tool-call/result exchanges structurally valid and do not let the
       compactor invoke tools
 - [x] Rebuild the final chat request from preserved instructions, the
-      compacted-history summary, and recent messages; verify it fits the
-      response model's context budget before forwarding
-- [x] If no compactor is available, the request contains unsupported content,
-      or compaction still exceeds the budget, return a clear OpenAI-style
-      error without sending an oversized request upstream
+      compacted-history summary, and recent messages; verify it fits at least
+      one response model's context budget before forwarding
+- [x] Explicit model requests are never rewritten onto another model: they
+      route normally and block when nothing fits; if compaction still exceeds
+      every response budget, return a clear OpenAI-style error
 - [x] Charge every compaction call to that deployment's request/token limits;
       log compaction model, chunk count, estimated sizes, and final size without
       logging prompt contents
@@ -756,14 +755,14 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       instructions and tool history, quota accounting, and clear failure paths
 - [x] Document that summaries can omit details and that token-fit checks use
       estimates; verify with a small-context model and inspect routing logs
-- **Done (2026-11-12):** Implemented `Router::needs_compaction` /
-      `select_compactor` / `has_compactor` / `fits_any_response` /
-      `min_response_context`, new `src/proxy/compaction.rs` (chunk planner,
-      tail/head preservation, summarize/merge calls), and wiring in
-      `chat_completions` (pool mode only; mix mode unchanged). 114 lib tests
-      + 42 integration tests pass (incl. mock-upstream compaction flow);
-      fmt/clippy clean; release build ok. Small-context verification covered
-      by integration tests using mock upstreams.
+- **Done (2026-11-17):** Implemented `Router::needs_compaction_mix` /
+      `select_compactor_any` / `has_compactor_any` / `fits_any_mix_response`
+      / `min_response_context_any`, used `src/proxy/compaction.rs` (chunk
+      planner, tail/head preservation, summarize/merge calls), and wiring in
+      `chat_completions` (mix mode only; explicit model requests never
+      compact). 115 lib tests + 43 integration tests pass (incl. mix-mode
+      compaction flow and explicit-model-no-compaction); fmt/clippy clean;
+      release build ok.
 
 ## Review follow-ups (2026-11-12 code review verdict)
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`

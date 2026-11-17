@@ -1293,7 +1293,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn compaction_flow_oversized_request_triggers_compaction() {
+async fn compaction_flow_mix_oversized_triggers_compaction() {
     let (up_port, _) = start_recording_upstream().await;
     let (compactor_port, compactor_bodies) = start_recording_upstream().await;
 
@@ -1306,7 +1306,7 @@ async fn compaction_flow_oversized_request_triggers_compaction() {
                 false,
             ),
             model_ctx(
-                "m",
+                "c",
                 &format!("http://127.0.0.1:{compactor_port}/v1"),
                 None,
                 true,
@@ -1316,9 +1316,9 @@ async fn compaction_flow_oversized_request_triggers_compaction() {
     ))
     .await;
 
-    // Oversized request (estimated tokens > 2000).
+    // Mix-mode oversized request (estimated tokens > 2000).
     let content = "a".repeat(20_000);
-    let (status, body) = chat_with_content(&proxy, "m", &content, false).await;
+    let (status, body) = chat_with_content(&proxy, "any", &content, false).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
 
     // Compactor should have been called.
@@ -1328,34 +1328,44 @@ async fn compaction_flow_oversized_request_triggers_compaction() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn compaction_flow_no_compactor_returns_400() {
-    let (up_port, _) = start_recording_upstream().await;
+async fn compaction_flow_explicit_model_never_compacts() {
+    let (up_port, up_bodies) = start_recording_upstream().await;
+    let (compactor_port, compactor_bodies) = start_recording_upstream().await;
 
     let proxy = start_proxy(config_with(
-        vec![model_ctx(
-            "m",
-            &format!("http://127.0.0.1:{up_port}/v1"),
-            Some(2000),
-            false,
-        )],
-        10,
+        vec![
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{up_port}/v1"),
+                Some(2000),
+                false,
+            ),
+            model_ctx(
+                "c",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        2,
     ))
     .await;
 
-    // Oversized request (estimated tokens > 2000).
+    // Explicit model request: must never touch the compactor, regardless of
+    // size. Without compaction the request exceeds the 2000 cap, so routing
+    // blocks; assert the compactor stayed untouched and the request was not
+    // rewritten.
     let content = "a".repeat(20_000);
-    let (status, body) = chat_with_content(&proxy, "m", &content, false).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        body["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("no compactor")
-    );
+    let (status, _) = chat_with_content(&proxy, "m", &content, false).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let compactor = compactor_bodies.lock().await;
+    assert!(compactor.is_empty(), "compactor called for explicit model");
+    let up = up_bodies.lock().await;
+    assert!(up.is_empty(), "request must not be forwarded when blocked");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn compaction_flow_forwarded_body_contains_summary() {
+async fn compaction_flow_mix_forwarded_body_contains_summary() {
     let (up_port, up_bodies) = start_recording_upstream().await;
     let (compactor_port, _compactor_bodies) = start_recording_upstream().await;
 
@@ -1368,7 +1378,7 @@ async fn compaction_flow_forwarded_body_contains_summary() {
                 false,
             ),
             model_ctx(
-                "m",
+                "c",
                 &format!("http://127.0.0.1:{compactor_port}/v1"),
                 None,
                 true,
@@ -1379,7 +1389,7 @@ async fn compaction_flow_forwarded_body_contains_summary() {
     .await;
 
     let content = "a".repeat(20_000);
-    let (status, _) = chat_with_content(&proxy, "m", &content, false).await;
+    let (status, _) = chat_with_content(&proxy, "any", &content, false).await;
     assert_eq!(status, StatusCode::OK);
 
     // The response model must receive a rebuilt request whose first message is
@@ -1392,7 +1402,7 @@ async fn compaction_flow_forwarded_body_contains_summary() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn compaction_flow_in_budget_request_skips_compactor() {
+async fn compaction_flow_mix_in_budget_skips_compactor() {
     let (up_port, _) = start_recording_upstream().await;
     let (compactor_port, compactor_bodies) = start_recording_upstream().await;
 
@@ -1405,7 +1415,7 @@ async fn compaction_flow_in_budget_request_skips_compactor() {
                 false,
             ),
             model_ctx(
-                "m",
+                "c",
                 &format!("http://127.0.0.1:{compactor_port}/v1"),
                 None,
                 true,
@@ -1415,8 +1425,8 @@ async fn compaction_flow_in_budget_request_skips_compactor() {
     ))
     .await;
 
-    // In-budget request: must not touch the compactor.
-    let (status, _) = chat_with_content(&proxy, "m", "hello", false).await;
+    // Mix-mode in-budget request: must not touch the compactor.
+    let (status, _) = chat_with_content(&proxy, "any", "hello", false).await;
     assert_eq!(status, StatusCode::OK);
     let bodies = compactor_bodies.lock().await;
     assert!(bodies.is_empty(), "compactor called for in-budget request");

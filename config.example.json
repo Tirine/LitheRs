@@ -94,6 +94,12 @@
           "token_limits": [
             { "value": 100000, "time": 60.0 }
           ]
+        },
+        {
+          "id": "gemma-compactor",
+          "upstream_model": "gemma-3-4b-it",
+          "compaction_only": true,
+          "context_window_tokens": 8000
         }
       ]
     }

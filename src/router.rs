@@ -517,88 +517,74 @@ impl Router {
         ids
     }
 
-    /// Check if a model needs compaction. Returns true if the model pool
-    /// exists, all non-compaction deployments have a context window cap,
-    /// and the estimated tokens exceed all of them.
-    pub fn needs_compaction(&self, model: &str, estimated_tokens: u64) -> bool {
-        let Some(pool) = self.pools.get(model) else {
-            return false;
-        };
-        let mut all_capped = true;
-        let mut any_fit = false;
-        for dep in pool {
-            if !dep.compaction_only {
-                match dep.context_window_tokens {
-                    Some(cap) => {
-                        if estimated_tokens <= cap {
-                            any_fit = true;
-                        }
-                    },
-                    None => {
-                        all_capped = false;
-                    },
-                }
-            }
-        }
-        all_capped && !any_fit
+    /// Whether mix-mode routing (`model: "any"` / `"mix"` / absent) should
+    /// compact the history before forwarding: true when the request exceeds
+    /// the smallest context-window cap among all response deployments and at
+    /// least one compactor exists anywhere. Explicit model requests never
+    /// compact.
+    pub fn needs_compaction_mix(&self, estimated_tokens: u64) -> bool {
+        self.min_response_context_any()
+            .is_some_and(|min_cap| estimated_tokens > min_cap)
     }
 
-    /// Whether the model's pool contains at least one compaction-only
-    /// deployment.
-    pub fn has_compactor(&self, model: &str) -> bool {
+    /// Whether any pool contains at least one compaction-only deployment.
+    pub fn has_compactor_any(&self) -> bool {
         self.pools
-            .get(model)
-            .is_some_and(|pool| pool.iter().any(|d| d.compaction_only))
+            .values()
+            .any(|pool| pool.iter().any(|d| d.compaction_only))
     }
 
-    /// Whether any non-compaction deployment in the pool fits the given
-    /// estimated token count. Returns false for unknown models.
-    pub fn fits_any_response(&self, model: &str, estimated_tokens: u64) -> bool {
-        self.pools.get(model).is_some_and(|pool| {
+    /// Whether any non-compaction deployment across all pools fits the given
+    /// estimated token count.
+    pub fn fits_any_mix_response(&self, estimated_tokens: u64) -> bool {
+        self.pools.values().any(|pool| {
             pool.iter()
                 .filter(|d| !d.compaction_only)
                 .any(|d| d.fits_context(estimated_tokens))
         })
     }
 
-    /// The smallest context-window cap among non-compaction deployments in the
-    /// pool. None when the pool has no capped response deployment.
-    pub fn min_response_context(&self, model: &str) -> Option<u64> {
+    /// The smallest context-window cap among all non-compaction deployments
+    /// across all pools. None when no response deployment has a cap.
+    pub fn min_response_context_any(&self) -> Option<u64> {
         self.pools
-            .get(model)?
-            .iter()
+            .values()
+            .flat_map(|pool| pool.iter())
             .filter(|d| !d.compaction_only)
             .filter_map(|d| d.context_window_tokens)
             .min()
     }
 
-    /// Select a compaction-only deployment for the given model pool.
-    /// Mirrors `select` but restricts to `compaction_only` deployments.
-    pub async fn select_compactor(
+    /// Select a compaction-only deployment from any pool for mix-mode
+    /// compaction. Mirrors `select_any` but restricts to `compaction_only`
+    /// deployments across all pools.
+    pub async fn select_compactor_any(
         &self,
-        model: &str,
         now: Instant,
         estimated_tokens: u64,
     ) -> Result<Arc<Deployment>, RouteError> {
-        let Some(pool) = self.pools.get(model) else {
-            return Err(RouteError::UnknownModel(model.to_string()));
-        };
+        let compactors: Vec<Arc<Deployment>> = self
+            .pools
+            .values()
+            .flat_map(|pool| pool.iter().cloned())
+            .filter(|d| d.compaction_only)
+            .collect();
 
-        if !pool.iter().any(|d| d.compaction_only) {
-            return Err(RouteError::UnknownModel(model.to_string()));
+        if compactors.is_empty() {
+            return Err(RouteError::UnknownModel("mix".to_string()));
         }
 
         // Prefer compaction-only deployments that are not cooled down.
         let cooled = self.cooled_down_keys(now);
-        let compactors: Vec<Arc<Deployment>> = pool
+        let available: Vec<Arc<Deployment>> = compactors
             .iter()
-            .filter(|d| d.compaction_only && !cooled.contains(&d.key))
+            .filter(|d| !cooled.contains(&d.key))
             .cloned()
             .collect();
 
-        if compactors.is_empty() {
+        if available.is_empty() {
             return Err(RouteError::Blocked {
-                retry_at: self.earliest_cooldown_end(pool, now),
+                retry_at: self.earliest_cooldown_end(&compactors, now),
                 probe:    false,
             });
         }
@@ -606,7 +592,7 @@ impl Router {
         let mut candidates: Vec<(Arc<Deployment>, f32)> = Vec::new();
         let mut retry_at: Option<Instant> = None;
         let mut probe = false;
-        for d in &compactors {
+        for d in &available {
             let score = self.load_score(d, now, estimated_tokens).await;
             match self.combined_availability(d, now, estimated_tokens) {
                 Availability::Available => {
@@ -623,15 +609,14 @@ impl Router {
 
         if !candidates.is_empty() {
             let pick = self
-                .pick_least_loaded(candidates, model)
+                .pick_least_loaded(candidates, "mix")
                 .expect("candidates non-empty");
             if self.reserve(&pick, now, estimated_tokens) {
                 pick.requests_served.fetch_add(1, Ordering::Relaxed);
                 tracing::info!(
-                    model = %model,
                     selected = %pick.id,
                     mode = "compaction",
-                    "selected compactor"
+                    "selected compactor for mix"
                 );
                 return Ok(pick);
             }

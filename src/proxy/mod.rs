@@ -535,21 +535,16 @@ pub async fn chat_completions(
             has_tools && missing && !has_fallback
         };
 
-        // For pool mode, when the request exceeds every response deployment's
+        // For mix mode, when the request exceeds every response deployment's
         // context window, compact the history with a compaction-only model and
-        // forward the rebuilt request instead.
-        let request_body = if let Some(m) = routed_model
-            && state.0.router().needs_compaction(m, estimated_tokens)
+        // forward the rebuilt request instead. Explicit model requests are
+        // never rewritten onto another model.
+        let request_body = if routed_model.is_none()
+            && state.0.router().needs_compaction_mix(estimated_tokens)
+            && state.0.router().has_compactor_any()
         {
-            if !state.0.router().has_compactor(m) {
-                return error_response(
-                    StatusCode::BAD_REQUEST,
-                    "request exceeds context window and no compactor is configured",
-                );
-            }
             match crate::proxy::compaction::compact_history(
                 &state.0,
-                m,
                 &body,
                 estimated_tokens,
                 &request_id,
@@ -558,7 +553,7 @@ pub async fn chat_completions(
             {
                 Ok(rebuilt) => {
                     let rebuilt_tokens = estimate_tokens(&rebuilt);
-                    if !state.0.router().fits_any_response(m, rebuilt_tokens) {
+                    if !state.0.router().fits_any_mix_response(rebuilt_tokens) {
                         return error_response(
                             StatusCode::BAD_REQUEST,
                             "request still exceeds context window after compaction",

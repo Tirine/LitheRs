@@ -155,17 +155,17 @@ Each `upstream_model` may declare a `context_window_tokens` cap and a
 - `compaction_only`: a "compactor" deployment that never serves client
   requests directly. It is hidden from `/v1/models` and from normal selection.
 
-When a pool-mode request (`model` names a specific pool) exceeds every
-non-compaction deployment's context window, the proxy compacts before
-forwarding: it preserves system/developer messages and recent complete turns
-(including tool-call/result exchanges verbatim), summarizes the older history
-in bounded chunks with a `compaction_only` deployment (no tools sent to it),
-merges multiple chunk summaries when needed, and rebuilds the request. If the
-rebuilt request still exceeds the response model's budget — or the pool has no
-compactor — the proxy returns a 400 without sending the oversized request
-upstream. Mix mode (`model: "mix"` / `"any"` / omitted) does not compact;
-it keeps the normal block-and-sleep behavior. Compaction calls are charged
-against the compactor's request/token limits; token-fit checks are estimates.
+When a mix-mode request (`model: "mix"` / `"any"` / omitted) exceeds the
+smallest `context_window_tokens` cap across all response deployments, the
+proxy compacts before forwarding: it preserves system/developer messages and
+recent complete turns (including tool-call/result exchanges verbatim),
+summarizes the older history in bounded chunks with a `compaction_only`
+deployment (no tools sent to it), merges multiple chunk summaries when needed,
+and rebuilds the request. If the rebuilt request still exceeds every response
+model's budget, the proxy returns a 400. Explicit model requests (`model`
+names a specific pool) are never rewritten onto another model: they route
+normally and block when nothing fits. Compaction calls are charged against the
+compactor's request/token limits; token-fit checks are estimates.
 
 ### Shared provider quotas
 
