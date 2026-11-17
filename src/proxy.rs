@@ -737,14 +737,18 @@ fn client_has_thinking_param(body: &Value) -> bool {
 /// `reasoning_effort` field (Gemini's OpenAI-compat endpoint maps it to its
 /// `thinking_level`). Returns true when something was injected.
 fn apply_effort_level(upstream_body: &mut Value, deployment: &Deployment) -> bool {
-    let Some(effort) = &deployment.reasoning_effort else {
-        return false;
-    };
     if client_has_thinking_param(upstream_body) {
         return false;
     }
-    upstream_body["reasoning_effort"] = Value::String(effort.clone());
-    true
+    let mut injected = false;
+    if let Some(effort) = &deployment.reasoning_effort {
+        upstream_body["reasoning_effort"] = Value::String(effort.clone());
+        injected = true;
+    } else if deployment.request_thinking {
+        upstream_body["reasoning_effort"] = Value::String("medium".to_string());
+        injected = true;
+    }
+    injected
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1066,7 +1070,7 @@ async fn forward_completion(
 
     loop {
         let inject_thinking = !dropped_thinking
-            && deployment.reasoning_effort.is_some()
+            && (deployment.reasoning_effort.is_some() || deployment.request_thinking)
             && !client_has_thinking_param(ctx.body);
         match send_once(
             state,
@@ -2741,6 +2745,10 @@ mod tests {
     }
 
     fn deployment_with_effort(effort: Option<&str>) -> Deployment {
+        deployment_with_options(effort, false)
+    }
+
+    fn deployment_with_options(effort: Option<&str>, request_thinking: bool) -> Deployment {
         let model = crate::config::UpstreamModel {
             id:                         "m".to_string(),
             upstream_model:             None,
@@ -2751,6 +2759,7 @@ mod tests {
             tpd_limit:                  None,
             request_limits:             vec![],
             token_limits:               vec![],
+            request_thinking:           Some(request_thinking),
             spacing_ratio:              None,
             sleep_between_calls_secs:   None,
             reasoning_effort:           effort.map(str::to_string),
@@ -2806,6 +2815,30 @@ mod tests {
         let mut body = json!({"model": "m", "messages": [], "internal_reasoning": true});
         assert!(!apply_effort_level(&mut body, &deployment));
         assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn request_thinking_injects_default_effort_when_none_configured() {
+        let deployment = deployment_with_options(None, true);
+        let mut body = json!({"model": "m", "messages": []});
+        assert!(apply_effort_level(&mut body, &deployment));
+        assert_eq!(body["reasoning_effort"], "medium");
+    }
+
+    #[test]
+    fn request_thinking_uses_configured_effort_when_present() {
+        let deployment = deployment_with_options(Some("high"), true);
+        let mut body = json!({"model": "m", "messages": []});
+        assert!(apply_effort_level(&mut body, &deployment));
+        assert_eq!(body["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn request_thinking_respects_client_thinking_param() {
+        let deployment = deployment_with_options(None, true);
+        let mut body = json!({"model": "m", "messages": [], "reasoning_effort": "low"});
+        assert!(!apply_effort_level(&mut body, &deployment));
+        assert_eq!(body["reasoning_effort"], "low");
     }
 
     #[test]

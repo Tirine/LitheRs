@@ -122,6 +122,9 @@ pub struct UpstreamModel {
     /// that carry tools are routed away from models with this set to `false`.
     #[serde(default)]
     pub tool_calling:               Option<bool>,
+    /// Whether to request thinking/CoT tokens from the upstream model.
+    #[serde(default)]
+    pub request_thinking:           Option<bool>,
     /// Convenience: requests per minute (period 60.0s).
     #[serde(default)]
     pub rpm_limit:                  Option<u32>,
@@ -452,6 +455,7 @@ mod tests {
                 value: 0,
                 time:  1.0,
             }],
+            request_thinking:           None,
             spacing_ratio:              None,
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,

@@ -55,6 +55,10 @@ pub struct Deployment {
     /// injected upstream as `reasoning_effort` when the client request does
     /// not set one. See `config::UpstreamModel`.
     pub reasoning_effort:           Option<String>,
+    /// Whether to request thinking/CoT tokens from the upstream. When true and
+    /// no `reasoning_effort` is configured, a default `medium` effort is
+    /// injected; the client's own thinking parameter always wins.
+    pub request_thinking:           bool,
     /// Cumulative requests served by this deployment since process start.
     pub requests_served:            AtomicU64,
     /// Cumulative upstream tokens recorded for this deployment since process
@@ -114,6 +118,7 @@ impl Deployment {
                 model.spacing_ratio,
                 model.sleep_between_calls_secs,
             ),
+            request_thinking:           model.request_thinking.unwrap_or(false),
             fallback_thought_signature: model
                 .effective_fallback_thought_signature()
                 .map(str::to_string),
@@ -778,6 +783,7 @@ mod tests {
                 tpd_limit:                  None,
                 request_limits:             vec![],
                 token_limits:               vec![],
+                request_thinking:           None,
                 spacing_ratio:              None,
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,
@@ -804,6 +810,7 @@ mod tests {
                 tpd_limit:                  None,
                 request_limits:             limits,
                 token_limits:               vec![],
+                request_thinking:           None,
                 spacing_ratio:              None,
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,

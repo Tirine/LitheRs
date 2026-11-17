@@ -296,6 +296,7 @@ fn model(id: &str, base_url: &str, rpm: Option<u32>, tpm: Option<u64>) -> ModelC
             tpd_limit:                  None,
             request_limits:             vec![],
             token_limits:               vec![],
+            request_thinking:           None,
             spacing_ratio:              None,
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,
@@ -322,6 +323,7 @@ fn model_with_effort(id: &str, base_url: &str, effort: &str) -> ModelConfig {
             tpd_limit:                  None,
             request_limits:             vec![],
             token_limits:               vec![],
+            request_thinking:           None,
             spacing_ratio:              None,
             sleep_between_calls_secs:   None,
             reasoning_effort:           Some(effort.to_string()),
@@ -510,6 +512,7 @@ fn spaced_model(
             tpd_limit:                  None,
             request_limits:             vec![RateLimit { value, time }],
             token_limits:               vec![],
+            request_thinking:           None,
             spacing_ratio:              Some(spacing_ratio),
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,
@@ -1491,6 +1494,67 @@ async fn streaming_passthrough_works() {
     assert!(raw.starts_with("data:"), "SSE body expected, got: {raw}");
     assert!(raw.contains("[DONE]"));
     assert!(raw.contains("\"content\":\"hi\""));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn streaming_reasoning_delta_passes_through() {
+    let (p1, _) = start_reasoning_upstream().await;
+    let cfg = config_with(
+        vec![model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None)],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+
+    let (status, value) = chat(&proxy, "m", true).await;
+    assert_eq!(status, StatusCode::OK);
+    let raw = value["raw"].as_str().unwrap_or("");
+    assert!(raw.contains("\"reasoning\":\"thought\""));
+    assert!(raw.contains("\"content\":\"hi\""));
+}
+
+async fn start_reasoning_upstream() -> (u16, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let mock = MockUpstream {
+        port,
+        hits: hits.clone(),
+    };
+    let app = AxumRouter::new()
+        .route(
+            "/v1/chat/completions",
+            post(
+                |State(mock): State<MockUpstream>, Json(_body): Json<Value>| {
+                    async move {
+                        mock.hits.fetch_add(1, Ordering::SeqCst);
+                        let chunk1 = concat!(
+                            "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"reasoning\":\"thought",
+                            "\"}}]}\n\n",
+                        )
+                        .as_bytes();
+                        let chunks: Vec<Result<bytes::Bytes, std::convert::Infallible>> = vec![
+                    Ok(bytes::Bytes::from_static(chunk1)),
+                    Ok(bytes::Bytes::from_static(
+                        b"data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+                    )),
+                    Ok(bytes::Bytes::from_static(b"data: [DONE]\n\n")),
+                ];
+                        let stream = futures::stream::iter(chunks)
+                            .map(|c| c.map_err(|_| axum::Error::new("never")));
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "text/event-stream")
+                            .body(Body::from_stream(stream))
+                            .unwrap()
+                    }
+                },
+            ),
+        )
+        .with_state(mock);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, hits)
 }
 
 /// A hanging upstream: sends one SSE chunk, then blocks forever until the

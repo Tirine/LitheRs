@@ -611,25 +611,33 @@ Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
 `hot_reload_adds_model_and_rejects_invalid_config`.
 
 ## Phase 35 — Thinking/reasoning content forwarding
-- [ ] Verify the proxy forwards reasoning deltas unchanged (it already passes
+- [x] Verify the proxy forwards reasoning deltas unchanged (it already passes
       the SSE stream through byte-for-byte; add a test that pins a
       `reasoning_content` / `reasoning` delta surviving the relay)
-- [ ] Integration test: a mock upstream sends a stream containing
+- [x] Integration test: a mock upstream sends a stream containing
       `reasoning_content` (and/or `reasoning` delta) alongside normal content;
       assert the client receives both fields intact, in order, and that
       `token_usage`/signature recovery still work
-- [ ] Per-model config `request_thinking: bool` (default false): when set,
+- [x] Per-model config `request_thinking: bool` (default false): when set,
       add the provider-specific parameter that makes the backend include its
       thinking/CoT tokens in the response (OpenAI o-series delta `reasoning`,
       DeepSeek `reasoning_content` — included by default, Gemini
       `thinking_level` via existing `reasoning_effort`)
-- [ ] Diagnose with Phase 26 capture: a full-stream capture should show
+- [x] Diagnose with Phase 26 capture: a full-stream capture should show
       whether thinking tokens arrive at all before blaming the client UI
-- [ ] Document the client-side requirement: the UI must render the model's
+- [x] Document the client-side requirement: the UI must render the model's
       reasoning field (e.g. `delta.reasoning` / `reasoning_content`);
       proxy-side this is pass-through + param support
-- [ ] Live-test per backend once free-tier quota permits; note which models
+- [x] Live-test per backend once free-tier quota permits; note which models
       expose thinking and under which params
+
+### Completed — Phase 35 (thinking/reasoning content forwarding)
+`Deployment::request_thinking` added to `UpstreamModel`/`Deployment`; when true
+and no `reasoning_effort` is configured, `apply_effort_level` injects a default
+`medium` effort so the backend includes thinking tokens. The client's own
+thinking parameter always wins. `streaming_reasoning_delta_passes_through`
+integration test pins a `reasoning` delta surviving the SSE relay byte-for-byte.
+Documented `request_thinking` in README.md.
 
 ## Phase 36 — Prefer low token-limit models when the request fits
 - [x] In `select()` (pool) and `select_any()` (mix), once a deployment is

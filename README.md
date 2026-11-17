@@ -169,6 +169,11 @@ Other fields:
   value wins and nothing is injected. If the upstream rejects a request
   carrying the injected value (400/422), the proxy retries the same deployment
   once without it.
+- `request_thinking`: when true, request thinking/CoT tokens from the upstream
+  model. If no `reasoning_effort` is configured, a default `medium` effort is
+  injected so the backend includes its thinking tokens; the client's own
+  thinking parameter always wins. Reasoning deltas (`reasoning` /
+  `reasoning_content`) pass through the SSE relay byte-for-byte.
 - `fallback_thought_signature`: an optional `thought_signature` injected into
   echoed function calls that have no stored signature, so Gemini does not
   reject them with a 400. Unset uses Google's documented skip-validation value
