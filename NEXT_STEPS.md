@@ -2,13 +2,12 @@
 
 Status as of the current session. Check boxes as they are cleared.
 
-**Status:** Phases 1–41 complete. Last full-gate verification: 129 lib tests +
-47 integration tests pass; `cargo fmt` and clippy `-D warnings` clean; release
+**Status:** Phases 1–44 complete. Last full-gate verification: 144 lib tests +
+53 integration tests pass; `cargo fmt` and clippy `-D warnings` clean; release
 build OK.
 
 **Next up:** Backlog items in Remaining / next ideas (4xx churn, summarize-tools
-flag, threshold basis discussion, per-key auth, Prometheus, boot gate, config
-parity).
+flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
 
 ## Phase 1 — Scaffolding & config
 - [x] `cargo init` at repo root; `.gitignore` for `target/`
@@ -375,8 +374,9 @@ Notes on the implementation:
   a model → `config reloaded; swapped active router models=3` and the model
   appeared; broke the file → `config reload rejected; keeping previous config`
   and models unchanged. README documents the reload behavior
-- Note: top-level settings (`max_wait_secs`, cooldowns) are startup-only;
-  only the model router is hot-swappable
+- Note: at this point top-level settings (`max_wait_secs`, cooldowns) were
+  startup-only; only the model router was hot-swappable. Phase 33 later made
+  them hot-reloaded (see its Completed block).
 
 ## Phase 24 — Admin/status endpoint
 - [x] `GET /v1/admin/status`: per-deployment current window usage
@@ -438,7 +438,8 @@ Notes on the implementation:
 
 ### Completed (Phase 26 verification)
 - Global `capture_full_stream: bool` + `capture_stream_cap_bytes: usize`
-  (default 8 MiB) config fields; startup-only (not hot-reloaded)
+  (default 8 MiB) config fields; at the time startup-only (not hot-reloaded;
+  Phase 33 later made them hot-reloaded)
 - `push_capped_tail` / `push_full_capture` buffer helpers (bounded, truncation
   flag); `stream_response` tees full stream when enabled and logs
   `stream full capture` at DEBUG (capture_len / capture_truncated / capture)
@@ -979,8 +980,8 @@ per-key auth.
 - [x] Deferred (YAGNI): O(n²) `history.remove(0)` in `cut_first_chunk` —
       chunk sizes are bounded and nothing profiles hot; revisit if histories
       grow.
-- [x] Verified: `cargo fmt`, clippy `-D warnings`, `cargo test` (129 lib +
-      47 integration), release build.
+- [x] Verified: `cargo fmt`, clippy `-D warnings`, `cargo test` (144 lib +
+      53 integration), release build.
 
 ## Remaining / next ideas
 - [x] Move the Python adapter files out of this repo — done: no adapter `.py`
@@ -1024,9 +1025,10 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
     - [x] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
     - [x] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
 - [x] 43.5 — Verification
+    - [x] 43.5.1 Integration test: Agent reads a file, modifies it, and writes it back
     - [x] 43.5.2 Manual verification in `lithe-ui`
-- [ ] 43.6 — Fix Enter/Shift+Enter behavior in chat input
-    - [ ] 43.6.1 Enter sends; Shift+Enter inserts a newline; Alt+Enter queues
+- [x] 43.6 — Fix Enter/Shift+Enter behavior in chat input
+    - [x] 43.6.1 Enter sends; Shift+Enter inserts a newline; Alt+Enter queues
 
 ## Phase 44 — Code Review Follow-ups (2026-11-18)
 - [x] 44.1 — Clean up orphaned doc comment in `src/proxy/mod.rs`
