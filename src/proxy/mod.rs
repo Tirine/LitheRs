@@ -377,6 +377,22 @@ impl Stream for ClientGoneStream {
 pub struct SharedState(pub Arc<AppState>);
 
 /// Token estimate for the conversation portion of a chat request: all
+/// Character count of one message's `content` (string or array of text parts).
+fn message_chars(msg: &Value) -> usize {
+    let Some(content) = msg.get("content") else {
+        return 0;
+    };
+    match content {
+        Value::String(s) => s.len(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
+            .map(str::len)
+            .sum(),
+        _ => 0,
+    }
+}
+
 /// messages except the `system`/`developer` head, which compaction always
 /// preserves verbatim and never summarizes. Used by the compaction threshold
 /// so a huge instruction block alone does not trigger compaction.
@@ -388,19 +404,7 @@ fn estimate_conversation_tokens(body: &Value) -> u64 {
             if role == Some("system") || role == Some("developer") {
                 continue;
             }
-            if let Some(content) = msg.get("content") {
-                match content {
-                    Value::String(s) => chars += s.len(),
-                    Value::Array(parts) => {
-                        for part in parts {
-                            if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
-                                chars += t.len();
-                            }
-                        }
-                    },
-                    _ => {},
-                }
-            }
+            chars += message_chars(msg);
         }
     }
     let reserve = body
@@ -415,19 +419,7 @@ fn estimate_tokens(body: &Value) -> u64 {
     let mut chars = 0usize;
     if let Some(messages) = body.get("messages").and_then(|m| m.as_array()) {
         for msg in messages {
-            if let Some(content) = msg.get("content") {
-                match content {
-                    Value::String(s) => chars += s.len(),
-                    Value::Array(parts) => {
-                        for part in parts {
-                            if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
-                                chars += t.len();
-                            }
-                        }
-                    },
-                    _ => {},
-                }
-            }
+            chars += message_chars(msg);
         }
     }
     let reserve = body

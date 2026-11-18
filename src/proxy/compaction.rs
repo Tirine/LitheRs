@@ -20,21 +20,7 @@ const SUMMARIZE_INSTRUCTION: &str = "Summarize the conversation above concisely,
 
 /// Token estimate for one message value (mirrors `estimate_tokens` in mod.rs).
 fn tokens_of_message(msg: &Value) -> u64 {
-    let mut chars = 0usize;
-    if let Some(content) = msg.get("content") {
-        match content {
-            Value::String(s) => chars += s.len(),
-            Value::Array(parts) => {
-                for part in parts {
-                    if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
-                        chars += t.len();
-                    }
-                }
-            },
-            _ => {},
-        }
-    }
-    chars as u64 / 4
+    message_chars(msg) as u64 / 4
 }
 
 /// A plan for compacting one history: head (system/developer) preserved
