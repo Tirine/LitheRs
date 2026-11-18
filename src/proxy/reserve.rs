@@ -30,7 +30,6 @@ pub(super) async fn acquire_model(
 ) -> Result<(Arc<crate::router::Deployment>, bool, Duration), Box<Response>> {
     let deadline = Instant::now() + Duration::from_secs(state.cfg().max_wait_secs);
     let mut waited = Duration::ZERO;
-    let waited_probe = false;
     loop {
         let now = Instant::now();
         let result = match model {
@@ -52,7 +51,7 @@ pub(super) async fn acquire_model(
                     );
                 }
                 spacing_slept = wait_for_spacing(&d, spacing_slept).await;
-                return Ok((d, waited_probe, spacing_slept));
+                return Ok((d, false, spacing_slept));
             },
             Err(RouteError::UnknownModel(m)) => {
                 return Err(Box::new(error_response(

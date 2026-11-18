@@ -1030,7 +1030,7 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
 - [x] 44.1 — Clean up orphaned doc comment in `src/proxy/mod.rs`
 - [x] 44.2 — Remove magic `"gpt-4"` literal in `src/proxy/tools.rs`
 - [x] 44.3 — Unify token estimation (extract `message_chars` helper)
-- [ ] 44.4 — Fix `waited_probe` in `src/proxy/reserve.rs`
+- [x] 44.4 — Fix `waited_probe` in `src/proxy/reserve.rs`
 - [ ] 44.5 — Fix duplicated doc line in `src/limiter.rs`
 - [ ] 44.6 — Make agent iteration cap configurable via `Config`
 - [ ] 44.7 — Extract `pump` helper in `ChatSession`
