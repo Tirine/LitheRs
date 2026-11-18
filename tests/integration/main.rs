@@ -3089,13 +3089,9 @@ async fn agent_loop_stops_at_max_iterations() {
 struct EchoTool;
 
 impl lithe_proxy::proxy::agent::Tool for EchoTool {
-    fn name(&self) -> &str {
-        "echo"
-    }
+    fn name(&self) -> &str { "echo" }
 
-    fn description(&self) -> &str {
-        "Echo text back."
-    }
+    fn description(&self) -> &str { "Echo text back." }
 
     fn parameters_schema(&self) -> Value {
         json!({"type": "object", "properties": {"text": {"type": "string"}}})

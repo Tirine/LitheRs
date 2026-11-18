@@ -1,8 +1,11 @@
-use super::tool::Tool;
-use serde_json::{json, Value};
-use std::path::{Component, Path, PathBuf};
+use {
+    super::tool::Tool,
+    serde_json::{Value, json},
+    std::path::{Component, Path, PathBuf},
+};
 
-/// Helper to validate a path against the workspace root, rejecting absolute paths and traversal attempts.
+/// Helper to validate a path against the workspace root, rejecting absolute
+/// paths and traversal attempts.
 pub fn validate_path(workspace_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
     let p = Path::new(rel_path);
     if p.is_absolute() {
@@ -12,17 +15,17 @@ pub fn validate_path(workspace_root: &Path, rel_path: &str) -> Result<PathBuf, S
         match comp {
             Component::ParentDir => {
                 return Err(format!("path traversal ('..') not allowed: {}", rel_path));
-            }
+            },
             Component::RootDir | Component::Prefix(_) => {
                 return Err(format!("invalid path component in: {}", rel_path));
-            }
-            Component::CurDir | Component::Normal(_) => {}
+            },
+            Component::CurDir | Component::Normal(_) => {},
         }
     }
     let full = workspace_root.join(p);
-    // Ensure the canonicalized/resolved path starts with the workspace root (if it exists)
-    // or check components structurally. Since file might not exist yet (write_file),
-    // structural check above + joining is robust.
+    // Ensure the canonicalized/resolved path starts with the workspace root (if
+    // it exists) or check components structurally. Since file might not
+    // exist yet (write_file), structural check above + joining is robust.
     Ok(full)
 }
 
@@ -32,19 +35,13 @@ pub struct ReadFileTool {
 }
 
 impl ReadFileTool {
-    pub fn new(workspace_root: PathBuf) -> Self {
-        Self { workspace_root }
-    }
+    pub fn new(workspace_root: PathBuf) -> Self { Self { workspace_root } }
 }
 
 impl Tool for ReadFileTool {
-    fn name(&self) -> &str {
-        "read_file"
-    }
+    fn name(&self) -> &str { "read_file" }
 
-    fn description(&self) -> &str {
-        "Read the contents of a file relative to the workspace root."
-    }
+    fn description(&self) -> &str { "Read the contents of a file relative to the workspace root." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -60,7 +57,8 @@ impl Tool for ReadFileTool {
     }
 
     fn execute(&self, args: &Value) -> Result<String, String> {
-        let path_str = args.get("path")
+        let path_str = args
+            .get("path")
             .and_then(|v| v.as_str())
             .ok_or_else(|| "missing 'path' argument".to_string())?;
         let target = validate_path(&self.workspace_root, path_str)?;
@@ -75,19 +73,13 @@ pub struct WriteFileTool {
 }
 
 impl WriteFileTool {
-    pub fn new(workspace_root: PathBuf) -> Self {
-        Self { workspace_root }
-    }
+    pub fn new(workspace_root: PathBuf) -> Self { Self { workspace_root } }
 }
 
 impl Tool for WriteFileTool {
-    fn name(&self) -> &str {
-        "write_file"
-    }
+    fn name(&self) -> &str { "write_file" }
 
-    fn description(&self) -> &str {
-        "Write text content to a file relative to the workspace root."
-    }
+    fn description(&self) -> &str { "Write text content to a file relative to the workspace root." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -107,10 +99,12 @@ impl Tool for WriteFileTool {
     }
 
     fn execute(&self, args: &Value) -> Result<String, String> {
-        let path_str = args.get("path")
+        let path_str = args
+            .get("path")
             .and_then(|v| v.as_str())
             .ok_or_else(|| "missing 'path' argument".to_string())?;
-        let content = args.get("content")
+        let content = args
+            .get("content")
             .and_then(|v| v.as_str())
             .ok_or_else(|| "missing 'content' argument".to_string())?;
         let target = validate_path(&self.workspace_root, path_str)?;
@@ -120,14 +114,17 @@ impl Tool for WriteFileTool {
         }
         std::fs::write(&target, content)
             .map_err(|e| format!("failed to write file '{}': {}", path_str, e))?;
-        Ok(format!("Successfully wrote {} bytes to {}", content.len(), path_str))
+        Ok(format!(
+            "Successfully wrote {} bytes to {}",
+            content.len(),
+            path_str
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use tempfile::TempDir;
+    use {super::*, tempfile::TempDir};
 
     #[test]
     fn validate_path_accepts_relative() {

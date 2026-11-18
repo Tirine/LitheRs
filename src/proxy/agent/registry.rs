@@ -1,7 +1,7 @@
-use super::tool::Tool;
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
+use {
+    super::tool::Tool,
+    std::{collections::HashMap, path::PathBuf, sync::Arc},
+};
 
 /// Registry of available tools, keyed by name.
 #[derive(Default)]
@@ -12,7 +12,7 @@ pub struct ToolRegistry {
 /// The agent's mutable state: available tools plus the working directory
 /// context the tools operate against.
 pub struct AgentState {
-    pub registry: ToolRegistry,
+    pub registry:       ToolRegistry,
     pub workspace_root: PathBuf,
 }
 
@@ -24,9 +24,7 @@ impl AgentState {
         }
     }
 
-    pub fn register(&mut self, tool: Arc<dyn Tool>) -> bool {
-        self.registry.register(tool)
-    }
+    pub fn register(&mut self, tool: Arc<dyn Tool>) -> bool { self.registry.register(tool) }
 }
 
 impl ToolRegistry {
@@ -36,38 +34,35 @@ impl ToolRegistry {
     }
 
     /// Look up a tool by name.
-    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools.get(name).cloned()
-    }
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> { self.tools.get(name).cloned() }
 
     /// Iterate over all registered tools.
-    pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
-        self.tools.values()
-    }
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<dyn Tool>> { self.tools.values() }
 
-    pub fn len(&self) -> usize {
-        self.tools.len()
-    }
+    pub fn len(&self) -> usize { self.tools.len() }
 
-    pub fn is_empty(&self) -> bool {
-        self.tools.is_empty()
-    }
+    pub fn is_empty(&self) -> bool { self.tools.is_empty() }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::{json, Value};
-    use std::sync::Arc;
+    use {
+        super::*,
+        serde_json::{Value, json},
+        std::sync::Arc,
+    };
 
     struct EchoTool;
 
     impl Tool for EchoTool {
         fn name(&self) -> &str { "echo" }
+
         fn description(&self) -> &str { "Echo the input." }
+
         fn parameters_schema(&self) -> Value {
             json!({"type": "object", "properties": {"text": {"type": "string"}}})
         }
+
         fn execute(&self, args: &Value) -> Result<String, String> {
             Ok(args["text"].as_str().unwrap_or_default().to_string())
         }

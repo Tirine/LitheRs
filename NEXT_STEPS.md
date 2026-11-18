@@ -1018,11 +1018,11 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
     - [x] 43.3.3 Implement `Act` step (parse tool call, execute tool, return result)
     - [x] 43.3.4 Enforce a per-turn max-iteration cap and honor the Stop button to abort the loop
     - [x] 43.3.5 Unit tests for the loop logic (mock LLM responses)
-- [ ] 43.4 — Add "Agent" mode toggle to `lithe-ui`
-    - [ ] 43.4.1 Add `AgentMode` enum to `LitheApp`
-    - [ ] 43.4.2 Add UI toggle in `lithe-ui` (e.g., checkbox or button)
-    - [ ] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
-    - [ ] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
+- [x] 43.4 — Add "Agent" mode toggle to `lithe-ui`
+    - [x] 43.4.1 Add `AgentMode` enum to `LitheApp`
+    - [x] 43.4.2 Add UI toggle in `lithe-ui` (e.g., checkbox or button)
+    - [x] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
+    - [x] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
 - [ ] 43.5 — Verification
     - [ ] 43.5.1 Integration test: Agent reads a file, modifies it, and writes it back
     - [ ] 43.5.2 Manual verification in `lithe-ui`

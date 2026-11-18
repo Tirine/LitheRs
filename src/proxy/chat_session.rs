@@ -1,5 +1,10 @@
 use {
-    crate::proxy::{AppState, ChatOutcome, complete_chat},
+    crate::proxy::{
+        AppState,
+        ChatOutcome,
+        agent::{AgentLoop, AgentState},
+        complete_chat,
+    },
     serde_json::Value,
     std::sync::Arc,
     tokio::sync::mpsc,
@@ -52,6 +57,42 @@ impl ChatSession {
                     }
                 },
             }
+        })
+        .abort_handle()
+    }
+
+    /// Spawn an agent loop on the given runtime. The loop runs the
+    /// Observe-Think-Act cycle over `messages`, executing tools from
+    /// `agent_state`; the final answer is sent as a JSON completion on
+    /// `output`. The returned abort handle lets the UI Stop the loop.
+    pub fn run_agent_on(
+        &self,
+        rt: &tokio::runtime::Handle,
+        agent_state: Arc<AgentState>,
+        messages: Vec<Value>,
+        model: String,
+        max_iterations: usize,
+    ) -> tokio::task::AbortHandle {
+        let state = self.state.clone();
+        let tx = self.tx.clone();
+        rt.spawn(async move {
+            let mut messages = messages;
+            let agent = AgentLoop::new(state, agent_state, model, max_iterations);
+            let outcome = match agent.run(&mut messages, None).await {
+                Ok(answer) => {
+                    serde_json::json!({
+                        "choices": [{
+                            "message": {"role": "assistant", "content": answer}
+                        }]
+                    })
+                },
+                Err(err) => {
+                    serde_json::json!({
+                        "error": {"message": err}
+                    })
+                },
+            };
+            let _ = tx.send(serde_json::to_vec(&outcome).unwrap());
         })
         .abort_handle()
     }

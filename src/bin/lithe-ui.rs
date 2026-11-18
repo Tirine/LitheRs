@@ -1,9 +1,16 @@
 use {
     eframe::egui,
-    lithe_proxy::{bootstrap, config::Config, proxy::chat_session::ChatSession},
+    lithe_proxy::{
+        bootstrap,
+        config::Config,
+        proxy::{
+            agent::{AgentState, ReadFileTool, WriteFileTool},
+            chat_session::ChatSession,
+        },
+    },
     serde::{Deserialize, Serialize},
     serde_json::json,
-    std::{collections::VecDeque, path::PathBuf},
+    std::{collections::VecDeque, path::PathBuf, sync::Arc},
 };
 
 const DEFAULT_MODEL: &str = "mix (default)";
@@ -118,6 +125,12 @@ struct Message {
     content: String,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Chat,
+    Agent,
+}
+
 struct LitheApp {
     session:      ChatSession,
     runtime:      tokio::runtime::Runtime,
@@ -130,6 +143,8 @@ struct LitheApp {
     history_path: PathBuf,
     visible:      usize,
     active_abort: Option<tokio::task::AbortHandle>,
+    mode:         Mode,
+    agent_state:  Arc<AgentState>,
 }
 
 impl LitheApp {
@@ -140,6 +155,11 @@ impl LitheApp {
         let history_path = PathBuf::from(HISTORY_FILE);
         let messages = load_history(&history_path);
         let visible = messages.len().min(INITIAL_VISIBLE);
+
+        let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut agent_state = AgentState::new(workspace_root.clone());
+        agent_state.register(Arc::new(ReadFileTool::new(workspace_root.clone())));
+        agent_state.register(Arc::new(WriteFileTool::new(workspace_root)));
 
         Self {
             session: ChatSession::new(boot.state.0.clone()),
@@ -153,6 +173,8 @@ impl LitheApp {
             history_path,
             visible,
             active_abort: None,
+            mode: Mode::Chat,
+            agent_state: Arc::new(agent_state),
         }
     }
 
@@ -183,16 +205,42 @@ impl LitheApp {
         });
         self.loading = true;
 
-        let mut body = json!({
-            "stream": true,
-            "messages": [{"role": "user", "content": prompt}]
-        });
-        // Default model => mix-mode routing; otherwise pin the chosen model.
-        if self.model != DEFAULT_MODEL {
-            body["model"] = json!(self.model);
-        }
-
-        let abort = self.session.send_on(&self.runtime.handle().clone(), body);
+        let abort = match self.mode {
+            Mode::Chat => {
+                let mut body = json!({
+                    "stream": true,
+                    "messages": [{"role": "user", "content": prompt}]
+                });
+                if self.model != DEFAULT_MODEL {
+                    body["model"] = json!(self.model);
+                }
+                self.session.send_on(&self.runtime.handle().clone(), body)
+            },
+            Mode::Agent => {
+                // Convert the visible conversation (minus the trailing empty
+                // assistant placeholder) into OpenAI message objects.
+                let mut messages: Vec<serde_json::Value> = self
+                    .messages
+                    .iter()
+                    .take(self.messages.len().saturating_sub(1))
+                    .filter(|m| !m.content.is_empty())
+                    .map(|m| json!({"role": m.role, "content": m.content}))
+                    .collect();
+                messages.push(json!({"role": "user", "content": prompt}));
+                let model = if self.model == DEFAULT_MODEL {
+                    "any".to_string()
+                } else {
+                    self.model.clone()
+                };
+                self.session.run_agent_on(
+                    &self.runtime.handle().clone(),
+                    self.agent_state.clone(),
+                    messages,
+                    model,
+                    10,
+                )
+            },
+        };
         self.active_abort = Some(abort);
     }
 
@@ -303,6 +351,17 @@ impl eframe::App for LitheApp {
                         for m in &self.models {
                             ui.selectable_value(&mut self.model, m.clone(), m);
                         }
+                    });
+                ui.separator();
+                ui.label("Mode:");
+                egui::ComboBox::from_id_salt("mode_picker")
+                    .selected_text(match self.mode {
+                        Mode::Chat => "Chat",
+                        Mode::Agent => "Agent",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.mode, Mode::Chat, "Chat");
+                        ui.selectable_value(&mut self.mode, Mode::Agent, "Agent");
                     });
                 if self.loading {
                     ui.separator();

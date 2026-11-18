@@ -1,15 +1,19 @@
-use super::registry::AgentState;
-use super::tool::{parse_tool_calls, to_openai_tool, tool_result_message};
-use crate::proxy::{complete_chat, AppState, ChatOutcome};
-use serde_json::{json, Value};
-use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
+use {
+    super::{
+        registry::AgentState,
+        tool::{parse_tool_calls, to_openai_tool, tool_result_message},
+    },
+    crate::proxy::{AppState, ChatOutcome, complete_chat},
+    serde_json::{Value, json},
+    std::sync::Arc,
+    tokio_util::sync::CancellationToken,
+};
 
 /// Manages the autonomous agent loop (Observe -> Think -> Act -> Observe).
 pub struct AgentLoop {
-    state: Arc<AppState>,
-    agent_state: Arc<AgentState>,
-    model: String,
+    state:          Arc<AppState>,
+    agent_state:    Arc<AgentState>,
+    model:          String,
     max_iterations: usize,
 }
 
@@ -24,11 +28,16 @@ impl AgentLoop {
             state,
             agent_state,
             model,
-            max_iterations: if max_iterations == 0 { 10 } else { max_iterations },
+            max_iterations: if max_iterations == 0 {
+                10
+            } else {
+                max_iterations
+            },
         }
     }
 
-    /// Run the agent loop with a conversation history (`messages` array), returning the final response text or error.
+    /// Run the agent loop with a conversation history (`messages` array),
+    /// returning the final response text or error.
     pub async fn run(
         &self,
         messages: &mut Vec<Value>,
@@ -38,15 +47,13 @@ impl AgentLoop {
         let tools_json: Vec<Value> = self
             .agent_state
             .registry
-.iter()
+            .iter()
             .map(|t| to_openai_tool(t.as_ref()))
             .collect();
 
         for _iteration in 0..self.max_iterations {
-            if let Some(ref token) = cancel {
-                if token.is_cancelled() {
-                    return Err("Agent cancelled by user".to_string());
-                }
+            if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                return Err("Agent cancelled by user".to_string());
             }
 
             // Construct request body for complete_chat
@@ -63,8 +70,8 @@ impl AgentLoop {
             let json_resp = match outcome {
                 ChatOutcome::Json(v) => v,
                 ChatOutcome::Sse(_) => {
-                    return Err("unexpected sse outcome in agent loop".to_string())
-                }
+                    return Err("unexpected sse outcome in agent loop".to_string());
+                },
             };
 
             let Some(choice) = json_resp.get("choices").and_then(|c| c.get(0)) else {
@@ -91,16 +98,16 @@ impl AgentLoop {
 
             // Act step: execute each tool call
             for call in tool_calls {
-                if let Some(ref token) = cancel {
-                    if token.is_cancelled() {
-                        return Err("Agent cancelled by user".to_string());
-                    }
+                if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                    return Err("Agent cancelled by user".to_string());
                 }
 
                 let tool_result = match self.agent_state.registry.get(&call.name) {
-                    Some(tool) => match tool.execute(&call.arguments) {
-                        Ok(res) => res,
-                        Err(err) => format!("Error executing tool '{}': {}", call.name, err),
+                    Some(tool) => {
+                        match tool.execute(&call.arguments) {
+                            Ok(res) => res,
+                            Err(err) => format!("Error executing tool '{}': {}", call.name, err),
+                        }
                     },
                     None => format!("Error: unknown tool '{}'", call.name),
                 };

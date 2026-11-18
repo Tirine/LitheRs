@@ -47,7 +47,11 @@ pub fn parse_tool_calls(message: &Value) -> Vec<ToolCall> {
                 .and_then(|a| a.as_str())
                 .and_then(|a| serde_json::from_str(a).ok())
                 .unwrap_or(Value::Null);
-            Some(ToolCall { id, name, arguments })
+            Some(ToolCall {
+                id,
+                name,
+                arguments,
+            })
         })
         .collect()
 }
@@ -55,8 +59,8 @@ pub fn parse_tool_calls(message: &Value) -> Vec<ToolCall> {
 /// A single tool-call parsed from the LLM response.
 #[derive(Debug, Clone)]
 pub struct ToolCall {
-    pub id: String,
-    pub name: String,
+    pub id:        String,
+    pub name:      String,
     pub arguments: Value,
 }
 
@@ -71,20 +75,20 @@ pub fn tool_result_message(call_id: &str, result: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+    use {super::*, serde_json::json};
 
     struct TestTool;
 
     impl Tool for TestTool {
         fn name(&self) -> &str { "test_tool" }
+
         fn description(&self) -> &str { "A test tool." }
+
         fn parameters_schema(&self) -> Value {
             json!({"type": "object", "properties": {"x": {"type": "integer"}}})
         }
-        fn execute(&self, _args: &Value) -> Result<String, String> {
-            Ok("done".to_string())
-        }
+
+        fn execute(&self, _args: &Value) -> Result<String, String> { Ok("done".to_string()) }
     }
 
     #[test]
@@ -94,7 +98,10 @@ mod tests {
         assert_eq!(v["type"], "function");
         assert_eq!(v["function"]["name"], "test_tool");
         assert_eq!(v["function"]["description"], "A test tool.");
-        assert_eq!(v["function"]["parameters"]["properties"]["x"]["type"], "integer");
+        assert_eq!(
+            v["function"]["parameters"]["properties"]["x"]["type"],
+            "integer"
+        );
     }
 
     #[test]
