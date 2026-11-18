@@ -327,26 +327,33 @@ pub(super) fn parse_thought_signatures_from_sse(
     out
 }
 
-/// Extract a `"name": "..."` value from a snippet (used to recover the
-/// function name of a tool call from an SSE window).
+/// Extract a `"name": "..."` value that belongs to a tool `function` object
+/// in a snippet (used to recover the function name of a tool call from an SSE
+/// window). The name is only accepted when it follows a `"function"` key, so
+/// unrelated `"name"` fields (model ids, etc.) are not misread.
 fn extract_function_name(s: &str) -> Option<String> {
-    let needle = "\"name\":";
+    let fn_needle = "\"function\"";
+    let name_needle = "\"name\":";
     let mut from = 0usize;
-    while let Some(rel) = s[from..].find(needle) {
-        let p = from + rel + needle.len();
-        if let Some(q) = s[p..].find('"') {
-            let is = p + q + 1;
-            if let Some(qe) = s[is..].find('"') {
-                let name = s[is..is + qe].to_string();
-                // Skip generic fields that also carry "name" (e.g. tool
-                // declaration blocks are not present in deltas, but model
-                // names may appear in the stream).
-                if !name.is_empty() && name != "gpt-4" {
-                    return Some(name);
-                }
-            }
+    while let Some(rel) = s[from..].find(fn_needle) {
+        let fn_end = from + rel + fn_needle.len();
+        let tail = &s[fn_end..];
+        let Some(nrel) = tail.find(name_needle) else {
+            return None;
+        };
+        let p = nrel + name_needle.len();
+        let Some(q) = tail[p..].find('"') else {
+            return None;
+        };
+        let is = p + q + 1;
+        let Some(qe) = tail[is..].find('"') else {
+            return None;
+        };
+        let name = &tail[is..is + qe];
+        if !name.is_empty() {
+            return Some(name.to_string());
         }
-        from = p + 1;
+        from = fn_end + 1;
     }
     None
 }
