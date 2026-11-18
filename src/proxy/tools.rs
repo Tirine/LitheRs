@@ -338,17 +338,11 @@ fn extract_function_name(s: &str) -> Option<String> {
     while let Some(rel) = s[from..].find(fn_needle) {
         let fn_end = from + rel + fn_needle.len();
         let tail = &s[fn_end..];
-        let Some(nrel) = tail.find(name_needle) else {
-            return None;
-        };
+        let nrel = tail.find(name_needle)?;
         let p = nrel + name_needle.len();
-        let Some(q) = tail[p..].find('"') else {
-            return None;
-        };
+        let q = tail[p..].find('"')?;
         let is = p + q + 1;
-        let Some(qe) = tail[is..].find('"') else {
-            return None;
-        };
+        let qe = tail[is..].find('"')?;
         let name = &tail[is..is + qe];
         if !name.is_empty() {
             return Some(name.to_string());
