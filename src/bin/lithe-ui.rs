@@ -427,6 +427,16 @@ impl eframe::App for LitheApp {
                 let alt = ui.input(|i| i.modifiers.alt);
 
                 if enter && (response.has_focus() || shift || alt) {
+                    // Shift+Enter: newline only
+                    if shift && !alt {
+                        // Insert newline at cursor position
+                        let cursor = response.cursor_range().unwrap_or_default().end;
+                        self.input.insert_str(cursor, "\n");
+                        response.request_focus();
+                        return;
+                    }
+                    // Alt+Enter: queue (same as Enter in Chat mode)
+                    // Enter: send (or queue in Agent mode)
                     self.submit();
                 }
                 if ui.button("Send").clicked() {
