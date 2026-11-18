@@ -167,13 +167,24 @@ pub(super) fn stream_response(
                 "stream full capture"
             );
         }
+        // Debug tail logging: the full SSE body (up to the 8 MiB tail cap) is
+        // only dumped for sampled requests; otherwise just the length is
+        // logged, so DEBUG runs do not flood on every stream.
         tracing::debug!(
             request_id,
             upstream = %deployment.id,
             sse_tail_len = text.len(),
-            sse_tail = %text,
             "stream response SSE tail"
         );
+        if sampled {
+            tracing::debug!(
+                request_id,
+                upstream = %deployment.id,
+                sse_tail_len = text.len(),
+                sse_tail = %text,
+                "stream response SSE tail body"
+            );
+        }
     });
 
     // Track the forwarder so graceful shutdown can abort it after a grace
