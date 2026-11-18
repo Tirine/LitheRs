@@ -941,8 +941,8 @@ is lightweight. **No HTML/CSS/JS.**
       Shift+Enter / Alt+Enter queue)
 
 ### 42.7 — Verification
-- [ ] 42.7.1 `complete_chat` vs mock upstream (stream + non-stream)
-- [ ] 42.7.2 `build_state` parity test; manual GUI smoke on Linux
+- [x] 42.7.1 `complete_chat` vs mock upstream (stream + non-stream)
+- [x] 42.7.2 `build_state` parity test; manual GUI smoke on Linux
 
 ### 42.8 — Docs & deps
 - [ ] 42.8.1 README (run, deps, in-process note)
