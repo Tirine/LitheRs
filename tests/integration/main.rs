@@ -2776,3 +2776,103 @@ async fn admin_endpoints_disabled_when_no_token_configured() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
+
+/// Build a standalone `SharedState` (no HTTP server) for in-process calls.
+fn make_state(config: Config) -> SharedState {
+    let router = Arc::new(Router::from_config(&config));
+    let http = reqwest::Client::builder().build().unwrap();
+    let active_requests = Arc::new(tokio::sync::Semaphore::new(config.max_concurrent_requests));
+    SharedState(Arc::new(AppState {
+        router: Arc::new(std::sync::RwLock::new(router)),
+        http,
+        signatures: Arc::new(std::sync::Mutex::new(
+            lithe_proxy::sigcache::SignatureCache::new(),
+        )),
+        active_requests,
+        deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
+        inflight_sse: Arc::new(InflightSseRegistry::default()),
+        config: std::sync::RwLock::new(config),
+    }))
+}
+
+#[tokio::test]
+async fn complete_chat_in_process_json_matches_http() {
+    let (port, _) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let proxy = start_proxy(cfg.clone()).await;
+
+    let body = json!({"model": "m", "messages": [{"role": "user", "content": "hello"}]});
+    let http_text = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let state = make_state(cfg);
+    match lithe_proxy::proxy::complete_chat(&state.0, body).await {
+        lithe_proxy::proxy::ChatOutcome::Json(value) => {
+            let http_json: Value = serde_json::from_str(&http_text).unwrap();
+            assert_eq!(value, http_json, "in-process JSON differs from HTTP JSON");
+        },
+        other => panic!("expected Json outcome, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn complete_chat_in_process_stream_relays_reasoning_and_content_deltas() {
+    let (port, _) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let proxy = start_proxy(cfg.clone()).await;
+
+    let body =
+        json!({"model": "m", "stream": true, "messages": [{"role": "user", "content": "hi"}]});
+    let http_text = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let state = make_state(cfg);
+    match lithe_proxy::proxy::complete_chat(&state.0, body).await {
+        lithe_proxy::proxy::ChatOutcome::Sse(mut rx) => {
+            let mut collected = String::new();
+            while let Some(chunk) = rx.recv().await {
+                collected.push_str(&String::from_utf8_lossy(&chunk));
+            }
+            assert!(
+                collected.contains("data: [DONE]"),
+                "missing DONE: {collected}"
+            );
+            assert!(
+                collected.contains("\"content\":\"hi\""),
+                "missing delta: {collected}"
+            );
+            assert_eq!(collected, http_text, "in-process SSE differs from HTTP SSE");
+        },
+        other => panic!("expected Sse outcome, got {other:?}"),
+    }
+}
