@@ -2876,3 +2876,34 @@ async fn complete_chat_in_process_stream_relays_reasoning_and_content_deltas() {
         other => panic!("expected Sse outcome, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn build_state_creates_routable_state() {
+    let (port, _) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let boot = lithe_proxy::bootstrap::build_state(&cfg).unwrap();
+    assert!(
+        boot.state
+            .0
+            .router()
+            .chat_model_ids()
+            .contains(&"m".to_string()),
+        "model not routed"
+    );
+
+    let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
+    match lithe_proxy::proxy::complete_chat(&boot.state.0, body).await {
+        lithe_proxy::proxy::ChatOutcome::Json(value) => {
+            assert_eq!(value["choices"][0]["message"]["content"], "hi");
+        },
+        other => panic!("expected Json outcome, got {other:?}"),
+    }
+}

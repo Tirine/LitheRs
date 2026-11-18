@@ -4,11 +4,11 @@ use {
         routing::{get, post},
     },
     lithe_proxy::{
+        bootstrap,
         config,
         persist,
         proxy::{
             AppState,
-            SharedState,
             admin_dashboard,
             admin_signatures,
             admin_status,
@@ -16,9 +16,6 @@ use {
             healthz,
             list_models,
         },
-        reload,
-        router,
-        sigcache::SignatureCache,
     },
     std::{path::PathBuf, sync::Arc, time::Duration},
 };
@@ -39,77 +36,27 @@ async fn main() -> anyhow::Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG));
     let config = config::Config::load(&config_path)?;
-    tracing::info!(path = %config_path.display(), models = config.models.len(), "loaded config");
+    tracing::info!(
+        path = %config_path.display(),
+        models = config.models.len(),
+        listen_addr = %config.listen_addr,
+        max_wait_secs = config.max_wait_secs,
+        max_concurrent_requests = config.max_concurrent_requests,
+        upstream_timeout_secs = config.upstream_timeout_secs,
+        upstream_cooldown_secs = config.upstream_cooldown_secs,
+        upstream_backoff_factor = config.upstream_backoff_factor,
+        retry_jitter_secs = config.retry_jitter_secs,
+        compaction_threshold_tokens = ?config.compaction_threshold_tokens,
+        "loaded config"
+    );
 
-    let router = Arc::new(router::Router::from_config(&config));
-
-    // Restore persisted rate-limit windows so a restart does not reset limits.
-    let limits_state_path = config.limits_state_path.clone().map(PathBuf::from);
-    if let Some(path) = &limits_state_path {
-        let snapshots = persist::load_state(path)?;
-        router.restore_limiter_snapshots(&snapshots);
-        tracing::info!(
-            path = %path.display(),
-            restored = snapshots.len(),
-            "restored limiter state"
-        );
-    }
-
-    // The active router lives behind a lock so config hot-reload can swap it
-    // atomically; the persist writer and the app share the same lock.
-    let router_lock = Arc::new(std::sync::RwLock::new(router));
-
-    // Periodically persist limiter state; aborted at shutdown after a final
-    // write.
-    let mut writer_handle = None;
-    let persist_interval = Duration::from_secs(config.limits_persist_interval_secs.max(1));
-    if let Some(path) = limits_state_path.clone() {
-        writer_handle = Some(persist::spawn_writer(
-            router_lock.clone(),
-            path,
-            persist_interval,
-        ));
-    }
-
-    // Signature cache: restore from disk, then periodically persist.
-    let signatures = Arc::new(std::sync::Mutex::new(SignatureCache::new()));
-    let signatures_state_path = config.signatures_state_path.clone().map(PathBuf::from);
-    if let Some(path) = &signatures_state_path {
-        let entries = persist::load_signatures(path)?;
-        signatures.lock().unwrap().restore(&entries);
-        tracing::info!(
-            path = %path.display(),
-            restored = entries.len(),
-            "restored signature cache"
-        );
-    }
-    let mut signature_writer_handle = None;
-    if let Some(path) = signatures_state_path.clone() {
-        signature_writer_handle = Some(persist::spawn_signature_writer(
-            signatures.clone(),
-            path,
-            persist_interval,
-        ));
-    }
-
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(config.upstream_timeout_secs))
-        .build()?;
-
-    let state = SharedState(Arc::new(AppState {
-        router: router_lock,
-        http,
-        signatures: signatures.clone(),
-        active_requests: Arc::new(tokio::sync::Semaphore::new(config.max_concurrent_requests)),
-        deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
-        inflight_sse: Arc::new(lithe_proxy::proxy::InflightSseRegistry::default()),
-        config: std::sync::RwLock::new(config.clone()),
-    }));
+    let boot = bootstrap::build_state(&config)?;
+    let state = boot.state.clone();
     let state_arc = state.0.clone();
 
     // Hot-reload: poll the config file's mtime and swap the active router on a
     // successful re-parse (failed parses keep the old config serving).
-    reload::spawn_config_watcher(state_arc.clone(), config_path, Duration::from_secs(2));
+    lithe_proxy::bootstrap::spawn_reload(state_arc.clone(), config_path);
 
     let listen_addr = state.0.cfg().listen_addr.clone();
     let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
@@ -129,10 +76,10 @@ async fn main() -> anyhow::Result<()> {
         .await?;
 
     // Final flush on shutdown: stop the periodic writer, then write once more.
-    if let Some(handle) = writer_handle.take() {
+    if let Some(handle) = boot.limits_writer {
         handle.abort();
     }
-    if let Some(path) = limits_state_path {
+    if let Some(path) = boot.limits_state_path {
         let current_router = state_arc.router.read().unwrap().clone();
         let snap = current_router.limiter_snapshot();
         if let Err(error) = persist::write_state(&path, &snap) {
@@ -141,11 +88,11 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!(path = %path.display(), "persisted final limiter state");
         }
     }
-    if let Some(handle) = signature_writer_handle.take() {
+    if let Some(handle) = boot.signature_writer {
         handle.abort();
     }
-    if let Some(path) = signatures_state_path {
-        let snap = signatures.lock().unwrap().snapshot();
+    if let Some(path) = boot.signatures_state_path {
+        let snap = state_arc.signatures.lock().unwrap().snapshot();
         if let Err(error) = persist::write_signatures(&path, &snap) {
             tracing::warn!(%error, "failed to persist final signature cache");
         } else {
