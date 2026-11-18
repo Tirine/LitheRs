@@ -949,7 +949,7 @@ is lightweight. **No HTML/CSS/JS.**
 - [x] 42.8.2 Cargo.toml bin target + eframe dependency
 
 ### 42.9 — Full gates
-- [ ] 42.9.1 fmt, clippy `-D warnings`, `cargo test`, release build
+- [x] 42.9.1 fmt, clippy `-D warnings`, `cargo test`, release build
 
 Out of scope for now: rich markdown rendering, syntax highlighting, image
 pasting, multi-session management, remote/HTTPS serving, Windows/macOS polish,
