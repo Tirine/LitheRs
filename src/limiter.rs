@@ -62,7 +62,6 @@ impl Limits {
     pub fn has_limits(&self) -> bool { !self.requests.is_empty() || !self.tokens.is_empty() }
 }
 
-/// Snapshot of one limit window for diagnostics.
 /// Snapshot of one limit window used by the admin status endpoint.
 #[derive(Debug, Clone)]
 pub struct WindowStatus {
