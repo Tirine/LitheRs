@@ -102,6 +102,13 @@ pub struct Config {
     /// provider's real budget.
     #[serde(default)]
     pub quota_groups:                 HashMap<String, Limits>,
+    /// Extra font files (absolute or relative paths) for the `lithe-ui`
+    /// chat window. They are loaded as fallback fonts after the built-in
+    /// system Noto fonts, so non-Latin scripts (CJK, Arabic, Cyrillic, …)
+    /// render with glyphs instead of placeholder boxes. Missing files are
+    /// skipped.
+    #[serde(default)]
+    pub extra_fonts:                  Vec<String>,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).

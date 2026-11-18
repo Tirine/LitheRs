@@ -327,6 +327,12 @@ Top-level settings:
   served since start. The signatures endpoint reports cache size, capacity,
   and up to five most-recent keys masked (`****…abcd`), never signature
   contents.
+- `extra_fonts` (default empty): extra font files (absolute or relative paths)
+  loaded by the `lithe-ui` chat window as fallback fonts after the built-in
+  system Noto fonts, so non-Latin scripts (CJK, Arabic, Cyrillic, …) render
+  with glyphs instead of placeholder boxes. Missing files are skipped. The
+  UI itself loads the system Noto fonts automatically; configure this only to
+  add fonts not already present on the system.
 
 ## Native UI
 

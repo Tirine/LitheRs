@@ -12,6 +12,12 @@ const INITIAL_VISIBLE: usize = 30;
 const HISTORY_CAP: usize = 200;
 
 fn main() -> eframe::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -35,7 +41,7 @@ fn main() -> eframe::Result<()> {
         "Lithe UI",
         options,
         Box::new(move |cc| {
-            install_fonts(&cc.egui_ctx);
+            install_fonts(&cc.egui_ctx, &config.extra_fonts);
             Ok(Box::new(LitheApp::new(boot, runtime)))
         }),
     )
@@ -64,9 +70,29 @@ const FONT_CANDIDATES: &[&str] = &[
     "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
 ];
 
-fn install_fonts(ctx: &egui::Context) {
+fn install_fonts(ctx: &egui::Context, extra: &[String]) {
     let mut fonts = egui::FontDefinitions::default();
     let mut installed = 0usize;
+
+    // Configured fonts go first in the fallback chain, so a user's preferred
+    // font wins over the built-in candidates for the glyphs it covers.
+    for (i, path) in extra.iter().enumerate() {
+        let Ok(bytes) = std::fs::read(path) else {
+            tracing::warn!(path, "extra font missing; skipping");
+            continue;
+        };
+        let name = format!("extra-font-{i}");
+        fonts
+            .font_data
+            .insert(name.clone(), egui::FontData::from_owned(bytes).into());
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push(name.clone());
+            }
+        }
+        installed += 1;
+    }
+
     for (i, path) in FONT_CANDIDATES.iter().enumerate() {
         let Ok(bytes) = std::fs::read(path) else {
             continue;

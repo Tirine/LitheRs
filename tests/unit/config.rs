@@ -3,6 +3,27 @@ use super::*;
     fn parse(text: &str) -> Config { laxjson::from_str(text).unwrap() }
 
     #[test]
+    fn parses_extra_fonts_list() {
+        let config: Config = parse(
+            r#"{
+                "extra_fonts": ["/usr/share/fonts/a.ttf", "relative/b.ttf"],
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            {
+                                "id": "m",
+                            },
+                        ],
+                    },
+                ],
+            }"#,
+        );
+        assert_eq!(config.extra_fonts, vec!["/usr/share/fonts/a.ttf", "relative/b.ttf"]);
+    }
+
+    #[test]
     fn load_accepts_comments_and_trailing_commas() {
         let config: Config = parse(
             r#"{

@@ -54,6 +54,11 @@
   // Optional: sample requests with this probability (0.0–1.0). 0.0 disables.
   // Deterministic (hash of the request counter), not random.
   "sample_rate": 0.0,
+  // Extra font files (absolute or relative paths) for the `lithe-ui` chat
+  // window. Loaded as fallback fonts after the built-in system Noto fonts,
+  // so non-Latin scripts (CJK, Arabic, Cyrillic, …) render with glyphs
+  // instead of placeholder boxes. Missing files are skipped.
+  "extra_fonts": [],
   // Shared provider quotas: models with `quota_group` set to one of these keys
   // draw from the same windows across deployments, so e.g. several models
   // behind one provider API key collectively respect the provider's real
