@@ -1024,7 +1024,9 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
     - [x] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
     - [x] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
 - [x] 43.5 — Verification
-    - [ ] 43.5.2 Manual verification in `lithe-ui`
+    - [x] 43.5.2 Manual verification in `lithe-ui`
+- [ ] 43.6 — Fix Enter/Shift+Enter behavior in chat input
+    - [ ] 43.6.1 Enter sends; Shift+Enter inserts a newline; Alt+Enter queues
 
 ## Phase 44 — Code Review Follow-ups (2026-11-18)
 - [x] 44.1 — Clean up orphaned doc comment in `src/proxy/mod.rs`
