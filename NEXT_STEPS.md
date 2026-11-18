@@ -1034,7 +1034,7 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
 - [x] 44.5 — Fix duplicated doc line in `src/limiter.rs`
 - [x] 44.6 — Make agent iteration cap configurable via `Config`
 - [x] 44.7 — Extract `pump` helper in `ChatSession`
-- [ ] 44.8 — Document Agent mode + `read_file`/`write_file` tools in README (Native UI section)
+- [x] 44.8 — Document Agent mode + `read_file`/`write_file` tools in README (Native UI section)
 - [ ] 44.9 — Gate DEBUG `sse_tail` full-body dump behind `sampled` (debug log flood)
 
 

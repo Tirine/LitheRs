@@ -347,6 +347,19 @@ cargo run --release --bin lithe-ui -- config.json
 It supports streaming, model selection (including mix-mode routing), and
 file-backed chat history.
 
+### Agent mode
+
+A Mode selector (top toolbar) switches between **Chat** and **Agent**. In
+Agent mode, a user prompt runs an autonomous tool-calling loop over the same
+in-process proxy pipeline: the model may call `read_file`/`write_file` tools,
+whose results are fed back until the model answers or the iteration cap is
+reached. Tool paths are anchored to the working directory the UI was launched
+from; absolute paths and `..` traversal are rejected. Stop aborts the loop.
+
+The per-turn iteration cap is configurable via `max_agent_iterations`
+(default 10); see the config reference above.
+
+## Shutdown
 
 First Ctrl+C (or SIGTERM) stops accepting new requests, drains in-flight
 requests, and flushes persisted state. A second Ctrl+C forces an immediate
