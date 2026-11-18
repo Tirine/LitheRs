@@ -21,7 +21,7 @@ impl ChatSession {
         }
     }
 
-    pub async fn send(&mut self, body: Value) {
+    pub async fn send(&self, body: Value) {
         match complete_chat(&self.state, body).await {
             ChatOutcome::Json(value) => {
                 let _ = self.tx.send(serde_json::to_vec(&value).unwrap());
@@ -32,6 +32,28 @@ impl ChatSession {
                 }
             },
         }
+    }
+
+    /// Spawn `send` on the given runtime and return the abort handle so the
+    /// UI can Stop an in-flight completion. The caller keeps polling `output`.
+    pub fn send_on(&self, rt: &tokio::runtime::Handle, body: Value) -> tokio::task::AbortHandle {
+        let state = self.state.clone();
+        let tx = self.tx.clone();
+        rt.spawn(async move {
+            match complete_chat(&state, body).await {
+                ChatOutcome::Json(value) => {
+                    let _ = tx.send(serde_json::to_vec(&value).unwrap());
+                },
+                ChatOutcome::Sse(mut rx) => {
+                    while let Some(chunk) = rx.recv().await {
+                        if tx.send(chunk).is_err() {
+                            break;
+                        }
+                    }
+                },
+            }
+        })
+        .abort_handle()
     }
 }
 
@@ -69,10 +91,23 @@ mod tests {
         let state = test_state();
         let mut session = ChatSession::new(state);
         let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
-        // Unknown model => Json error outcome; assert it surfaces via the
-        // output channel, proving the bridging works.
         session.send(body).await;
         let chunk = session.output.recv().await.expect("expected output chunk");
+        let value: Value = serde_json::from_slice(&chunk).unwrap();
+        assert!(value.get("error").is_some(), "got {value}");
+    }
+
+    #[tokio::test]
+    async fn chat_session_send_on_delivers_to_output() {
+        let state = test_state();
+        let mut session = ChatSession::new(state);
+        let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
+        let rt = tokio::runtime::Handle::current();
+        session.send_on(&rt, body);
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), session.output.recv())
+            .await
+            .expect("timeout waiting for output")
+            .expect("expected output chunk");
         let value: Value = serde_json::from_slice(&chunk).unwrap();
         assert!(value.get("error").is_some(), "got {value}");
     }

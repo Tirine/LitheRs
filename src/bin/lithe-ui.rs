@@ -1,12 +1,17 @@
 use {
     eframe::egui,
-    lithe_proxy::{bootstrap, config::Config},
-    std::path::PathBuf,
+    lithe_proxy::{bootstrap, config::Config, proxy::chat_session::ChatSession},
+    serde::{Deserialize, Serialize},
+    serde_json::json,
+    std::{collections::VecDeque, path::PathBuf},
 };
 
+const DEFAULT_MODEL: &str = "mix (default)";
+const HISTORY_FILE: &str = ".lithe_ui_history.json";
+const INITIAL_VISIBLE: usize = 30;
+const HISTORY_CAP: usize = 200;
+
 fn main() -> eframe::Result<()> {
-    // The proxy's persist writers and reload watcher run on a tokio runtime;
-    // hold it for the app's lifetime so spawned tasks keep running.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -22,7 +27,10 @@ fn main() -> eframe::Result<()> {
     let boot = bootstrap::build_state(&config).expect("failed to build state");
     bootstrap::spawn_reload(boot.state.0.clone(), config_path);
 
-    let options = eframe::NativeOptions::default();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 700.0]),
+        ..Default::default()
+    };
     eframe::run_native(
         "Lithe UI",
         options,
@@ -30,25 +38,258 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+#[derive(Serialize, Deserialize)]
+struct Message {
+    role:    String,
+    content: String,
+}
+
 struct LitheApp {
-    _boot:    bootstrap::Bootstrapped,
-    _runtime: tokio::runtime::Runtime,
+    session:      ChatSession,
+    runtime:      tokio::runtime::Runtime,
+    messages:     Vec<Message>,
+    models:       Vec<String>,
+    model:        String,
+    input:        String,
+    loading:      bool,
+    queue:        VecDeque<String>,
+    history_path: PathBuf,
+    visible:      usize,
+    active_abort: Option<tokio::task::AbortHandle>,
 }
 
 impl LitheApp {
     fn new(boot: bootstrap::Bootstrapped, runtime: tokio::runtime::Runtime) -> Self {
+        let mut models = boot.state.0.router().chat_model_ids();
+        models.insert(0, DEFAULT_MODEL.to_string());
+
+        let history_path = PathBuf::from(HISTORY_FILE);
+        let messages = load_history(&history_path);
+        let visible = messages.len().min(INITIAL_VISIBLE);
+
         Self {
-            _boot:    boot,
-            _runtime: runtime,
+            session: ChatSession::new(boot.state.0.clone()),
+            runtime,
+            messages,
+            models,
+            model: DEFAULT_MODEL.to_string(),
+            input: String::new(),
+            loading: false,
+            queue: VecDeque::new(),
+            history_path,
+            visible,
+            active_abort: None,
+        }
+    }
+
+    fn submit(&mut self) {
+        let prompt = self.input.clone();
+        if prompt.trim().is_empty() {
+            return;
+        }
+        self.input.clear();
+        self.queue.push_back(prompt);
+        self.drain_queue();
+    }
+
+    fn drain_queue(&mut self) {
+        if self.loading {
+            return;
+        }
+        let Some(prompt) = self.queue.pop_front() else {
+            return;
+        };
+        self.messages.push(Message {
+            role:    "user".to_string(),
+            content: prompt.clone(),
+        });
+        self.messages.push(Message {
+            role:    "assistant".to_string(),
+            content: String::new(),
+        });
+        self.loading = true;
+
+        let mut body = json!({
+            "stream": true,
+            "messages": [{"role": "user", "content": prompt}]
+        });
+        // Default model => mix-mode routing; otherwise pin the chosen model.
+        if self.model != DEFAULT_MODEL {
+            body["model"] = json!(self.model);
+        }
+
+        let abort = self.session.send_on(&self.runtime.handle().clone(), body);
+        self.active_abort = Some(abort);
+    }
+
+    fn stop(&mut self) {
+        if let Some(abort) = self.active_abort.take() {
+            abort.abort();
+        }
+        self.loading = false;
+        self.drain_queue();
+    }
+
+    fn finish_turn(&mut self) {
+        self.loading = false;
+        self.active_abort = None;
+        self.save_history();
+        self.drain_queue();
+    }
+
+    fn save_history(&self) {
+        let tail = self
+            .messages
+            .iter()
+            .rev()
+            .take(HISTORY_CAP)
+            .collect::<Vec<_>>();
+        let msgs = tail
+            .iter()
+            .rev()
+            .map(|m| {
+                Message {
+                    role:    m.role.clone(),
+                    content: m.content.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+        if let Ok(text) = serde_json::to_string_pretty(&msgs) {
+            let _ = std::fs::write(&self.history_path, text);
         }
     }
 }
 
+fn load_history(path: &PathBuf) -> Vec<Message> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
 impl eframe::App for LitheApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Poll output channel non-blockingly.
+        let mut finished = false;
+        while let Ok(chunk) = self.session.output.try_recv() {
+            let text = String::from_utf8_lossy(&chunk).into_owned();
+            for line in text.lines() {
+                let line = line.trim();
+                if let Some(data) = line.strip_prefix("data: ") {
+                    if data == "[DONE]" {
+                        finished = true;
+                        continue;
+                    }
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+                        if let Some(delta) = val["choices"][0]["delta"]["content"].as_str() {
+                            if let Some(last) = self.messages.last_mut() {
+                                last.content.push_str(delta);
+                            }
+                        } else if let Some(content) =
+                            val["choices"][0]["message"]["content"].as_str()
+                        {
+                            if let Some(last) = self.messages.last_mut() {
+                                last.content.push_str(content);
+                            }
+                        } else if let Some(err) = val["error"]["message"].as_str()
+                            && let Some(last) = self.messages.last_mut()
+                        {
+                            last.content.push_str(&format!("\nError: {err}"));
+                            finished = true;
+                        }
+                    }
+                } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
+                    // Non-stream JSON response.
+                    if let Some(content) = val["choices"][0]["message"]["content"].as_str() {
+                        if let Some(last) = self.messages.last_mut() {
+                            last.content.push_str(content);
+                        }
+                    } else if let Some(err) = val["error"]["message"].as_str()
+                        && let Some(last) = self.messages.last_mut()
+                    {
+                        last.content.push_str(&format!("\nError: {err}"));
+                    }
+                    finished = true;
+                }
+            }
+        }
+        if finished {
+            self.finish_turn();
+        }
+
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Lithe UI");
-            ui.label("Proxy running in-process.");
+            // Top toolbar.
+            ui.horizontal(|ui| {
+                ui.heading("Lithe UI");
+                ui.separator();
+                ui.label("Model:");
+                egui::ComboBox::from_id_salt("model_picker")
+                    .selected_text(&self.model)
+                    .show_ui(ui, |ui| {
+                        for m in &self.models {
+                            ui.selectable_value(&mut self.model, m.clone(), m);
+                        }
+                    });
+                if self.loading {
+                    ui.separator();
+                    if ui.button("Stop").clicked() {
+                        self.stop();
+                    }
+                }
+            });
+            ui.separator();
+
+            // Message list.
+            egui::ScrollArea::vertical()
+                .max_height(ui.available_height() - 70.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    if self.messages.len() > self.visible {
+                        if ui
+                            .button(format!(
+                                "See older… ({} more)",
+                                self.messages.len() - self.visible
+                            ))
+                            .clicked()
+                        {
+                            self.visible = self.messages.len();
+                        }
+                        ui.add_space(4.0);
+                    }
+                    let start = self.messages.len().saturating_sub(self.visible);
+                    for msg in &self.messages[start..] {
+                        ui.group(|ui| {
+                            ui.strong(&msg.role);
+                            ui.label(&msg.content);
+                        });
+                        ui.add_space(4.0);
+                    }
+                    if self.loading {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Thinking / streaming...");
+                        });
+                    }
+                });
+
+            // Input area.
+            ui.separator();
+            ui.horizontal(|ui| {
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.input)
+                        .hint_text("Type a message… (Enter send, Alt+Enter queue)"),
+                );
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let shift = ui.input(|i| i.modifiers.shift);
+                let alt = ui.input(|i| i.modifiers.alt);
+
+                if enter && (response.has_focus() || shift || alt) {
+                    self.submit();
+                }
+                if ui.button("Send").clicked() {
+                    self.submit();
+                }
+            });
         });
     }
 }

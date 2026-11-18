@@ -935,9 +935,9 @@ is lightweight. **No HTML/CSS/JS.**
 - [x] 42.5.2 Unit tests (no egui types)
 
 ### 42.6 — egui views over `ChatSession`
-- [ ] 42.6.1 Message list, input, model picker (default mix), streaming
+- [x] 42.6.1 Message list, input, model picker (default mix), streaming
       append, Stop
-- [ ] 42.6.2 File-backed history with "See older…"; shortcuts (Enter /
+- [x] 42.6.2 File-backed history with "See older…"; shortcuts (Enter /
       Shift+Enter / Alt+Enter queue)
 
 ### 42.7 — Verification
