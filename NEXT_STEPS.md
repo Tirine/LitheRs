@@ -899,6 +899,62 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       instead of eliding them; threshold basis discussion (conversation vs
       full estimate including tools).
 
+## Phase 42 — Minimal native UI for AI coding (egui, in-process)
+
+Goal: a minimal, fast, native chat UI for driving the LitheRs proxy. The UI
+runs the proxy code in-process (no HTTP hop), reuses all existing config
+(rate limits, cooldowns, compaction, quota groups), targets Linux first, and
+is lightweight. **No HTML/CSS/JS.**
+
+### 42.0 — Pre-task: clean up the earlier HTML-based WIP
+- [x] 42.0.1 Deleted `chat_ui.html` / `src/proxy/chat_ui.rs`; reverted
+      the `/chat/` route + `chat_ui` import in `src/main.rs` and the module
+      decl/export in `src/proxy/mod.rs`; removed the broken
+      `chat_ui_serves_html` integration test; `cargo test` green again
+
+### 42.1 — Extract `complete_chat` core
+- [x] 42.1.1 Refactor `chat_completions` into `complete_chat(state, body)`
+      returning `Json | Sse`; the axum handler becomes a thin adapter
+- [x] 42.1.2 Behavior preserved; existing suite stays green
+
+### 42.2 — Unit tests for extraction parity
+- [x] 42.2.1 JSON outcome identical to the HTTP path
+- [x] 42.2.2 SSE deltas incl. reasoning deltas match the HTTP path
+
+### 42.3 — Add shared `build_state` bootstrap
+- [x] 42.3.1 Extract from `main.rs` into the lib (state restore + persist
+      writers)
+- [x] 42.3.2 Used by both `lithe-proxy` and `lithe-ui`
+
+### 42.4 — `lithe-ui` launcher binary (eframe)
+- [x] 42.4.1 Config load + validate; `build_state`; tokio wiring
+- [x] 42.4.2 egui app embedding the proxy in-process
+
+### 42.5 — egui-free `ChatSession` module
+- [ ] 42.5.1 Conversation, queue, streaming via channel, stop
+- [ ] 42.5.2 Unit tests (no egui types)
+
+### 42.6 — egui views over `ChatSession`
+- [ ] 42.6.1 Message list, input, model picker (default mix), streaming
+      append, Stop
+- [ ] 42.6.2 File-backed history with "See older…"; shortcuts (Enter /
+      Shift+Enter / Alt+Enter queue)
+
+### 42.7 — Verification
+- [ ] 42.7.1 `complete_chat` vs mock upstream (stream + non-stream)
+- [ ] 42.7.2 `build_state` parity test; manual GUI smoke on Linux
+
+### 42.8 — Docs & deps
+- [ ] 42.8.1 README (run, deps, in-process note)
+- [ ] 42.8.2 Cargo.toml bin target + eframe dependency
+
+### 42.9 — Full gates
+- [ ] 42.9.1 fmt, clippy `-D warnings`, `cargo test`, release build
+
+Out of scope for now: rich markdown rendering, syntax highlighting, image
+pasting, multi-session management, remote/HTTPS serving, Windows/macOS polish,
+per-key auth.
+
 ## Review follow-ups (2026-11-17 code review verdict)
 - [x] Stale `now` in `compact_history`: refreshed at the top of each chunk
       loop so availability/cooldown checks judge against the current instant,
