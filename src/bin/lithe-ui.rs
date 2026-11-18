@@ -430,7 +430,11 @@ impl eframe::App for LitheApp {
                     // Shift+Enter: newline only
                     if shift && !alt {
                         // Insert newline at cursor position
-                        let cursor = response.cursor_range().unwrap_or_default().end;
+                        let state = egui::TextEdit::load_state(ctx, response.id);
+                        let cursor = state
+                            .and_then(|s| s.cursor.char_range())
+                            .map(|r| r.primary.index)
+                            .unwrap_or_default();
                         self.input.insert_str(cursor, "\n");
                         response.request_focus();
                         return;
