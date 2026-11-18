@@ -2,3 +2,5 @@
 conf*.json
 *.log
 *.state.json
+
+.lithe_ui_history.json
