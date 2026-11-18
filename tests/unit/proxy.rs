@@ -123,6 +123,25 @@ use {super::*, crate::router::cooldown_until};
     }
 
     #[test]
+    fn estimate_conversation_tokens_excludes_system_and_developer() {
+        let body = json!({
+            "model": "m",
+            "messages": [
+                {"role": "system", "content": "x".repeat(4000)},
+                {"role": "developer", "content": "x".repeat(4000)},
+                {"role": "user", "content": "hello world"},
+                {"role": "assistant", "content": "hi"}
+            ],
+            "max_tokens": 100
+        });
+        // Conversation only: (11 + 2) chars / 4 = 3, + reserve 100.
+        assert_eq!(estimate_conversation_tokens(&body), 103);
+        // Full estimate still counts the system/developer head: 8013 chars /
+        // 4 = 2003, + reserve 100.
+        assert_eq!(estimate_tokens(&body), 2103);
+    }
+
+    #[test]
     fn estimate_defaults_reserve() {
         let body = json!({"model": "m", "messages": [{"role": "user", "content": "abcd"}]});
         assert_eq!(estimate_tokens(&body), 1 + 512);

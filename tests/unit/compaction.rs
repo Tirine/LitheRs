@@ -4,6 +4,19 @@ fn msg(role: &str, content: &str) -> Value {
     json!({"role": role, "content": content})
 }
 
+/// Drain the plan's history exactly like the runner does, with a fixed
+/// budget, and return the chunks in order.
+fn drain_chunks(plan: &mut CompactionPlan, budget: u64) -> Vec<Vec<Value>> {
+    let mut out = Vec::new();
+    while !plan.history.is_empty() {
+        match cut_first_chunk(&mut plan.history, budget) {
+            Some(chunk) => out.push(chunk),
+            None => break,
+        }
+    }
+    out
+}
+
 #[test]
 fn plan_preserves_head_and_small_history_in_tail() {
     let messages = vec![
@@ -13,10 +26,10 @@ fn plan_preserves_head_and_small_history_in_tail() {
         msg("assistant", "Hi there!"),
         msg("user", "What is two plus two?"),
     ];
-    let plan = plan_compaction(&messages, 1000, 1000);
+    let plan = plan_compaction(&messages, 1000);
 
     assert_eq!(plan.head.len(), 2);
-    assert!(plan.chunks.is_empty());
+    assert!(plan.history.is_empty());
     assert_eq!(plan.tail.len(), 3);
     assert_eq!(plan.tail[0]["role"], "user");
     assert_eq!(plan.tail[2]["role"], "user");
@@ -34,15 +47,39 @@ fn plan_keeps_tool_exchange_intact_in_tail() {
         json!({"role": "tool", "tool_call_id": "t1", "content": "42"}),
         msg("user", "Thanks!"),
     ];
-    let plan = plan_compaction(&messages, 1000, 4000);
+    let mut plan = plan_compaction(&messages, 1000);
 
     // The final exchange (assistant tool call + tool result + user close) must
     // survive verbatim; only the huge opening message is chunked.
     let roles: Vec<&str> = plan.tail.iter().map(|m| m["role"].as_str().unwrap()).collect();
     assert_eq!(roles, vec!["assistant", "tool", "user"]);
-    assert_eq!(plan.chunks.len(), 1);
-    assert_eq!(plan.chunks[0].len(), 1);
-    assert_eq!(plan.chunks[0][0]["role"], "user");
+    let chunks = drain_chunks(&mut plan, 4000);
+    assert_eq!(chunks.len(), 1);
+    assert_eq!(chunks[0].len(), 1);
+    assert_eq!(chunks[0][0]["role"], "user");
+}
+
+#[test]
+fn plan_caps_tail_when_response_window_is_large() {
+    // A huge response window (240k → 60k quarter) must not swallow the whole
+    // history: the tail is capped at TAIL_BUDGET_CAP, so the older messages
+    // become chunks.
+    let messages: Vec<Value> = (0..60)
+        .map(|i| msg("user", &("m".repeat(2000) + &i.to_string())))
+        .collect();
+    let mut plan = plan_compaction(&messages, 240_000);
+
+    let tail_cost: u64 = plan.tail.iter().map(tokens_of_message).sum();
+    assert!(tail_cost <= 8192, "tail cost {tail_cost} exceeds cap");
+    let chunks = drain_chunks(&mut plan, 7000);
+    assert!(!chunks.is_empty(), "expected chunks to be formed");
+
+    let mut rebuilt = plan.head.clone();
+    for chunk in &chunks {
+        rebuilt.extend(chunk.iter().cloned());
+    }
+    rebuilt.extend(plan.tail);
+    assert_eq!(rebuilt, messages);
 }
 
 #[test]
@@ -51,19 +88,131 @@ fn plan_chunks_fit_budget_and_cover_all_messages() {
     for i in 0..10 {
         messages.push(msg("user", &("m".repeat(800) + &i.to_string())));
     }
-    let plan = plan_compaction(&messages, 1000, 1000);
+    let mut plan = plan_compaction(&messages, 1000);
 
     // Every chunk fits the compactor budget.
-    for chunk in &plan.chunks {
+    let chunks = drain_chunks(&mut plan, 1000);
+    for chunk in &chunks {
         let cost: u64 = chunk.iter().map(tokens_of_message).sum();
         assert!(cost <= 1000, "chunk cost {cost} > 1000");
     }
 
     // head + chunks + tail re-assemble the original conversation.
     let mut rebuilt = plan.head.clone();
-    for chunk in &plan.chunks {
+    for chunk in &chunks {
         rebuilt.extend(chunk.iter().cloned());
     }
     rebuilt.extend(plan.tail);
     assert_eq!(rebuilt, messages);
+}
+
+#[test]
+fn cut_first_chunk_respects_budget_and_message_boundaries() {
+    // Each message is ~100 tokens; a budget of 150 fits exactly one.
+    let messages = vec![msg("user", &"a".repeat(400)), msg("user", &"b".repeat(400))];
+    let mut history = messages.clone();
+
+    let chunk = cut_first_chunk(&mut history, 150).unwrap();
+    assert_eq!(chunk.len(), 1);
+    assert_eq!(chunk[0]["content"], messages[0]["content"]);
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["content"], messages[1]["content"]);
+}
+
+#[test]
+fn cut_first_chunk_keeps_oversized_message_alone() {
+    // A single message larger than the budget is still taken as its own chunk
+    // (it can never be split further).
+    let mut history = vec![msg("user", &"x".repeat(10_000)), msg("user", "end")];
+
+    let chunk = cut_first_chunk(&mut history, 1000).unwrap();
+    assert_eq!(chunk.len(), 1);
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["content"], "end");
+}
+
+#[test]
+fn cut_first_chunk_returns_none_on_empty_history() {
+    let mut history: Vec<Value> = Vec::new();
+    assert!(cut_first_chunk(&mut history, 1000).is_none());
+}
+
+#[test]
+fn sanitize_strips_tool_calls_and_elides_tool_messages() {
+    let chunk = vec![
+        msg("user", "keep me"),
+        json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [json!({"id": "t1", "type": "function",
+                "function": {"name": "bash", "arguments": "ls"}})],
+            "thought_signature": "sig",
+            "cot_id": "cot-1"
+        }),
+        json!({"role": "tool", "tool_call_id": "t1", "content": "huge output"}),
+        msg("assistant", "done"),
+    ];
+    let out = sanitize_chunk_messages(&chunk);
+
+    assert_eq!(out[0], chunk[0]);
+    // Assistant keeps role/content but loses every other field.
+    assert_eq!(out[1]["role"], "assistant");
+    assert_eq!(out[1]["content"], "");
+    assert!(out[1].get("tool_calls").is_none());
+    assert!(out[1].get("thought_signature").is_none());
+    assert!(out[1].get("cot_id").is_none());
+    assert_eq!(out[1].as_object().unwrap().len(), 2);
+    // Tool messages become user stubs, eliding the payload.
+    assert_eq!(out[2]["role"], "user");
+    assert!(out[2].get("tool_call_id").is_none());
+    let content = out[2]["content"].as_str().unwrap();
+    assert!(content.contains("elided") || content.contains("omitted"));
+    assert_eq!(out[3], chunk[3]);
+}
+
+#[test]
+fn sanitize_flattens_array_part_content_and_drops_empty() {
+    let chunk = vec![
+        json!({
+            "role": "assistant",
+            "content": [
+                {"type": "text", "text": "part one "},
+                {"type": "thinking", "text": "not kept"},
+                {"type": "text", "text": "part two"},
+            ]
+        }),
+        json!({"role": "assistant", "content": []}),
+        json!({"role": "assistant", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}),
+    ];
+    let out = sanitize_chunk_messages(&chunk);
+    // Mirrors the counter in `estimate_conversation_tokens`: any part with a
+    // `text` key contributes, regardless of its `type`.
+    assert_eq!(out[0]["content"], "part one not keptpart two");
+    assert_eq!(out[1]["content"], "");
+    assert_eq!(out[2]["content"], "");
+    for m in &out {
+        assert_eq!(m.as_object().unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn plan_breaks_tail_at_tool_boundary_when_assistant_does_not_fit() {
+    // The assistant's tool-call message is too large for the tail budget;
+    // the tail must still include it (and never start with an orphaned tool
+    // message whose assistant was trimmed away).
+    let messages = vec![
+        msg("user", &"x".repeat(10_000)),
+        json!({
+            "role": "assistant",
+            "content": "a".repeat(3_000),
+            "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]
+        }),
+        json!({"role": "tool", "tool_call_id": "t1", "content": "42"}),
+        msg("user", "Thanks!"),
+    ];
+    let plan = plan_compaction(&messages, 2000);
+
+    assert_eq!(plan.tail[0]["role"], "assistant");
+    let roles: Vec<&str> = plan.tail.iter().map(|m| m["role"].as_str().unwrap()).collect();
+    assert_eq!(roles, vec!["assistant", "tool", "user"]);
 }

@@ -214,3 +214,39 @@ use super::*;
         );
         valid.validate().unwrap();
     }
+
+    #[test]
+    fn example_config_file_loads_and_validates() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("config.example.json");
+        let text = std::fs::read_to_string(path).unwrap();
+        let config: Config = laxjson::from_str(&text).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.models.len(), 2);
+    }
+
+    #[test]
+    fn validate_rejects_negative_retry_jitter() {
+        let cfg = r#"{
+            "listen_addr": "127.0.0.1:0",
+            "retry_jitter_secs": __JITTER__,
+            "models": [
+                {
+                    "id": "ep",
+                    "base_url": "https://example.com/v1",
+                    "upstream_models": [
+                        { "id": "m" },
+                    ],
+                },
+            ],
+        }"#;
+
+        let text = cfg.replace("__JITTER__", "-1.0");
+        let config: Config = laxjson::from_str(&text).unwrap();
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("retry_jitter_secs"), "got {err}");
+
+        let text = cfg.replace("__JITTER__", "0.0");
+        let zero: Config = laxjson::from_str(&text).unwrap();
+        zero.validate().unwrap();
+    }

@@ -403,6 +403,7 @@ fn model_with_effort(id: &str, base_url: &str, effort: &str) -> ModelConfig {
 
 fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
     Config {
+        retry_jitter_secs: 0.0,
         quota_groups: HashMap::new(),
         listen_addr: "127.0.0.1:0".to_string(),
         max_wait_secs,
@@ -423,6 +424,7 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         capture_stream_cap_bytes: 8 << 20,
         sample_every_n: 0,
         sample_rate: 0.0,
+        compaction_threshold_tokens: None,
         models,
         extra: HashMap::new(),
     }
@@ -1279,6 +1281,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
     // short spin).
     let (p1, hits, _left) = start_flaky_upstream(2).await;
     let cfg = Config {
+        retry_jitter_secs:            0.0,
         quota_groups:                 HashMap::new(),
         listen_addr:                  "127.0.0.1:0".to_string(),
         max_wait_secs:                30,
@@ -1298,6 +1301,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         capture_full_stream:          false,
         sample_every_n:               0,
         sample_rate:                  0.0,
+        compaction_threshold_tokens:  None,
         capture_stream_cap_bytes:     8 << 20,
         models:                       vec![model(
             "m",
@@ -1465,12 +1469,177 @@ async fn compaction_flow_mix_in_budget_skips_compactor() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn compaction_sanitizes_tool_messages_before_summarizing() {
+    let (up_port, up_bodies) = start_recording_upstream().await;
+    let (compactor_port, compactor_bodies) = start_recording_upstream().await;
+
+    let mut cfg = config_with(
+        vec![
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{up_port}/v1"),
+                Some(10_000),
+                false,
+            ),
+            model_ctx(
+                "c",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        10,
+    );
+    cfg.compaction_threshold_tokens = Some(100);
+    let proxy = start_proxy(cfg).await;
+
+    // A long tool-heavy history: several assistant tool-call/tool-result
+    // exchanges, so at least one summarization chunk contains tool messages.
+    let mut messages: Vec<Value> = Vec::new();
+    for i in 0..4 {
+        messages.push(json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [json!({
+                "id": format!("t{i}"),
+                "type": "function",
+                "function": {"name": "bash", "arguments": "ls"}
+            })]
+        }));
+        messages.push(json!({
+            "role": "tool",
+            "tool_call_id": format!("t{i}"),
+            "content": "x".repeat(6000),
+        }));
+    }
+    messages.push(json!({"role": "user", "content": "wrap up"}));
+
+    let resp = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&json!({"model": "any", "stream": false, "messages": messages}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // The compactor (recording upstream) must receive a sanitized body: no
+    // tool_calls, no tool role, and the elision placeholder.
+    let bodies = compactor_bodies.lock().await;
+    assert!(!bodies.is_empty(), "compactor must be called");
+    let flat = serde_json::to_string(&bodies[0]).unwrap();
+    assert!(
+        !flat.contains("tool_calls"),
+        "tool_calls leaked to compactor"
+    );
+    assert!(
+        !flat.contains("tool_call_id"),
+        "tool_call_id leaked to compactor"
+    );
+    assert!(flat.contains("[tool result omitted]"));
+
+    // The response model receives the rebuilt body with the summary.
+    let up = up_bodies.lock().await;
+    assert_eq!(up.len(), 1);
+    let messages = up[0]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["content"], "hi");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compaction_flow_mix_threshold_triggers_before_context_cap() {
+    let (up_port, up_bodies) = start_recording_upstream().await;
+    let (compactor_port, compactor_bodies) = start_recording_upstream().await;
+
+    // Response model with a context cap (10k) the request fits: the trigger
+    // must come from the configured threshold (2k), not from cap overflow.
+    let mut cfg = config_with(
+        vec![
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{up_port}/v1"),
+                Some(10_000),
+                false,
+            ),
+            model_ctx(
+                "c",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        10,
+    );
+    cfg.compaction_threshold_tokens = Some(2000);
+
+    let proxy = start_proxy(cfg).await;
+
+    let content = "a".repeat(20_000);
+    let (status, _) = chat_with_content(&proxy, "any", &content, false).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let compactors = compactor_bodies.lock().await;
+    assert_eq!(compactors.len(), 1);
+    let up = up_bodies.lock().await;
+    assert_eq!(up.len(), 1);
+    let messages = up[0]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"], "hi");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compaction_flow_mix_large_cap_still_summarizes() {
+    // Response model with a huge window (240k, like the live Gemini models):
+    // the request fits it, so only the threshold fires; the tail cap must
+    // ensure the older history is actually chunked and summarized rather than
+    // forwarded whole.
+    let (up_port, up_bodies) = start_recording_upstream().await;
+    let (compactor_port, compactor_bodies) = start_recording_upstream().await;
+
+    let mut cfg = config_with(
+        vec![
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{up_port}/v1"),
+                Some(240_000),
+                false,
+            ),
+            model_ctx(
+                "c",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        10,
+    );
+    cfg.compaction_threshold_tokens = Some(2000);
+
+    let proxy = start_proxy(cfg).await;
+
+    // ~50k estimated tokens: over the threshold, well under the 240k cap.
+    let content = "a".repeat(200_000);
+    let (status, _) = chat_with_content(&proxy, "any", &content, false).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // The compactor must have been called at least once.
+    let compactors = compactor_bodies.lock().await;
+    assert!(!compactors.is_empty(), "compactor was never called");
+
+    // The response model must receive the rebuilt body (summary first), not
+    // the original conversation.
+    let up = up_bodies.lock().await;
+    assert_eq!(up.len(), 1);
+    let messages = up[0]["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"], "hi");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn compaction_flow_mix_quota_failure_falls_back_to_regular_routing() {
     let (small_port, _) = start_recording_upstream().await;
     let (big_port, up_bodies) = start_recording_upstream().await;
     let (compactor_port, compactor_hits) = start_quota_upstream().await;
 
-    let proxy = start_proxy(config_with(
+    let mut cfg = config_with(
         vec![
             model_ctx(
                 "small",
@@ -1492,8 +1661,11 @@ async fn compaction_flow_mix_quota_failure_falls_back_to_regular_routing() {
             ),
         ],
         10,
-    ))
-    .await;
+    );
+    // Threshold triggers compaction for the oversized request (the response
+    // model alone would fit, so cap overflow no longer fires).
+    cfg.compaction_threshold_tokens = Some(1000);
+    let proxy = start_proxy(cfg).await;
 
     // Oversized mix request: compaction attempts the compactor, which refuses
     // with 429 quota. The proxy must fall back to regular mix routing instead

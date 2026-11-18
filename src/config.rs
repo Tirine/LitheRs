@@ -6,6 +6,11 @@ use {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
+    /// Optional jitter to add to computed cooldown durations.
+    /// When set to a positive value, a random jitter in [0, value] seconds
+    /// is added to the calculated cooldown. Default 0 (deterministic).
+    #[serde(default)]
+    pub retry_jitter_secs:            f64,
     #[serde(default = "default_listen")]
     pub listen_addr:                  String,
     /// Upper bound on how long a request may wait for a model slot.
@@ -60,6 +65,12 @@ pub struct Config {
     /// trusting a far-future projected clear.
     #[serde(default = "default_probe_interval_secs")]
     pub probe_interval_secs:          u64,
+    /// Mix-mode requests whose estimated token count exceeds this value are
+    /// compacted before routing, even when they fit every response model's
+    /// context window. Unset disables the threshold (compaction then only
+    /// triggers when a request exceeds a response model's context cap).
+    #[serde(default)]
+    pub compaction_threshold_tokens:  Option<u64>,
     /// Grace period (seconds) between the first shutdown signal and aborting
     /// in-flight SSE upstream streams, so a single Ctrl+C drains within a
     /// bounded time. A second signal still forces an immediate exit.
@@ -336,6 +347,9 @@ impl Config {
         }
         if self.limits_persist_interval_secs == 0 {
             anyhow::bail!("limits_persist_interval_secs must be positive");
+        }
+        if !self.retry_jitter_secs.is_finite() || self.retry_jitter_secs < 0.0 {
+            anyhow::bail!("retry_jitter_secs must be finite and non-negative");
         }
         for endpoint in &self.models {
             if endpoint.id.trim().is_empty() {

@@ -373,6 +373,40 @@ impl Stream for ClientGoneStream {
 #[derive(Clone)]
 pub struct SharedState(pub Arc<AppState>);
 
+/// Token estimate for the conversation portion of a chat request: all
+/// messages except the `system`/`developer` head, which compaction always
+/// preserves verbatim and never summarizes. Used by the compaction threshold
+/// so a huge instruction block alone does not trigger compaction.
+fn estimate_conversation_tokens(body: &Value) -> u64 {
+    let mut chars = 0usize;
+    if let Some(messages) = body.get("messages").and_then(|m| m.as_array()) {
+        for msg in messages {
+            let role = msg.get("role").and_then(|r| r.as_str());
+            if role == Some("system") || role == Some("developer") {
+                continue;
+            }
+            if let Some(content) = msg.get("content") {
+                match content {
+                    Value::String(s) => chars += s.len(),
+                    Value::Array(parts) => {
+                        for part in parts {
+                            if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
+                                chars += t.len();
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+    }
+    let reserve = body
+        .get("max_tokens")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(512);
+    (chars as u64 / 4).saturating_add(reserve.min(4096))
+}
+
 /// Rough token estimate for a chat request: prompt chars/4 + output reserve.
 fn estimate_tokens(body: &Value) -> u64 {
     let mut chars = 0usize;
@@ -541,10 +575,21 @@ pub async fn chat_completions(
         // never rewritten onto another model. When compaction fails or still
         // does not fit (e.g. the compactor hit its quota), fall back to the
         // original request and route it exactly like a regular request.
-        let request_body = if routed_model.is_none()
-            && state.0.router().needs_compaction_mix(estimated_tokens)
-            && state.0.router().has_compactor_any()
-        {
+        let conversation_tokens = estimate_conversation_tokens(&body);
+        let router = state.0.router();
+        let compaction_eligible = routed_model.is_none()
+            && router.has_compactor_any()
+            && router.needs_compaction_mix(estimated_tokens, conversation_tokens);
+        tracing::debug!(
+            request_id,
+            mix = routed_model.is_none(),
+            estimated_tokens,
+            conversation_tokens,
+            threshold = ?router.compaction_threshold_tokens(),
+            compaction_eligible,
+            "mix compaction decision"
+        );
+        let request_body = if compaction_eligible {
             match crate::proxy::compaction::compact_history(
                 &state.0,
                 &body,

@@ -5,20 +5,16 @@ description: Baseline coding conventions for writing, editing, and reviewing cod
 
 # Coding instructions
 
-Follow these conventions whenever you write or change code:
+These conventions build on  the user-level `coding-instructions` skill (`~/.agents/skills/coding-instructions/SKILL.md`) : apply the
+user-level rules first, then the project-specific rules below. Where they
+differ, the more specific project rule wins.
 
-- Name variables and functions descriptively; prefer full words over
-  abbreviations (except widely recognised acronyms such as HTTP, TCP, API).
-- Use the language's standard style: `snake_case` for Rust variables and
-  functions, `PascalCase` for types, `SCREAMING_SNAKE_CASE` for constants.
-  When the language has no dominant standard, fall back to `camelCase` for
-  variables and functions.
-- Prefer compile-time-known sizes: if an array's size is known at compile time,
-  use a fixed-size array rather than a dynamic list/Vec.
-- Do not use magic numbers. Define named constants for any non-obvious value
-  (+/-1 and other trivially obvious cases are exempt).
-- Keep configurable values out of code: put them in the project's configuration
-  file, grouped by type when the configuration grows large.
+The user level already covers naming (descriptive names, full words, standard
+language cases), TDD (test-first for behavior changes), avoiding duplicated
+code (refactor to reusable functions), fixed-size arrays where sizes are known
+at compile time, no magic numbers (named constants), and keeping configurable
+values out of code. This file adds only what is specific to this repository:
+
 - Avoid needless allocation in hot or reusable paths; prefer stack buffers and
   precomputed tables until profiling justifies otherwise (YAGNI).
 - Keep behavior deterministic where possible (e.g. seed RNG explicitly) so runs

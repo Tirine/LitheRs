@@ -14,6 +14,12 @@ use {
     },
 };
 
+/// Default compactor budget when a compactor deployment has no configured
+/// context window.
+pub const DEFAULT_COMPACTOR_BUDGET: u64 = 8192;
+/// Output reserve kept for a compactor's summary response.
+pub const COMPACTOR_OUTPUT_RESERVE: u64 = 512;
+
 /// Combine a cooldown base with an upstream-stated rate-limit reset: the
 /// effective length is the base floored, the parsed value capped at
 /// `max_wait`, whichever is larger. Never retries faster than the base safety
@@ -170,6 +176,15 @@ impl Deployment {
         }
     }
 
+    /// Token budget usable per summarization chunk for this compactor: its
+    /// context window minus the summary output reserve, floored at 256.
+    pub fn compaction_budget(&self) -> u64 {
+        self.context_window_tokens
+            .unwrap_or(DEFAULT_COMPACTOR_BUDGET)
+            .saturating_sub(COMPACTOR_OUTPUT_RESERVE)
+            .max(256)
+    }
+
     /// Per-window usage snapshot for the admin status endpoint.
     pub fn window_summary(&self, now: Instant) -> Vec<crate::limiter::WindowStatus> {
         self.limiter.lock().unwrap().window_summary(now, 0)
@@ -178,27 +193,33 @@ impl Deployment {
 
 #[derive(Debug)]
 pub struct Router {
-    pools:               HashMap<String, Vec<Arc<Deployment>>>,
+    pools:                       HashMap<String, Vec<Arc<Deployment>>>,
     /// Round-robin cursor per pool.
-    cursors:             Mutex<HashMap<String, usize>>,
+    cursors:                     Mutex<HashMap<String, usize>>,
     /// deployment key -> time until which it is avoided after an upstream
     /// error.
-    cooldowns:           Mutex<HashMap<String, Instant>>,
+    cooldowns:                   Mutex<HashMap<String, Instant>>,
     /// Consecutive upstream failures per deployment, for exponential cooldown
     /// backoff. Reset on success.
-    failures:            Mutex<HashMap<String, u32>>,
+    failures:                    Mutex<HashMap<String, u32>>,
     /// Deployments that failed a tool request with 400 (unrepairable echo,
     /// e.g. Gemini missing a thought_signature), mapped to when they were
     /// marked. Excluded from tool-capable steering until the TTL elapses.
-    relay_failed:        Mutex<std::collections::HashMap<String, Instant>>,
+    relay_failed:                Mutex<std::collections::HashMap<String, Instant>>,
     /// How long a relay-failed exclusion lasts before the deployment is tried
     /// again.
-    relay_failed_ttl:    Duration,
+    relay_failed_ttl:            Duration,
     /// Window period (seconds) above which a block is considered "long" and
     /// the client wait is probe-capped instead of sleeping the full retry.
-    long_limit_min_secs: f64,
+    long_limit_min_secs:         f64,
+    /// Mix-mode requests with an estimated token count above this are
+    /// compacted even when every response model's context window would fit.
+    compaction_threshold_tokens: Option<u64>,
+    /// Optional jitter (seconds) added to computed cooldown durations to
+    /// de-synchronize retries across deployments.
+    retry_jitter_secs:           f64,
     /// Shared provider quotas, keyed by group name.
-    quota_groups:        HashMap<String, Arc<QuotaGroup>>,
+    quota_groups:                HashMap<String, Arc<QuotaGroup>>,
 }
 
 #[derive(Debug)]
@@ -223,6 +244,8 @@ impl Router {
             Duration::from_secs(config.relay_failed_ttl_secs),
         )
         .with_long_limit_min_secs(config.long_limit_min_secs as f64)
+        .with_compaction_threshold(config.compaction_threshold_tokens)
+        .with_retry_jitter(config.retry_jitter_secs)
         .with_quota_groups(config.quota_groups.clone())
     }
 
@@ -249,6 +272,8 @@ impl Router {
             relay_failed,
             relay_failed_ttl,
             long_limit_min_secs: 600.0,
+            compaction_threshold_tokens: None,
+            retry_jitter_secs: 0.0,
             quota_groups: HashMap::new(),
         }
     }
@@ -257,6 +282,21 @@ impl Router {
     /// blocks are probe-capped).
     pub fn with_long_limit_min_secs(mut self, secs: f64) -> Self {
         self.long_limit_min_secs = secs;
+        self
+    }
+
+    /// Set the mix-mode compaction threshold: requests whose estimated token
+    /// count exceeds it are compacted even when every response model's
+    /// context window would fit. `None` disables the threshold.
+    pub fn with_compaction_threshold(mut self, threshold: Option<u64>) -> Self {
+        self.compaction_threshold_tokens = threshold;
+        self
+    }
+
+    /// Set the optional retry jitter (seconds) added to computed cooldown
+    /// durations to de-synchronize retries across deployments.
+    pub fn with_retry_jitter(mut self, jitter_secs: f64) -> Self {
+        self.retry_jitter_secs = jitter_secs;
         self
     }
 
@@ -323,7 +363,13 @@ impl Router {
             1.0
         };
         let scaled_base = Duration::from_secs_f64(base.as_secs_f64() * multiplier);
-        let until = cooldown_until(scaled_base, parsed, cap, now);
+        let mut until = cooldown_until(scaled_base, parsed, cap, now);
+
+        if self.retry_jitter_secs > 0.0 {
+            let jitter_secs = rand::random_range(0.0..self.retry_jitter_secs);
+            until = (until + Duration::from_secs_f64(jitter_secs)).min(now + cap);
+        }
+
         let mut map = self.cooldowns.lock().unwrap();
         let entry = map.entry(d.key.clone()).or_insert(until);
         *entry = (*entry).max(until);
@@ -519,13 +565,20 @@ impl Router {
 
     /// Whether mix-mode routing should attempt compaction.
     ///
-    /// Returns true when a compactor exists and the estimated token count
-    /// exceeds a minimum threshold (ensuring we try compaction even when the
-    /// optimistic estimate suggests the request might fit). Explicit model
-    /// requests never compact.
-    pub fn needs_compaction_mix(&self, estimated_tokens: u64) -> bool {
-        self.min_response_context_any()
-            .is_some_and(|min_cap| estimated_tokens > min_cap)
+    /// Returns true when a compactor exists and the conversation
+    /// (non-system/developer) token count exceeds the configured compaction
+    /// threshold, or when no non-compaction deployment can fit the request
+    /// (safety net; the only trigger without a configured threshold). Explicit
+    /// model requests never compact.
+    pub fn needs_compaction_mix(&self, estimated_tokens: u64, conversation_tokens: u64) -> bool {
+        if !self.has_compactor_any() {
+            return false;
+        }
+        let exceeds_threshold = self
+            .compaction_threshold_tokens
+            .is_some_and(|threshold| conversation_tokens > threshold);
+        let nothing_fits = !self.fits_any_mix_response(estimated_tokens);
+        exceeds_threshold || nothing_fits
     }
 
     /// Whether any pool contains at least one compaction-only deployment.
@@ -534,6 +587,10 @@ impl Router {
             .values()
             .any(|pool| pool.iter().any(|d| d.compaction_only))
     }
+
+    /// Configured mix-mode compaction threshold; `None` disables the threshold
+    /// (compaction then only triggers on context-cap overflow).
+    pub fn compaction_threshold_tokens(&self) -> Option<u64> { self.compaction_threshold_tokens }
 
     /// Whether any non-compaction deployment across all pools fits the given
     /// estimated token count.
@@ -556,14 +613,10 @@ impl Router {
             .min()
     }
 
-    /// Select a compaction-only deployment from any pool for mix-mode
-    /// compaction. Mirrors `select_any` but restricts to `compaction_only`
-    /// deployments across all pools.
-    pub async fn select_compactor_any(
-        &self,
-        now: Instant,
-        estimated_tokens: u64,
-    ) -> Result<Arc<Deployment>, RouteError> {
+    /// All compaction-only deployments across pools, ordered smallest chunk
+    /// budget first (ties by id). Cooled-down deployments are excluded; an
+    /// empty result means every compactor is cooling down.
+    pub fn compactor_candidates(&self, now: Instant) -> Result<Vec<Arc<Deployment>>, RouteError> {
         let compactors: Vec<Arc<Deployment>> = self
             .pools
             .values()
@@ -575,14 +628,12 @@ impl Router {
             return Err(RouteError::UnknownModel("mix".to_string()));
         }
 
-        // Prefer compaction-only deployments that are not cooled down.
         let cooled = self.cooled_down_keys(now);
-        let available: Vec<Arc<Deployment>> = compactors
+        let mut available: Vec<Arc<Deployment>> = compactors
             .iter()
             .filter(|d| !cooled.contains(&d.key))
             .cloned()
             .collect();
-
         if available.is_empty() {
             return Err(RouteError::Blocked {
                 retry_at: self.earliest_cooldown_end(&compactors, now),
@@ -590,48 +641,26 @@ impl Router {
             });
         }
 
-        let mut candidates: Vec<(Arc<Deployment>, f32)> = Vec::new();
-        let mut retry_at: Option<Instant> = None;
-        let mut probe = false;
-        for d in &available {
-            let score = self.load_score(d, now, estimated_tokens).await;
-            match self.combined_availability(d, now, estimated_tokens) {
-                Availability::Available => {
-                    candidates.push(((*d).clone(), score));
-                },
-                Availability::BlockedUntil { retry_at: t, long } => {
-                    retry_at = Some(retry_at.map_or(t, |a| a.min(t)));
-                    if long {
-                        probe = true;
-                    }
-                },
-            }
-        }
+        available.sort_by(|a, b| {
+            a.compaction_budget()
+                .cmp(&b.compaction_budget())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(available)
+    }
 
-        if !candidates.is_empty() {
-            let pick = self
-                .pick_least_loaded(candidates, "mix")
-                .expect("candidates non-empty");
-            if self.reserve(&pick, now, estimated_tokens) {
-                pick.requests_served.fetch_add(1, Ordering::Relaxed);
-                tracing::info!(
-                    selected = %pick.id,
-                    mode = "compaction",
-                    "selected compactor for mix"
-                );
-                return Ok(pick);
-            }
-        }
-
-        match retry_at {
-            Some(t) => Err(RouteError::Blocked { retry_at: t, probe }),
-            None => {
-                Err(RouteError::Blocked {
-                    retry_at: now + Duration::from_secs(1),
-                    probe:    false,
-                })
-            },
-        }
+    /// Whether a compactor can accept one chunk of `chunk_tokens` right now.
+    pub fn compactor_available_chunk(
+        &self,
+        d: &Deployment,
+        now: Instant,
+        chunk_tokens: u64,
+    ) -> bool {
+        !self.cooled_down_keys(now).contains(&d.key)
+            && matches!(
+                self.combined_availability(d, now, chunk_tokens),
+                Availability::Available
+            )
     }
 
     /// Fractional load 0..=1 relative to limits (used for least-loaded pick).

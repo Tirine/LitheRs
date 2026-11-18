@@ -156,16 +156,31 @@ Each `upstream_model` may declare a `context_window_tokens` cap and a
   requests directly. It is hidden from `/v1/models` and from normal selection.
 
 When a mix-mode request (`model: "mix"` / `"any"` / omitted) exceeds the
-smallest `context_window_tokens` cap across all response deployments, the
-proxy compacts before forwarding: it preserves system/developer messages and
-recent complete turns (including tool-call/result exchanges verbatim),
-summarizes the older history in bounded chunks with a `compaction_only`
-deployment (no tools sent to it), merges multiple chunk summaries when needed,
-and rebuilds the request. If the rebuilt request still exceeds every response
-model's budget, the proxy returns a 400. Explicit model requests (`model`
-names a specific pool) are never rewritten onto another model: they route
-normally and block when nothing fits. Compaction calls are charged against the
-compactor's request/token limits; token-fit checks are estimates.
+top-level `compaction_threshold_tokens` (counting conversation tokens,
+excluding system/developer) when set — or fits no response deployment at all,
+which is the only trigger when no threshold is configured — the proxy compacts
+before forwarding: it preserves system/developer messages and recent
+complete turns (including tool-call/result exchanges verbatim), summarizes the
+older history in bounded chunks with a `compaction_only` deployment, merges
+multiple chunk summaries when needed, and rebuilds the request.
+
+Summarization chunks are sanitized before they reach a compactor: assistant
+`tool_calls` declarations and nonstandard extra fields are stripped, content
+arrays are flattened to their text parts, and `tool` role results (which are
+often large — command output, file contents) are elided into a short
+placeholder (`[tool result omitted]`). Compactors only ever
+see prose and are never asked to execute tools. This sanitization applies to
+chunked history only; the preserved head and tail keep real tool exchanges
+verbatim for the response model. Because the client re-declares its `tools`
+array on every request, that array is forwarded unchanged and is not part of
+compaction. If the rebuilt request still exceeds every response model's budget,
+the proxy routes the original request normally instead. Explicit model
+requests (`model` names a specific pool) are never rewritten onto another
+model: they route normally and block when nothing fits. Compaction calls are
+charged against the compactor's request/token limits; token-fit checks are
+estimates. When compaction fails (e.g. the compactor's quota is exhausted),
+the proxy falls back to routing the original request through the normal mix
+selection.
 
 ### Shared provider quotas
 
@@ -263,6 +278,8 @@ Top-level settings:
   for each consecutive failure of a deployment (30 → 60 → 120 → …, capped at
   `max_wait_secs`), reset on success. `1.0` disables escalation. An
   upstream-stated reset (Phase 27) takes over when it is later.
+- `retry_jitter_secs` (default 0.0): optional jitter (seconds) added to computed
+  cooldown durations to de-synchronize retries across deployments.
 - `relay_failed_ttl_secs` (default 300): how long a deployment that failed a
   tool request with a 400 (unrepairable echo) stays excluded from tool-capable
   steering. When the TTL elapses it is tried again.

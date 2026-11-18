@@ -33,7 +33,7 @@ when behavior changes.
   fail formatting; build JSON via `serde_json::json!`/`to_string` or bind
   values to variables before the macro).
 - Lint: `cargo clippy --all-targets -- -D warnings` must be clean.
-- Tests: `cargo test` - 67 lib tests + ~27 integration tests. Integration
+- Tests: `cargo test` - 129 lib tests + 47 integration tests. Integration
   tests build their own axum app (duplicating `main.rs` route table), so a
   route added in `main.rs` must also be added to the test app.
 - Release: `cargo build --release` for deployable checks.
@@ -46,9 +46,11 @@ when behavior changes.
   Unknown keys are flattened into `extra` and logged, never fatal. Beware
   structure: a nested endpoint object inside an endpoint's `upstream_models`
   is silently ignored (it parses as a single model with no limits).
-- Hot-reload swaps only the active Router. Top-level fields (`listen_addr`,
-  `max_wait_secs`, cooldowns, `admin_token`) are startup-only. Rate-limit
-  windows carry over by deployment key on reload; cooldowns do not.
+- Hot-reload swaps the active Router and the top-level config. Startup-only
+  fields require a restart: `listen_addr`, `max_concurrent_requests`,
+  `upstream_timeout_secs`, `models` (handled by the router swap), and the
+  persistence paths/intervals. Rate-limit windows carry over by deployment key
+  on reload; cooldowns do not.
 - The live proxy listens on `127.0.0.1:31592`; `config.json` is gitignored.
   `output.log` grows very large under `RUST_LOG=debug` (SSE bodies) - run
   without debug normally.

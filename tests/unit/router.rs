@@ -632,13 +632,44 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
             test_model_ctx("c", "compactor", None, true, Some(10), None),
         ]);
 
-        // Request fits the smallest cap: no compaction needed.
-        assert!(!router.needs_compaction_mix(50));
-        // Request exceeds the smallest cap: compaction needed (unlocks small).
-        assert!(router.needs_compaction_mix(500));
+        // Request fits a response cap and no threshold is set: no compaction.
+        assert!(!router.needs_compaction_mix(50, 50));
+        // A small-cap model alone never triggers; only when nothing at all
+        // fits does the safety net fire.
+        assert!(!router.needs_compaction_mix(500, 500));
+        // Nothing fits any response deployment: safety-net compaction.
+        assert!(router.needs_compaction_mix(5000, 500));
         // No response caps anywhere: never compact.
         let uncapped = Router::new(&[test_model("m", "big", Some(10), None)]);
-        assert!(!uncapped.needs_compaction_mix(10_000));
+        assert!(!uncapped.needs_compaction_mix(10_000, 10_000));
+    }
+
+    #[tokio::test]
+    async fn needs_compaction_mix_threshold() {
+        // Large response caps, so only the configured threshold can trigger
+        // compaction.
+        let router = Router::new(&[
+            test_model_ctx("m", "big", Some(1_000_000), false, Some(10), None),
+            test_model_ctx("c", "compactor", None, true, Some(10), None),
+        ])
+        .with_compaction_threshold(Some(2000));
+
+        assert!(!router.needs_compaction_mix(1500, 1500));
+        assert!(router.needs_compaction_mix(2500, 2500));
+
+        // The threshold applies to the conversation tokens (non-system/
+        // developer): a huge estimate from a giant system prompt alone does
+        // not trigger compaction.
+        assert!(!router.needs_compaction_mix(100_000, 1500));
+        assert!(router.needs_compaction_mix(100_000, 2500));
+
+        // No threshold configured: only the safety net can trigger, and this
+        // request fits the response cap, so no compaction.
+        let no_threshold = Router::new(&[
+            test_model_ctx("m", "big", Some(1_000_000), false, Some(10), None),
+            test_model_ctx("c", "compactor", None, true, Some(10), None),
+        ]);
+        assert!(!no_threshold.needs_compaction_mix(2500, 2500));
     }
 
     #[tokio::test]
@@ -655,24 +686,40 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
     }
 
     #[tokio::test]
-    async fn select_compactor_any_logic() {
+    async fn compactor_candidates_sorted_by_budget() {
         let router = Router::new(&[
             test_model_ctx("m", "normal", Some(100), false, Some(10), None),
-            test_model_ctx("c", "compactor", None, true, Some(10), None),
+            test_model_ctx("big-c", "big-compactor", Some(15_000), true, None, Some(16_000)),
+            test_model_ctx("small-c", "small-compactor", Some(6_000), true, None, Some(6_000)),
         ]);
         let now = Instant::now();
 
-        let d = router.select_compactor_any(now, 2000).await.unwrap();
-        assert_eq!(d.upstream_model, "compactor");
+        let candidates = router.compactor_candidates(now).unwrap();
+        let ids: Vec<&str> = candidates.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, vec!["small-c", "big-c"]);
     }
 
     #[tokio::test]
-    async fn select_compactor_any_returns_unknown_when_no_compactor() {
+    async fn compactor_candidates_keeps_limited_compactors() {
+        // A small TPM limit does not exclude a candidate from the list; the
+        // runner checks per-chunk availability later.
+        let router = Router::new(&[
+            test_model_ctx("m", "normal", Some(100), false, Some(10), None),
+            test_model_ctx("c", "compactor", Some(4000), true, None, Some(5000)),
+        ]);
+        let now = Instant::now();
+        let candidates = router.compactor_candidates(now).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert!(router.compactor_available_chunk(candidates[0].as_ref(), now, 2000));
+    }
+
+    #[tokio::test]
+    async fn compactor_candidates_returns_unknown_when_no_compactor() {
         let router = Router::new(&[
             test_model_ctx("m", "normal", Some(100), false, Some(10), None),
         ]);
 
-        let err = router.select_compactor_any(Instant::now(), 2000).await.unwrap_err();
+        let err = router.compactor_candidates(Instant::now()).unwrap_err();
         assert!(matches!(err, RouteError::UnknownModel(_)));
     }
 
@@ -893,3 +940,78 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
         assert!(matches!(err, RouteError::Blocked { .. }));
     }
 
+
+    #[test]
+    fn retry_jitter_is_bounded_when_configured() {
+        let cfg = test_model("m", "m", None, None);
+        let config: Config = laxjson::from_str(r#"{
+            "retry_jitter_secs": 5.0,
+            "models": []
+        }"#).unwrap();
+        let router = Router::from_config(&config);
+        let d = Arc::new(Deployment::new(
+            &cfg,
+            &cfg.upstream_models[0],
+        ));
+        let now = Instant::now();
+        let until = router.cooldown_exp(
+            &d,
+            Duration::from_secs(10),
+            2.0,
+            Duration::from_secs(60),
+            None,
+            now,
+        );
+        let wait = until.saturating_duration_since(now).as_secs_f64();
+        assert!(wait >= 10.0, "wait {wait} shorter than base");
+        assert!(wait <= 15.0, "wait {wait} exceeds base + jitter");
+    }
+
+    #[test]
+    fn retry_jitter_never_exceeds_cap() {
+        let cfg = test_model("m", "m", None, None);
+        let config: Config = laxjson::from_str(r#"{
+            "retry_jitter_secs": 60.0,
+            "models": []
+        }"#).unwrap();
+        let router = Router::from_config(&config);
+        let d = Arc::new(Deployment::new(
+            &cfg,
+            &cfg.upstream_models[0],
+        ));
+        let now = Instant::now();
+        let until = router.cooldown_exp(
+            &d,
+            Duration::from_secs(10),
+            2.0,
+            Duration::from_secs(12), // cap: 10s base + 2s slack
+            None,
+            now,
+        );
+        let wait = until.saturating_duration_since(now).as_secs_f64();
+        assert!(wait <= 12.0, "wait {wait} exceeds cap");
+    }
+
+    #[test]
+    fn retry_jitter_is_zero_by_default() {
+        let cfg = test_model("m", "m", None, None);
+        let config: Config = laxjson::from_str(r#"{
+            "models": []
+        }"#).unwrap();
+        let router = Router::from_config(&config);
+        let d = Arc::new(Deployment::new(
+            &cfg,
+            &cfg.upstream_models[0],
+        ));
+        let now = Instant::now();
+        let until = router.cooldown_exp(
+            &d,
+            Duration::from_secs(10),
+            2.0,
+            Duration::from_secs(60),
+            None,
+            now,
+        );
+        let wait = until.saturating_duration_since(now).as_secs_f64();
+        assert!((wait - 10.0).abs() < f64::EPSILON, "expected no jitter, got {wait}");
+    }

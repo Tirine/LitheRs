@@ -2,12 +2,13 @@
 
 Status as of the current session. Check boxes as they are cleared.
 
-**Status:** Phases 1–33 and 35–39 complete; Phase 34 (retry jitter) open. Last
-full-gate verification: 115 lib tests + 43 integration tests pass; `cargo fmt`
-and clippy `-D warnings` clean; release build OK.
+**Status:** Phases 1–41 complete. Last full-gate verification: 129 lib tests +
+47 integration tests pass; `cargo fmt` and clippy `-D warnings` clean; release
+build OK.
 
-**Next up:** Phase 34 (retry jitter flag). Backlog items follow in
-Remaining / next ideas.
+**Next up:** Backlog items in Remaining / next ideas (4xx churn, summarize-tools
+flag, threshold basis discussion, per-key auth, Prometheus, boot gate, config
+parity).
 
 ## Phase 1 — Scaffolding & config
 - [x] `cargo init` at repo root; `.gitignore` for `target/`
@@ -626,10 +627,10 @@ Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
 `hot_reload_adds_model_and_rejects_invalid_config`.
 
 ## Phase 34 — Optional retry jitter flag
-- [ ] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic
+- [x] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic
       backoff unchanged); when set, add bounded jitter in [0, value] to the
       computed cooldown
-- [ ] Document in `config.example.json` / `README.md`; unit tests for jitter
+- [x] Document in `config.example.json` / `README.md`; unit tests for jitter
       bounds and deterministic default
 
 ## Phase 35 — Thinking/reasoning content forwarding
@@ -809,6 +810,118 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       serialize currently-parallel reads with no measurable win. Revisit only
       if profiling shows lock contention (YAGNI).
 
+## Phase 40 — Compaction threshold & compactor chunk-budget selection
+- [x] Add top-level `compaction_threshold_tokens` (optional): mix-mode requests
+      whose estimated token count exceeds it are compacted even when they fit
+      every response model's context window. This is what makes the
+      compactor-only models handle long conversations instead of sending them
+      whole to a large-context model (e.g. Gemini 240k).
+- [x] `needs_compaction_mix` now fires on the configured threshold (conversation
+      tokens) OR when no response deployment can fit the request (safety net);
+      small response-cap fallback models no longer force compaction by
+      themselves (still never for explicit model requests).
+- [x] Compactor availability/reserve is now judged on the per-chunk budget
+      (`context_window_tokens` − 512 reserve, floor 256), not the full request
+      estimate — a 100k-token conversation no longer makes every 6–15k-budget
+      compactor look TPM-blocked.
+- [x] Constants `DEFAULT_COMPACTOR_BUDGET` / `COMPACTOR_OUTPUT_RESERVE` moved to
+      `router.rs`; `Deployment::compaction_budget()` shared by selection and
+      the compaction planner.
+- [x] Preserved-tail budget is now capped at `TAIL_BUDGET_CAP` (8192 tokens)
+      regardless of the response model's window: with 240k Gemini windows the
+      quarter-window tail used to swallow the whole history, so the compactor
+      was selected but never actually asked to summarize (no chunks formed).
+- [x] The compaction threshold now applies to the **conversation** tokens
+      (all messages except the system/developer head), not the full request
+      estimate. A huge instruction block alone no longer triggers compaction;
+      the head is always preserved verbatim and never summarized (new
+      `estimate_conversation_tokens`).
+- [x] `compact_history` now logs `compaction skipped: conversation fits the
+      preserved tail` with `head_tokens`/`history_tokens`/`tail_tokens`/
+      `tail_budget` so a skipped compaction is explainable in the log.
+- [x] `chat_completions` logs a DEBUG `mix compaction decision` line with
+      `estimated_tokens`, `conversation_tokens`, `threshold`, and
+      `compaction_eligible` so why a request did or did not qualify for
+      compaction is visible in the log.
+- [x] Tests: unit `needs_compaction_mix_threshold`,
+      `select_compactor_any_uses_chunk_budget_for_availability`,
+      `plan_caps_tail_when_response_window_is_large`,
+      `estimate_conversation_tokens_excludes_system_and_developer`; integration
+      `compaction_flow_mix_threshold_triggers_before_context_cap` and
+      `compaction_flow_mix_large_cap_still_summarizes`.
+- [x] config-test.json sets `compaction_threshold_tokens: 16000`; config.example.json
+      + README document the field.
+- [x] Verified: `cargo fmt`, clippy `-D warnings`, `cargo test`
+      (119 lib + 46 integration tests), release build.
+
+## Phase 41 — Compactor cascade (rotate through models smallest-first)
+- [x] Replace single-compactor selection with `Router::compactor_candidates`:
+      all `compaction_only` deployments sorted by chunk budget ascending
+      (ties by id), excluding cooled-down ones; `compactor_available_chunk`
+      exposes the per-chunk availability check to the runner.
+- [x] `compact_history` now rotates through candidates: each chunk targets the
+      next candidate in order; a failed chunk is put back and retried on the
+      following candidates; if no candidate can take it, compaction fails and
+      the original request is forwarded normally (fallback preserved).
+- [x] Chunk sizing is per-model (`compaction_budget()` = window − 512), so
+      small-context models (allam 6k, groq 7k, gemma 15k) are used first and
+      genuinely participate.
+- [x] `plan_compaction` no longer pre-chunks: it separates head/history/tail;
+      `cut_first_chunk` cuts one chunk at a time from the history.
+- [x] Final merge re-selects the smallest candidate whose budget fits the
+      combined summaries (else the largest).
+- [x] Unit tests updated/added: `compactor_candidates_sorted_by_budget`,
+      `compactor_candidates_keeps_limited_compactors`,
+      `compactor_candidates_returns_unknown_when_no_compactor`,
+      `cut_first_chunk_respects_budget_and_message_boundaries`,
+      `cut_first_chunk_keeps_oversized_message_alone`,
+      `cut_first_chunk_returns_none_on_empty_history`; all existing planner
+      tests re-expressed over `plan.history`.
+- [x] Verified: `cargo fmt`, clippy `-D warnings`, `cargo test`
+      (122 lib + 46 integration tests), release build.
+- [x] Compactor chunk sanitization: `sanitize_chunk_messages` strips assistant
+      `tool_calls`/nonstandard fields and elides `tool` role results into a
+      placeholder before summarizing, so Groq/Gemini no longer reject chunks
+      (`Tool choice is none…`, `function_response.name` empty). Unit
+      `sanitize_strips_tool_calls_and_elides_tool_messages` + integration
+      `compaction_sanitizes_tool_messages_before_summarizing` added; 123 lib +
+      47 integration.
+- [x] Preserved tail no longer starts with an orphaned `tool` message:
+      `collect_tail` keeps the matching assistant `tool_calls` message even
+      when it pushes past the tail budget (pending-id tracking), and only
+      breaks at a clean boundary. Fixes the `function_response.name` empty
+      400 that made every Gemini backend reject the compacted body and forced
+      fallback to mercury. Verified live: 4/4 compactions succeed, chunks
+      9→12, no `compaction failed`. Unit `plan_breaks_tail_at_tool_boundary`
+      added; 124 lib + 47 integration.
+- [ ] Still open: 4xx requests should not churn through every deployment
+      (re-select only on 408/429/5xx); optional flag to summarize tool payloads
+      instead of eliding them; threshold basis discussion (conversation vs
+      full estimate including tools).
+
+## Review follow-ups (2026-11-17 code review verdict)
+- [x] Stale `now` in `compact_history`: refreshed at the top of each chunk
+      loop so availability/cooldown checks judge against the current instant,
+      not the pre-loop capture.
+- [x] Merge step picks the smallest *available* candidate (falling back to any
+      available, then the largest) instead of blindly choosing by budget, so
+      a rate-limited merge compactor no longer fails the whole compaction.
+- [x] Retry jitter clamped to `max_wait_secs` (`until.min(now + cap)`) so a
+      cooldown never exceeds the documented cap; unit
+      `retry_jitter_never_exceeds_cap`.
+- [x] `retry_jitter_secs` validated finite and non-negative in
+      `Config::validate`; unit `validate_rejects_negative_retry_jitter`.
+- [x] `collect_tail` tool-branch duplication collapsed into one path.
+- [x] Sanitizer flattens assistant `content` arrays to their text parts
+      (mirrors `estimate_conversation_tokens`) instead of dropping them to
+      `""`; unit `sanitize_flattens_array_part_content_and_drops_empty`.
+- [x] Duplicate doc comment on `estimate_conversation_tokens` removed.
+- [x] Deferred (YAGNI): O(n²) `history.remove(0)` in `cut_first_chunk` —
+      chunk sizes are bounded and nothing profiles hot; revisit if histories
+      grow.
+- [x] Verified: `cargo fmt`, clippy `-D warnings`, `cargo test` (129 lib +
+      47 integration), release build.
+
 ## Remaining / next ideas
 - [x] Move the Python adapter files out of this repo — done: no adapter `.py`
       remains under the repo root; README reference removed
@@ -821,7 +934,8 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       axum app) and assert routes (`/healthz`, `/v1/models`, `/v1/admin/*`,
       chat) plus hot-reload work — closes the route-table duplication between
       `main.rs` and `tests/integration/main.rs`
-- [ ] Config parity test: load `config.example.json` through `Config::load`
-      so the documented example stays a valid contract for user configs
+- [x] Config parity test: `example_config_file_loads_and_validates` loads
+      `config.example.json` through laxjson + `Config::validate` (lib test), so
+      the documented example stays a valid contract for user configs
 - [ ] Phase commit hygiene: each completed phase gets its own atomic commit
       (root commit `07bad68` exists; keep phases as separate commits)
