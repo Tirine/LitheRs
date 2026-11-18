@@ -30,6 +30,7 @@ use {
         response::{IntoResponse, Response},
     },
     futures::{Stream, StreamExt},
+    http_body_util::BodyExt,
     serde_json::{Value, json},
     std::{
         collections::{HashMap, hash_map::DefaultHasher},
@@ -463,10 +464,59 @@ fn error_response(status: StatusCode, message: &str) -> Response {
 /// until the earliest `, capped at `cap` (the max-wait deadline). For
 /// long-window (probe) blocks it is further capped at `probe_interval`.
 /// Returns the wait and whether it was probe-capped.
+/// Outcome of an in-process chat completion. `Json` carries the full response
+/// (or error) body; `Sse` carries raw SSE body chunks, which the caller may
+/// parse into deltas. No HTTP framing or socket is involved.
+#[derive(Debug)]
+pub enum ChatOutcome {
+    Json(Value),
+    Sse(tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>),
+}
+
+/// Run a chat completion in-process, reusing the exact proxy pipeline
+/// (validation, dedup, slot acquisition, routing, forwarding, streaming).
+/// The UI and the HTTP handler share this single code path.
+pub async fn complete_chat(state: &Arc<AppState>, body: Value) -> ChatOutcome {
+    let response = chat_completions_inner(state, body).await;
+    let is_sse = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/event-stream"));
+    if is_sse {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut body = response.into_body();
+        tokio::spawn(async move {
+            while let Some(frame) = body.frame().await {
+                match frame {
+                    Ok(frame) => {
+                        if let Ok(bytes) = frame.into_data()
+                            && tx.send(bytes.to_vec()).is_err()
+                        {
+                            break;
+                        }
+                    },
+                    Err(_) => break,
+                }
+            }
+        });
+        ChatOutcome::Sse(rx)
+    } else {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
+        ChatOutcome::Json(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+}
+
 pub async fn chat_completions(
     State(state): State<SharedState>,
     Json(body): Json<Value>,
 ) -> Response {
+    chat_completions_inner(&state.0, body).await
+}
+
+async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response {
     let request_id = new_request_id();
     let span = tracing::info_span!("request", request_id = %request_id);
     async move {
@@ -487,7 +537,7 @@ pub async fn chat_completions(
 
         let request_key = Arc::new(serde_json::to_vec(&body).unwrap_or_default());
         let dedup_leader = loop {
-            match state.0.deduplicated_requests.claim(request_key.clone()) {
+            match state.deduplicated_requests.claim(request_key.clone()) {
                 DedupClaim::Leader(leader) => break leader,
                 DedupClaim::Existing(call) => {
                     tracing::debug!("duplicate chat request waiting on in-flight leader");
@@ -506,11 +556,11 @@ pub async fn chat_completions(
         };
 
         let queued_at = Instant::now();
-        let was_queued = state.0.active_requests.available_permits() == 0;
+        let was_queued = state.active_requests.available_permits() == 0;
         if was_queued {
             tracing::info!("waiting for active request slot");
         }
-        let permit = match state.0.active_requests.clone().acquire_owned().await {
+        let permit = match state.active_requests.clone().acquire_owned().await {
             Ok(permit) => permit,
             Err(_) => {
                 return error_response(
@@ -540,8 +590,8 @@ pub async fn chat_completions(
         // `sample_every_n` takes precedence over `sample_rate`.
         let sampled = should_sample(
             REQ_COUNTER.load(Ordering::Relaxed),
-            state.0.cfg().sample_every_n,
-            state.0.cfg().sample_rate,
+            state.cfg().sample_every_n,
+            state.cfg().sample_rate,
         );
         if sampled {
             log_sampled_transcript(
@@ -557,9 +607,9 @@ pub async fn chat_completions(
         // the deployment.
         let has_tools = has_tool_calls(&body);
         let only_capable = {
-            let signatures = state.0.signatures.lock().unwrap();
+            let signatures = state.signatures.lock().unwrap();
             let missing = missing_echo_signatures(&body, &signatures);
-            let has_fallback = state.0.router().has_fallback_signature(routed_model);
+            let has_fallback = state.router().has_fallback_signature(routed_model);
             tracing::debug!(
                 has_tool_calls = has_tools,
                 missing_echo_signatures = missing,
@@ -576,7 +626,7 @@ pub async fn chat_completions(
         // does not fit (e.g. the compactor hit its quota), fall back to the
         // original request and route it exactly like a regular request.
         let conversation_tokens = estimate_conversation_tokens(&body);
-        let router = state.0.router();
+        let router = state.router();
         let compaction_eligible = routed_model.is_none()
             && router.has_compactor_any()
             && router.needs_compaction_mix(estimated_tokens, conversation_tokens);
@@ -591,7 +641,7 @@ pub async fn chat_completions(
         );
         let request_body = if compaction_eligible {
             match crate::proxy::compaction::compact_history(
-                &state.0,
+                state,
                 &body,
                 estimated_tokens,
                 &request_id,
@@ -600,7 +650,7 @@ pub async fn chat_completions(
             {
                 Ok(rebuilt) => {
                     let rebuilt_tokens = estimate_tokens(&rebuilt);
-                    if state.0.router().fits_any_mix_response(rebuilt_tokens) {
+                    if state.router().fits_any_mix_response(rebuilt_tokens) {
                         rebuilt
                     } else {
                         tracing::warn!(
@@ -630,7 +680,7 @@ pub async fn chat_completions(
         );
         let start = Instant::now();
         let response = match acquire_model(
-            &state.0,
+            state,
             routed_model,
             estimated_tokens,
             only_capable,
@@ -640,7 +690,7 @@ pub async fn chat_completions(
         {
             Ok((deployment, probe_waited, spacing_slept)) => {
                 forward_completion(
-                    &state.0,
+                    state,
                     &deployment,
                     CompletionCtx {
                         body: &request_body,
