@@ -384,11 +384,13 @@ fn message_chars(msg: &Value) -> usize {
     };
     match content {
         Value::String(s) => s.len(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
-            .map(str::len)
-            .sum(),
+        Value::Array(parts) => {
+            parts
+                .iter()
+                .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
+                .map(str::len)
+                .sum()
+        },
         _ => 0,
     }
 }

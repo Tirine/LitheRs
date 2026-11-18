@@ -136,19 +136,19 @@ enum Mode {
 }
 
 struct LitheApp {
-    session:      ChatSession,
-    runtime:      tokio::runtime::Runtime,
-    messages:     Vec<Message>,
-    models:       Vec<String>,
-    model:        String,
-    input:        String,
-    loading:      bool,
-    queue:        VecDeque<String>,
-    history_path: PathBuf,
-    visible:      usize,
-    active_abort: Option<tokio::task::AbortHandle>,
-    mode:         Mode,
-    agent_state:  Arc<AgentState>,
+    session:              ChatSession,
+    runtime:              tokio::runtime::Runtime,
+    messages:             Vec<Message>,
+    models:               Vec<String>,
+    model:                String,
+    input:                String,
+    loading:              bool,
+    queue:                VecDeque<String>,
+    history_path:         PathBuf,
+    visible:              usize,
+    active_abort:         Option<tokio::task::AbortHandle>,
+    mode:                 Mode,
+    agent_state:          Arc<AgentState>,
     max_agent_iterations: usize,
 }
 

@@ -19,9 +19,7 @@ const SUMMARIZE_INSTRUCTION: &str = "Summarize the conversation above concisely,
                                      summary.";
 
 /// Token estimate for one message value (mirrors `estimate_tokens` in mod.rs).
-fn tokens_of_message(msg: &Value) -> u64 {
-    message_chars(msg) as u64 / 4
-}
+fn tokens_of_message(msg: &Value) -> u64 { message_chars(msg) as u64 / 4 }
 
 /// A plan for compacting one history: head (system/developer) preserved
 /// verbatim, older messages awaiting summarization, and recent complete
