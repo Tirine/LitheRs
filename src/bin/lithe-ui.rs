@@ -34,8 +34,56 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Lithe UI",
         options,
-        Box::new(move |_cc| Ok(Box::new(LitheApp::new(boot, runtime)))),
+        Box::new(move |cc| {
+            install_fonts(&cc.egui_ctx);
+            Ok(Box::new(LitheApp::new(boot, runtime)))
+        }),
     )
+}
+
+/// Candidate system font files, in load order, covering the scripts we want
+/// to render. Each file is appended as a fallback to the proportional and
+/// monospace families, so glyphs missing from the previous font fall through
+/// to the next. Missing files are simply skipped (egui defaults remain).
+const FONT_CANDIDATES: &[&str] = &[
+    // Latin, Cyrillic, Greek
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    // CJK (Chinese / Japanese / Korean) — TrueType collection, face index 0
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    // Arabic
+    "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+    // Devanagari (Hindi, etc.)
+    "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+    // Thai
+    "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+    // Hebrew
+    "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
+    // Korean / Japanese single-face fallbacks (if the TTC is unavailable)
+    "/usr/share/fonts/truetype/noto/NotoSansKR-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansJP-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
+];
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut installed = 0usize;
+    for (i, path) in FONT_CANDIDATES.iter().enumerate() {
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        let name = format!("noto-fallback-{i}");
+        fonts
+            .font_data
+            .insert(name.clone(), egui::FontData::from_owned(bytes).into());
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push(name.clone());
+            }
+        }
+        installed += 1;
+    }
+    tracing::info!(installed, "installed fallback fonts for non-Latin scripts");
+    ctx.set_fonts(fonts);
 }
 
 #[derive(Serialize, Deserialize)]

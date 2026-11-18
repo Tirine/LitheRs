@@ -952,8 +952,8 @@ is lightweight. **No HTML/CSS/JS.**
 - [x] 42.9.1 fmt, clippy `-D warnings`, `cargo test`, release build
 
 ### 42.10 — UTF-8/Unicode support (full glyph coverage)
-- [ ] 42.10.1 Load a font with broad Unicode support (CJK, Cyrillic, Arabic, etc.) in `egui`
-- [ ] 42.10.2 Verify rendering of diverse non-Latin characters in chat UI
+- [x] 42.10.1 Load a font with broad Unicode support (CJK, Cyrillic, Arabic, etc.) in `egui`
+- [x] 42.10.2 Verify rendering of diverse non-Latin characters in chat UI
 
 Out of scope for now: rich markdown rendering, syntax highlighting, image
 pasting, multi-session management, remote/HTTPS serving, Windows/macOS polish,
