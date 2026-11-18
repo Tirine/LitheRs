@@ -931,8 +931,8 @@ is lightweight. **No HTML/CSS/JS.**
 - [x] 42.4.2 egui app embedding the proxy in-process
 
 ### 42.5 — egui-free `ChatSession` module
-- [ ] 42.5.1 Conversation, queue, streaming via channel, stop
-- [ ] 42.5.2 Unit tests (no egui types)
+- [x] 42.5.1 Conversation, queue, streaming via channel, stop
+- [x] 42.5.2 Unit tests (no egui types)
 
 ### 42.6 — egui views over `ChatSession`
 - [ ] 42.6.1 Message list, input, model picker (default mix), streaming

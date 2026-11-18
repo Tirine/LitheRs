@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod chat_session;
 pub mod compaction;
 pub mod forward;
 pub mod limits;
