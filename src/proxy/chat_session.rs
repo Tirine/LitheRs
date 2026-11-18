@@ -26,17 +26,27 @@ impl ChatSession {
         }
     }
 
-    pub async fn send(&self, body: Value) {
-        match complete_chat(&self.state, body).await {
+    /// Forward a `ChatOutcome` onto the output channel: JSON bodies are sent
+    /// as one message, SSE streams chunk-by-chunk until the stream closes or
+    /// the receiver drops.
+    async fn pump(tx: &mpsc::UnboundedSender<Vec<u8>>, outcome: ChatOutcome) {
+        match outcome {
             ChatOutcome::Json(value) => {
-                let _ = self.tx.send(serde_json::to_vec(&value).unwrap());
+                let _ = tx.send(serde_json::to_vec(&value).unwrap());
             },
             ChatOutcome::Sse(mut rx) => {
                 while let Some(chunk) = rx.recv().await {
-                    let _ = self.tx.send(chunk);
+                    if tx.send(chunk).is_err() {
+                        break;
+                    }
                 }
             },
         }
+    }
+
+    pub async fn send(&self, body: Value) {
+        let outcome = complete_chat(&self.state, body).await;
+        Self::pump(&self.tx, outcome).await;
     }
 
     /// Spawn `send` on the given runtime and return the abort handle so the
@@ -45,18 +55,8 @@ impl ChatSession {
         let state = self.state.clone();
         let tx = self.tx.clone();
         rt.spawn(async move {
-            match complete_chat(&state, body).await {
-                ChatOutcome::Json(value) => {
-                    let _ = tx.send(serde_json::to_vec(&value).unwrap());
-                },
-                ChatOutcome::Sse(mut rx) => {
-                    while let Some(chunk) = rx.recv().await {
-                        if tx.send(chunk).is_err() {
-                            break;
-                        }
-                    }
-                },
-            }
+            let outcome = complete_chat(&state, body).await;
+            ChatSession::pump(&tx, outcome).await;
         })
         .abort_handle()
     }
@@ -92,7 +92,7 @@ impl ChatSession {
                     })
                 },
             };
-            let _ = tx.send(serde_json::to_vec(&outcome).unwrap());
+            ChatSession::pump(&tx, ChatOutcome::Json(outcome)).await;
         })
         .abort_handle()
     }
