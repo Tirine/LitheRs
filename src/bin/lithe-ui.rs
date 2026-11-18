@@ -435,7 +435,7 @@ impl eframe::App for LitheApp {
                             .and_then(|s| s.cursor.char_range())
                             .map(|r| r.primary.index)
                             .unwrap_or_default();
-                        self.input.insert_str(cursor, "\n");
+                        self.input.insert(cursor, '\n');
                         response.request_focus();
                         return;
                     }
