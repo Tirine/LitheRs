@@ -999,3 +999,31 @@ per-key auth.
       the documented example stays a valid contract for user configs
 - [ ] Phase commit hygiene: each completed phase gets its own atomic commit
       (root commit `07bad68` exists; keep phases as separate commits)
+
+## Phase 43 — Agent Engine (Tool-calling & File Editing)
+Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
+- [x] 43.1 — Define `Tool` trait and `AgentState`
+    - [x] 43.1.1 Define `Tool` trait (name, description, parameters schema, `execute` function)
+    - [x] 43.1.2 Define `AgentState` (holds tool registry, current file context, conversation history)
+    - [x] 43.1.3 Serialize tool registry to the OpenAI-compatible `tools` array and parse `tool_calls` from the outcome
+    - [x] 43.1.4 Unit tests for tool registration and lookup
+- [x] 43.2 — Implement `read_file` and `write_file` tools
+    - [x] 43.2.1 Anchor paths to the workspace root; reject absolute paths and `..` escapes
+    - [x] 43.2.2 Implement `read_file` tool (path validation, safe read)
+    - [x] 43.2.3 Implement `write_file` tool (path validation, atomic write)
+    - [x] 43.2.4 Unit tests for tool execution (success/failure cases, path traversal protection)
+- [ ] 43.3 — Implement agent loop
+    - [ ] 43.3.1 Implement `AgentLoop` struct (manages the Observe-Think-Act-Observe cycle)
+    - [ ] 43.3.2 Implement `Think` step (call `complete_chat` with tool definitions)
+    - [ ] 43.3.3 Implement `Act` step (parse tool call, execute tool, return result)
+    - [ ] 43.3.4 Enforce a per-turn max-iteration cap and honor the Stop button to abort the loop
+    - [ ] 43.3.5 Unit tests for the loop logic (mock LLM responses)
+- [ ] 43.4 — Add "Agent" mode toggle to `lithe-ui`
+    - [ ] 43.4.1 Add `AgentMode` enum to `LitheApp`
+    - [ ] 43.4.2 Add UI toggle in `lithe-ui` (e.g., checkbox or button)
+    - [ ] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
+    - [ ] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
+- [ ] 43.5 — Verification
+    - [ ] 43.5.1 Integration test: Agent reads a file, modifies it, and writes it back
+    - [ ] 43.5.2 Manual verification in `lithe-ui`
+
