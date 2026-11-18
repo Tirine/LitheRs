@@ -945,8 +945,8 @@ is lightweight. **No HTML/CSS/JS.**
 - [x] 42.7.2 `build_state` parity test; manual GUI smoke on Linux
 
 ### 42.8 — Docs & deps
-- [ ] 42.8.1 README (run, deps, in-process note)
-- [ ] 42.8.2 Cargo.toml bin target + eframe dependency
+- [x] 42.8.1 README (run, deps, in-process note)
+- [x] 42.8.2 Cargo.toml bin target + eframe dependency
 
 ### 42.9 — Full gates
 - [ ] 42.9.1 fmt, clippy `-D warnings`, `cargo test`, release build

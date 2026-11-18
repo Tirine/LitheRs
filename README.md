@@ -328,11 +328,19 @@ Top-level settings:
   and up to five most-recent keys masked (`****…abcd`), never signature
   contents.
 
-## Run
+## Native UI
+
+`lithe-ui` is a minimal, fast, native chat UI that embeds the proxy in-process
+(no HTTP hop). It reuses all existing `config.json` settings (rate limits,
+cooldowns, compaction, quota groups) and targets Linux.
 
 ```bash
-cargo run --release -- config.json
+cargo run --release --bin lithe-ui -- config.json
 ```
+
+It supports streaming, model selection (including mix-mode routing), and
+file-backed chat history.
+
 
 First Ctrl+C (or SIGTERM) stops accepting new requests, drains in-flight
 requests, and flushes persisted state. A second Ctrl+C forces an immediate
