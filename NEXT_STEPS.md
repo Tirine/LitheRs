@@ -1024,6 +1024,17 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
     - [x] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
     - [x] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
 - [x] 43.5 — Verification
-    - [x] 43.5.1 Integration test: Agent reads a file, modifies it, and writes it back
     - [ ] 43.5.2 Manual verification in `lithe-ui`
+
+## Phase 44 — Code Review Follow-ups (2026-11-18)
+- [x] 44.1 — Clean up orphaned doc comment in `src/proxy/mod.rs`
+- [ ] 44.2 — Remove magic `"gpt-4"` literal in `src/proxy/tools.rs`
+- [ ] 44.3 — Unify token estimation (extract `message_chars` helper)
+- [ ] 44.4 — Fix `waited_probe` in `src/proxy/reserve.rs`
+- [ ] 44.5 — Fix duplicated doc line in `src/limiter.rs`
+- [ ] 44.6 — Make agent iteration cap configurable via `Config`
+- [ ] 44.7 — Extract `pump` helper in `ChatSession`
+- [ ] 44.8 — Document Agent mode + `read_file`/`write_file` tools in README (Native UI section)
+- [ ] 44.9 — Gate DEBUG `sse_tail` full-body dump behind `sampled` (debug log flood)
+
 

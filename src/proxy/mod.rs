@@ -462,10 +462,6 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     error_response_with_retry(status, message, None)
 }
 
-/// Compute the wait before retrying a blocked deployment. The wait is the time
-/// until the earliest `, capped at `cap` (the max-wait deadline). For
-/// long-window (probe) blocks it is further capped at `probe_interval`.
-/// Returns the wait and whether it was probe-capped.
 /// Outcome of an in-process chat completion. `Json` carries the full response
 /// (or error) body; `Sse` carries raw SSE body chunks, which the caller may
 /// parse into deltas. No HTTP framing or socket is involved.
