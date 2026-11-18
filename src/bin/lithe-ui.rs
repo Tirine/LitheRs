@@ -49,7 +49,11 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx, &config.extra_fonts);
-            Ok(Box::new(LitheApp::new(boot, runtime)))
+            Ok(Box::new(LitheApp::new(
+                boot,
+                runtime,
+                config.max_agent_iterations,
+            )))
         }),
     )
 }
@@ -145,10 +149,15 @@ struct LitheApp {
     active_abort: Option<tokio::task::AbortHandle>,
     mode:         Mode,
     agent_state:  Arc<AgentState>,
+    max_agent_iterations: usize,
 }
 
 impl LitheApp {
-    fn new(boot: bootstrap::Bootstrapped, runtime: tokio::runtime::Runtime) -> Self {
+    fn new(
+        boot: bootstrap::Bootstrapped,
+        runtime: tokio::runtime::Runtime,
+        max_agent_iterations: usize,
+    ) -> Self {
         let mut models = boot.state.0.router().chat_model_ids();
         models.insert(0, DEFAULT_MODEL.to_string());
 
@@ -175,6 +184,7 @@ impl LitheApp {
             active_abort: None,
             mode: Mode::Chat,
             agent_state: Arc::new(agent_state),
+            max_agent_iterations,
         }
     }
 
@@ -237,7 +247,7 @@ impl LitheApp {
                     self.agent_state.clone(),
                     messages,
                     model,
-                    10,
+                    self.max_agent_iterations,
                 )
             },
         };

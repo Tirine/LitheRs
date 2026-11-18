@@ -59,6 +59,10 @@
   // so non-Latin scripts (CJK, Arabic, Cyrillic, …) render with glyphs
   // instead of placeholder boxes. Missing files are skipped.
   "extra_fonts": [],
+  // Maximum agent-loop iterations per user turn in `lithe-ui` agent mode.
+  // A turn ends when the model stops requesting tool calls or this cap is
+  // reached. Default 10.
+  "max_agent_iterations": 10,
   // Shared provider quotas: models with `quota_group` set to one of these keys
   // draw from the same windows across deployments, so e.g. several models
   // behind one provider API key collectively respect the provider's real

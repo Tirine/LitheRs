@@ -109,6 +109,11 @@ pub struct Config {
     /// skipped.
     #[serde(default)]
     pub extra_fonts:                  Vec<String>,
+    /// Maximum agent-loop iterations per user turn in `lithe-ui` agent mode.
+    /// A turn ends when the model stops requesting tool calls or this cap is
+    /// reached. Default 10.
+    #[serde(default = "default_max_agent_iterations")]
+    pub max_agent_iterations:         usize,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
@@ -243,6 +248,7 @@ fn default_shutdown_grace_secs() -> u64 { 5 }
 /// Default cap for the full-stream capture buffer (8 MiB).
 pub const DEFAULT_CAPTURE_STREAM_CAP_BYTES: usize = 1 << 23;
 
+fn default_max_agent_iterations() -> usize { 10 }
 fn default_capture_stream_cap_bytes() -> usize { DEFAULT_CAPTURE_STREAM_CAP_BYTES }
 
 impl ModelConfig {

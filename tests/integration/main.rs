@@ -426,6 +426,7 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         sample_rate: 0.0,
         compaction_threshold_tokens: None,
         extra_fonts: Vec::new(),
+        max_agent_iterations: 10,
         models,
         extra: HashMap::new(),
     }
@@ -1305,6 +1306,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         compaction_threshold_tokens:  None,
         capture_stream_cap_bytes:     8 << 20,
         extra_fonts:                  Vec::new(),
+        max_agent_iterations:         10,
         models:                       vec![model(
             "m",
             &format!("http://127.0.0.1:{p1}/v1"),

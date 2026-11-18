@@ -9,6 +9,9 @@ use {
     tokio_util::sync::CancellationToken,
 };
 
+/// Default agent-loop iteration cap when none is configured.
+pub const DEFAULT_MAX_AGENT_ITERATIONS: usize = 10;
+
 /// Manages the autonomous agent loop (Observe -> Think -> Act -> Observe).
 pub struct AgentLoop {
     state:          Arc<AppState>,
@@ -29,7 +32,7 @@ impl AgentLoop {
             agent_state,
             model,
             max_iterations: if max_iterations == 0 {
-                10
+                DEFAULT_MAX_AGENT_ITERATIONS
             } else {
                 max_iterations
             },
