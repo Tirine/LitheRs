@@ -1023,7 +1023,7 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
     - [x] 43.4.2 Add UI toggle in `lithe-ui` (e.g., checkbox or button)
     - [x] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
     - [x] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
-- [ ] 43.5 — Verification
-    - [ ] 43.5.1 Integration test: Agent reads a file, modifies it, and writes it back
+- [x] 43.5 — Verification
+    - [x] 43.5.1 Integration test: Agent reads a file, modifies it, and writes it back
     - [ ] 43.5.2 Manual verification in `lithe-ui`
 

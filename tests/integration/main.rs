@@ -3101,3 +3101,104 @@ impl lithe_proxy::proxy::agent::Tool for EchoTool {
         Ok(args["text"].as_str().unwrap_or_default().to_string())
     }
 }
+
+/// Mock upstream that drives a read-modify-write agent turn:
+/// call 0 -> read_file("note.txt"), call 1 -> write_file, call 2 -> finish.
+#[derive(Clone)]
+struct EditUpstream {
+    calls: Arc<AtomicUsize>,
+}
+
+async fn edit_chat(State(mock): State<EditUpstream>, _body: Json<Value>) -> Response {
+    let n = mock.calls.fetch_add(1, Ordering::SeqCst);
+    let payload = match n {
+        0 => {
+            json!({
+                "id": "cmpl-e0", "object": "chat.completion", "model": "up",
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": null,
+                    "tool_calls": [{
+                        "id": "call_r", "type": "function",
+                        "function": {"name": "read_file", "arguments": "{\"path\":\"note.txt\"}"}
+                    }]
+                }, "finish_reason": "tool_calls"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            })
+        },
+        1 => {
+            json!({
+                "id": "cmpl-e1", "object": "chat.completion", "model": "up",
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": null,
+                    "tool_calls": [{
+                        "id": "call_w", "type": "function",
+                        "function": {"name": "write_file",
+                                     "arguments": "{\"path\":\"note.txt\",\"content\":\"v2\"}"}
+                    }]
+                }, "finish_reason": "tool_calls"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            })
+        },
+        _ => {
+            json!({
+                "id": "cmpl-e2", "object": "chat.completion", "model": "up",
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": "done editing"
+                }, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 4},
+            })
+        },
+    };
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+#[tokio::test]
+async fn agent_loop_reads_modifies_writes_file() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(edit_chat))
+        .with_state(EditUpstream {
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("note.txt"), "v1").unwrap();
+
+    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(lithe_proxy::proxy::agent::ReadFileTool::new(
+        tmp.path().to_path_buf(),
+    )));
+    agent_state.register(Arc::new(lithe_proxy::proxy::agent::WriteFileTool::new(
+        tmp.path().to_path_buf(),
+    )));
+
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "m".to_string(),
+        5,
+    );
+
+    let mut messages = vec![json!({"role": "user", "content": "bump note.txt to v2"})];
+    let answer = agent.run(&mut messages, None).await.unwrap();
+    assert_eq!(answer, "done editing");
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("note.txt")).unwrap(),
+        "v2"
+    );
+}
