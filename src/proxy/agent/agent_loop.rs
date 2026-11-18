@@ -1,0 +1,118 @@
+use super::registry::AgentState;
+use super::tool::{parse_tool_calls, to_openai_tool, tool_result_message};
+use crate::proxy::{complete_chat, AppState, ChatOutcome};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+
+/// Manages the autonomous agent loop (Observe -> Think -> Act -> Observe).
+pub struct AgentLoop {
+    state: Arc<AppState>,
+    agent_state: Arc<AgentState>,
+    model: String,
+    max_iterations: usize,
+}
+
+impl AgentLoop {
+    pub fn new(
+        state: Arc<AppState>,
+        agent_state: Arc<AgentState>,
+        model: String,
+        max_iterations: usize,
+    ) -> Self {
+        Self {
+            state,
+            agent_state,
+            model,
+            max_iterations: if max_iterations == 0 { 10 } else { max_iterations },
+        }
+    }
+
+    /// Run the agent loop with a conversation history (`messages` array), returning the final response text or error.
+    pub async fn run(
+        &self,
+        messages: &mut Vec<Value>,
+        cancel: Option<CancellationToken>,
+    ) -> Result<String, String> {
+        // Build the tools JSON array
+        let tools_json: Vec<Value> = self
+            .agent_state
+            .registry
+.iter()
+            .map(|t| to_openai_tool(t.as_ref()))
+            .collect();
+
+        for _iteration in 0..self.max_iterations {
+            if let Some(ref token) = cancel {
+                if token.is_cancelled() {
+                    return Err("Agent cancelled by user".to_string());
+                }
+            }
+
+            // Construct request body for complete_chat
+            let mut body = json!({
+                "model": self.model,
+                "messages": messages,
+            });
+            if !tools_json.is_empty() {
+                body["tools"] = json!(tools_json);
+            }
+
+            // Think step
+            let outcome = complete_chat(&self.state, body).await;
+            let json_resp = match outcome {
+                ChatOutcome::Json(v) => v,
+                ChatOutcome::Sse(_) => {
+                    return Err("unexpected sse outcome in agent loop".to_string())
+                }
+            };
+
+            let Some(choice) = json_resp.get("choices").and_then(|c| c.get(0)) else {
+                return Err("malformed LLM response: missing choices".to_string());
+            };
+            let Some(msg) = choice.get("message") else {
+                return Err("malformed LLM response: missing message".to_string());
+            };
+
+            // Push assistant message to history
+            messages.push(msg.clone());
+
+            // Check for tool calls
+            let tool_calls = parse_tool_calls(msg);
+            if tool_calls.is_empty() {
+                // No tool calls — agent has finished and returned text content
+                let content = msg
+                    .get("content")
+                    .and_then(|c| c.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                return Ok(content);
+            }
+
+            // Act step: execute each tool call
+            for call in tool_calls {
+                if let Some(ref token) = cancel {
+                    if token.is_cancelled() {
+                        return Err("Agent cancelled by user".to_string());
+                    }
+                }
+
+                let tool_result = match self.agent_state.registry.get(&call.name) {
+                    Some(tool) => match tool.execute(&call.arguments) {
+                        Ok(res) => res,
+                        Err(err) => format!("Error executing tool '{}': {}", call.name, err),
+                    },
+                    None => format!("Error: unknown tool '{}'", call.name),
+                };
+
+                // Push tool result message to history
+                messages.push(tool_result_message(&call.id, &tool_result));
+            }
+        }
+
+        Err(format!(
+            "Agent stopped: reached maximum iterations cap ({})",
+            self.max_iterations
+        ))
+    }
+}

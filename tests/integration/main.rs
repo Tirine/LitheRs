@@ -2909,3 +2909,199 @@ async fn build_state_creates_routable_state() {
         other => panic!("expected Json outcome, got {other:?}"),
     }
 }
+
+/// Mock upstream that returns a `read_file` tool call on the first request,
+/// then a plain completion on later requests — enough to exercise the agent
+/// loop's Think -> Act -> Observe cycle.
+#[derive(Clone)]
+struct ToolCallingUpstream {
+    calls: Arc<AtomicUsize>,
+}
+
+async fn tool_calling_chat(
+    State(mock): State<ToolCallingUpstream>,
+    _body: Json<Value>,
+) -> Response {
+    let n = mock.calls.fetch_add(1, Ordering::SeqCst);
+    if n == 0 {
+        let payload = json!({
+            "id": "cmpl-tool",
+            "object": "chat.completion",
+            "model": "up",
+            "choices": [{"index": 0, "message": {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "id": "call_read_1",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": "{\"path\":\"hello.txt\"}"}
+                }]
+            }, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+        });
+        (StatusCode::OK, Json(payload)).into_response()
+    } else {
+        let payload = json!({
+            "id": "cmpl-final",
+            "object": "chat.completion",
+            "model": "up",
+            "choices": [{"index": 0, "message": {
+                "role": "assistant",
+                "content": "finished reading the file"
+            }, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 4},
+        });
+        (StatusCode::OK, Json(payload)).into_response()
+    }
+}
+
+async fn start_tool_calling_upstream() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(tool_calling_chat))
+        .with_state(ToolCallingUpstream {
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    port
+}
+
+#[tokio::test]
+async fn agent_loop_executes_tools_and_returns_final_answer() {
+    let port = start_tool_calling_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("hello.txt"), "hi from workspace").unwrap();
+
+    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(lithe_proxy::proxy::agent::ReadFileTool::new(
+        tmp.path().to_path_buf(),
+    )));
+
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "m".to_string(),
+        10,
+    );
+
+    let mut messages = vec![json!({"role": "user", "content": "read hello.txt"})];
+    let answer = agent.run(&mut messages, None).await.unwrap();
+    assert_eq!(answer, "finished reading the file");
+
+    // The tool result must have been appended after the assistant's tool call.
+    let roles: Vec<&str> = messages
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert!(roles.contains(&"tool"));
+}
+
+/// Mock upstream that always asks for a tool call, so the agent loop hits
+/// its iteration cap.
+#[derive(Clone)]
+struct NeverFinishingUpstream {
+    calls: Arc<AtomicUsize>,
+}
+
+async fn never_finishing_chat(
+    State(mock): State<NeverFinishingUpstream>,
+    _body: Json<Value>,
+) -> Response {
+    mock.calls.fetch_add(1, Ordering::SeqCst);
+    let payload = json!({
+        "id": "cmpl-loop",
+        "object": "chat.completion",
+        "model": "up",
+        "choices": [{"index": 0, "message": {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{
+                "id": "call_x",
+                "type": "function",
+                "function": {"name": "echo", "arguments": "{\"text\":\"again\"}"}
+            }]
+        }, "finish_reason": "tool_calls"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+    });
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+async fn start_never_finishing_upstream() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(never_finishing_chat))
+        .with_state(NeverFinishingUpstream {
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    port
+}
+
+#[tokio::test]
+async fn agent_loop_stops_at_max_iterations() {
+    let port = start_never_finishing_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(EchoTool));
+
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "m".to_string(),
+        3,
+    );
+
+    let mut messages = vec![json!({"role": "user", "content": "loop forever"})];
+    let result = agent.run(&mut messages, None).await;
+    assert!(result.is_err());
+    assert!(result.unwrap_err().contains("maximum iterations"));
+}
+
+/// Minimal tool for agent-loop tests: echoes its `text` argument.
+struct EchoTool;
+
+impl lithe_proxy::proxy::agent::Tool for EchoTool {
+    fn name(&self) -> &str {
+        "echo"
+    }
+
+    fn description(&self) -> &str {
+        "Echo text back."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({"type": "object", "properties": {"text": {"type": "string"}}})
+    }
+
+    fn execute(&self, args: &Value) -> Result<String, String> {
+        Ok(args["text"].as_str().unwrap_or_default().to_string())
+    }
+}

@@ -1012,12 +1012,12 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
     - [x] 43.2.2 Implement `read_file` tool (path validation, safe read)
     - [x] 43.2.3 Implement `write_file` tool (path validation, atomic write)
     - [x] 43.2.4 Unit tests for tool execution (success/failure cases, path traversal protection)
-- [ ] 43.3 — Implement agent loop
-    - [ ] 43.3.1 Implement `AgentLoop` struct (manages the Observe-Think-Act-Observe cycle)
-    - [ ] 43.3.2 Implement `Think` step (call `complete_chat` with tool definitions)
-    - [ ] 43.3.3 Implement `Act` step (parse tool call, execute tool, return result)
-    - [ ] 43.3.4 Enforce a per-turn max-iteration cap and honor the Stop button to abort the loop
-    - [ ] 43.3.5 Unit tests for the loop logic (mock LLM responses)
+- [x] 43.3 — Implement agent loop
+    - [x] 43.3.1 Implement `AgentLoop` struct (manages the Observe-Think-Act-Observe cycle)
+    - [x] 43.3.2 Implement `Think` step (call `complete_chat` with tool definitions)
+    - [x] 43.3.3 Implement `Act` step (parse tool call, execute tool, return result)
+    - [x] 43.3.4 Enforce a per-turn max-iteration cap and honor the Stop button to abort the loop
+    - [x] 43.3.5 Unit tests for the loop logic (mock LLM responses)
 - [ ] 43.4 — Add "Agent" mode toggle to `lithe-ui`
     - [ ] 43.4.1 Add `AgentMode` enum to `LitheApp`
     - [ ] 43.4.2 Add UI toggle in `lithe-ui` (e.g., checkbox or button)
