@@ -3,6 +3,7 @@ pub mod file_tools;
 pub mod registry;
 pub mod skill;
 pub mod tool;
+pub mod workspace_tree;
 
 pub use {
     agent_loop::AgentLoop,
@@ -10,4 +11,5 @@ pub use {
     registry::{AgentState, ToolRegistry},
     skill::{BasicSkill, Skill, load_skill_from_path, parse_skill_markdown},
     tool::{Tool, ToolCall, parse_tool_calls, to_openai_tool, tool_result_message},
+    workspace_tree::{TreeEntry, read_dir_entries},
 };

@@ -10,7 +10,11 @@ use {
     },
     serde::{Deserialize, Serialize},
     serde_json::json,
-    std::{collections::VecDeque, path::PathBuf, sync::{Arc, Mutex}},
+    std::{
+        collections::{HashSet, VecDeque},
+        path::PathBuf,
+        sync::{Arc, Mutex},
+    },
 };
 
 const DEFAULT_MODEL: &str = "mix (default)";
@@ -150,6 +154,7 @@ struct LitheApp {
     mode:                 Mode,
     agent_state:          Arc<Mutex<AgentState>>,
     skills:               Vec<Arc<dyn Skill>>,
+    expanded_dirs:        HashSet<String>,
     max_agent_iterations: usize,
 }
 
@@ -176,13 +181,14 @@ impl LitheApp {
         if let Ok(entries) = std::fs::read_dir(".agents/skills/") {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_dir() {
-                    let skill_md = path.join("SKILL.md");
-                    if skill_md.exists() {
-                        if let Ok(skill) = lithe_proxy::proxy::agent::load_skill_from_path(&skill_md) {
-                            skills.push(Arc::new(skill) as Arc<dyn Skill>);
-                        }
-                    }
+                if !path.is_dir() {
+                    continue;
+                }
+                let skill_md = path.join("SKILL.md");
+                if skill_md.exists()
+                    && let Ok(skill) = lithe_proxy::proxy::agent::load_skill_from_path(&skill_md)
+                {
+                    skills.push(Arc::new(skill) as Arc<dyn Skill>);
                 }
             }
         }
@@ -202,7 +208,43 @@ impl LitheApp {
             mode: Mode::Chat,
             agent_state: Arc::new(Mutex::new(agent_state)),
             skills,
+            expanded_dirs: HashSet::new(),
             max_agent_iterations,
+        }
+    }
+
+    /// Render the workspace file tree lazily: only directories in
+    /// `expanded_dirs` are read and listed; all others are collapsed. Each
+    /// expansion reads that directory on demand (no preload).
+    fn show_tree(&mut self, ui: &mut egui::Ui, root: &std::path::Path, rel: &str) {
+        let Ok(entries) = lithe_proxy::proxy::agent::read_dir_entries(root, rel) else {
+            return;
+        };
+        for entry in entries {
+            let key = entry.rel_path.to_string_lossy().into_owned();
+            if entry.is_dir {
+                let open = self.expanded_dirs.contains(&key);
+                let label = if open { "▼" } else { "▶" };
+                ui.horizontal(|ui| {
+                    if ui.small_button(label).clicked() {
+                        if open {
+                            self.expanded_dirs.remove(&key);
+                        } else {
+                            self.expanded_dirs.insert(key.clone());
+                        }
+                    }
+                    ui.label(format!("📁 {}", entry.name));
+                });
+                if open {
+                    ui.indent(&key, |ui| {
+                        self.show_tree(ui, root, &key);
+                    });
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    ui.weak(format!("• {}", entry.name));
+                });
+            }
         }
     }
 
@@ -260,7 +302,7 @@ impl LitheApp {
                 } else {
                     self.model.clone()
                 };
-                                self.session.run_agent_on(
+                self.session.run_agent_on(
                     &self.runtime.handle().clone(),
                     Arc::new(self.agent_state.lock().unwrap().clone()),
                     messages,
@@ -367,13 +409,26 @@ impl eframe::App for LitheApp {
             self.finish_turn();
         }
 
+        egui::SidePanel::left("workspace_panel").show(ctx, |ui| {
+            ui.heading("Workspace");
+            ui.separator();
+            let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
+            ui.label(format!("Root: {:?}", workspace_root));
+            ui.separator();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                self.show_tree(ui, &workspace_root, "");
+            });
+        });
+
         egui::SidePanel::left("skills_panel").show(ctx, |ui| {
             ui.heading("Skills");
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let mut agent_state = self.agent_state.lock().unwrap();
                 for skill in &self.skills {
-                    let mut active = agent_state.active_skills().contains(&skill.name().to_string());
+                    let mut active = agent_state
+                        .active_skills()
+                        .contains(&skill.name().to_string());
                     if ui.checkbox(&mut active, skill.name()).changed() {
                         if active {
                             agent_state.activate_skill(skill.name());

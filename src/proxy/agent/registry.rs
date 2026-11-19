@@ -57,10 +57,10 @@ impl AgentState {
     pub fn active_instructions(&self, skills: &[Arc<dyn Skill>]) -> String {
         let mut parts = Vec::new();
         for skill in skills {
-            if self.active_skills.contains(&skill.name().to_string()) {
-                if let Some(instr) = skill.instructions() {
-                    parts.push(format!("[{}] {}", skill.name(), instr));
-                }
+            if self.active_skills.contains(&skill.name().to_string())
+                && let Some(instr) = skill.instructions()
+            {
+                parts.push(format!("[{}] {}", skill.name(), instr));
             }
         }
         parts.join("\n\n")

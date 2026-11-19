@@ -13,14 +13,10 @@ pub trait Skill: Send + Sync {
     fn description(&self) -> &str;
 
     /// Optional instructions or system prompt fragment injected when active.
-    fn instructions(&self) -> Option<&str> {
-        None
-    }
+    fn instructions(&self) -> Option<&str> { None }
 
     /// Optional associated tool provided by this skill.
-    fn tool(&self) -> Option<Arc<dyn Tool>> {
-        None
-    }
+    fn tool(&self) -> Option<Arc<dyn Tool>> { None }
 }
 
 /// Simple skill implementation wrapping metadata and instructions/tool.
@@ -107,21 +103,20 @@ pub fn load_skill_from_path(path: &Path) -> Result<BasicSkill, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("failed to read skill file {:?}: {}", path, e))?;
     let (name, description, instructions) = parse_skill_markdown(&text)?;
-    Ok(BasicSkill::new(
-        name,
-        description,
-        Some(instructions),
-        None,
-    ))
+    Ok(BasicSkill::new(name, description, Some(instructions), None))
 }
 
 #[cfg(test)]
 mod tests {
-    use {super::*, serde_json::{Value, json}};
+    use {
+        super::*,
+        serde_json::{Value, json},
+    };
 
     #[test]
     fn parse_valid_skill_markdown() {
-        let md = "---\nname: \"rust-helper\"\ndescription: \"Helps write Rust code\"\n---\nAlways use fixed-size arrays.";
+        let md = "---\nname: \"rust-helper\"\ndescription: \"Helps write Rust code\"\n---\nAlways \
+                  use fixed-size arrays.";
         let (name, desc, body) = parse_skill_markdown(md).unwrap();
         assert_eq!(name, "rust-helper");
         assert_eq!(desc, "Helps write Rust code");
@@ -137,8 +132,11 @@ mod tests {
     struct DummyTool;
     impl Tool for DummyTool {
         fn name(&self) -> &str { "dummy" }
+
         fn description(&self) -> &str { "Dummy tool" }
+
         fn parameters_schema(&self) -> Value { json!({}) }
+
         fn execute(&self, _args: &Value) -> Result<String, String> { Ok("ok".into()) }
     }
 
