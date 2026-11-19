@@ -105,6 +105,14 @@ impl AgentLoop {
             .map(|t| to_openai_tool(t.as_ref()))
             .collect();
 
+        // Resolve per-skill overrides (model/temperature/max_tokens) for the
+        // currently active skills, keyed by name in config.
+        let overrides = {
+            let config = self.state.config.read().unwrap();
+            let active: Vec<String> = self.agent_state.active_skills().to_vec();
+            super::skill::resolve_skill_overrides(&active, &config.skill_overrides)
+        };
+
         // Prepend active-skill instructions as a system message once per run.
         let skill_instructions = self.agent_state.active_instructions();
         if !skill_instructions.is_empty()
@@ -126,11 +134,21 @@ impl AgentLoop {
                 return Err(AgentRunError::Other("Agent cancelled by user".to_string()));
             }
 
-            // Construct request body for complete_chat
+            // Construct request body for complete_chat, applying any active
+            // skill overrides.
             let mut body = json!({
                 "model": self.model,
                 "messages": messages,
             });
+            if let Some(model) = &overrides.model {
+                body["model"] = json!(model);
+            }
+            if let Some(temperature) = overrides.temperature {
+                body["temperature"] = json!(temperature);
+            }
+            if let Some(max_tokens) = overrides.max_tokens {
+                body["max_tokens"] = json!(max_tokens);
+            }
             if !tools_json.is_empty() {
                 body["tools"] = json!(tools_json);
             }

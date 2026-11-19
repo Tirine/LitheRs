@@ -1,6 +1,7 @@
 use {
     super::tool::Tool,
-    std::{path::Path, sync::Arc},
+    crate::config::SkillOverride,
+    std::{collections::HashMap, path::Path, sync::Arc},
 };
 
 /// A runtime skill that encapsulates a set of instructions or tools.
@@ -99,6 +100,32 @@ pub fn parse_skill_markdown(content: &str) -> Result<(String, String, String), S
     Ok((name, description, body))
 }
 
+/// Merge per-skill overrides for a set of active skills (in activation
+/// order) into a single override set. For each field, the *last* active skill
+/// that sets it wins, so a later-activated skill can override an earlier one.
+/// Skills with no configured override contribute nothing.
+pub fn resolve_skill_overrides(
+    active_skills: &[String],
+    overrides: &HashMap<String, SkillOverride>,
+) -> SkillOverride {
+    let mut merged = SkillOverride::default();
+    for name in active_skills {
+        let Some(spec) = overrides.get(name) else {
+            continue;
+        };
+        if spec.model.is_some() {
+            merged.model = spec.model.clone();
+        }
+        if spec.temperature.is_some() {
+            merged.temperature = spec.temperature;
+        }
+        if spec.max_tokens.is_some() {
+            merged.max_tokens = spec.max_tokens;
+        }
+    }
+    merged
+}
+
 /// Load a skill from a `SKILL.md` file path.
 pub fn load_skill_from_path(path: &Path) -> Result<BasicSkill, String> {
     let text = std::fs::read_to_string(path)
@@ -149,5 +176,58 @@ mod tests {
         assert_eq!(skill.description(), "desc");
         assert_eq!(skill.instructions(), Some("instr"));
         assert!(skill.tool().is_some());
+    }
+
+    fn override_map() -> HashMap<String, SkillOverride> {
+        let mut map = HashMap::new();
+        map.insert(
+            "a".to_string(),
+            SkillOverride {
+                model:       Some("model-a".to_string()),
+                temperature: Some(0.2),
+                max_tokens:  Some(100),
+            },
+        );
+        map.insert(
+            "b".to_string(),
+            SkillOverride {
+                model:       Some("model-b".to_string()),
+                temperature: None,
+                max_tokens:  Some(200),
+            },
+        );
+        map
+    }
+
+    #[test]
+    fn resolve_empty_when_no_active_skills() {
+        assert_eq!(
+            resolve_skill_overrides(&[], &override_map()),
+            SkillOverride::default()
+        );
+    }
+
+    #[test]
+    fn resolve_applies_override_for_active_skill() {
+        let merged = resolve_skill_overrides(&["a".to_string()], &override_map());
+        assert_eq!(merged.model.as_deref(), Some("model-a"));
+        assert_eq!(merged.temperature, Some(0.2));
+        assert_eq!(merged.max_tokens, Some(100));
+    }
+
+    #[test]
+    fn resolve_ignores_inactive_and_unknown_skills() {
+        let merged = resolve_skill_overrides(&["nope".to_string()], &override_map());
+        assert_eq!(merged, SkillOverride::default());
+    }
+
+    #[test]
+    fn resolve_last_active_skill_wins_per_field() {
+        // a sets model/temperature/max_tokens; b sets model/max_tokens.
+        // With [a, b], b's model and max_tokens win, a's temperature stays.
+        let merged = resolve_skill_overrides(&["a".to_string(), "b".to_string()], &override_map());
+        assert_eq!(merged.model.as_deref(), Some("model-b"));
+        assert_eq!(merged.temperature, Some(0.2));
+        assert_eq!(merged.max_tokens, Some(200));
     }
 }

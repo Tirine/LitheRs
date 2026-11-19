@@ -125,11 +125,33 @@ pub struct Config {
     /// "Show more" button is clicked. Default 10.
     #[serde(default = "default_session_list_page_size")]
     pub session_list_page_size:       usize,
+    /// Per-skill request overrides applied by the agent loop while the named
+    /// skill is active, keyed by skill name.
+    #[serde(default)]
+    pub skill_overrides:              HashMap<String, SkillOverride>,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
     #[serde(flatten)]
     pub extra:                        HashMap<String, serde_json::Value>,
+}
+
+/// Per-skill overrides applied to agent-loop request bodies while the skill
+/// is active. Any field set here supersedes the loop's defaults for that
+/// request. `max_tokens` caps the *per-request* output token count; it does
+/// not grant extra budget against the proxy's TPM limiter, which still
+/// governs aggregate usage across requests.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct SkillOverride {
+    /// Override the model used for this skill's requests.
+    #[serde(default)]
+    pub model:       Option<String>,
+    /// Override the sampling temperature (0.0–2.0).
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    /// Override the per-request max output tokens.
+    #[serde(default)]
+    pub max_tokens:  Option<u64>,
 }
 
 /// One upstream endpoint (provider) and the models it serves.

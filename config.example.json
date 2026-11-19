@@ -63,6 +63,17 @@
   // A turn ends when the model stops requesting tool calls or this cap is
   // reached. Default 10.
   "max_agent_iterations": 10,
+  // Per-skill request overrides applied by the agent loop (agent mode)
+  // while the named skill is active. Any field set here supersedes the loop's
+  // default for that request. `max_tokens` caps the per-request output token
+  // count; it does not grant extra budget against the proxy's TPM limiter.
+  "skill_overrides": {
+    "example-skill": {
+      "model": "any",
+      "temperature": 0.2,
+      "max_tokens": 4000
+    }
+  },
   // Shared provider quotas: models with `quota_group` set to one of these keys
   // draw from the same windows across deployments, so e.g. several models
   // behind one provider API key collectively respect the provider's real
