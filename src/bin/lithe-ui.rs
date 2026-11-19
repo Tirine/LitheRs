@@ -1556,14 +1556,15 @@ impl LitheApp {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
-        // Top toolbar.
+        // Top toolbar. Panel-visibility selectors come first so they stay
+        // reachable in narrow/portrait windows where the toolbar overflows.
         ui.horizontal(|ui| {
-            ui.heading("Lithe UI");
-            ui.separator();
             ui.checkbox(&mut self.panel_visibility.sessions, "Sessions");
             ui.checkbox(&mut self.panel_visibility.workspace, "Workspace");
             ui.checkbox(&mut self.panel_visibility.skills, "Skills");
             ui.checkbox(&mut self.panel_visibility.automations, "Automations");
+            ui.separator();
+            ui.heading("Lithe UI");
             ui.separator();
             ui.label("Model:");
             egui::ComboBox::from_id_salt("model_picker")

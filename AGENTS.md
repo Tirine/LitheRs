@@ -1,5 +1,6 @@
 # AGENTS.md — agent operating contract
 
+Use the base agent file `.github/agents/rust-helper.agent.md`
 This file defines how the coding agent behaves in this repository. It distills
 the skills in `.agents/skills/` into a compact operating contract; read the
 skill files for the full detail. When a skill and this file conflict, the
