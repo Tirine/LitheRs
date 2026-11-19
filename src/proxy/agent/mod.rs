@@ -1,4 +1,5 @@
 pub mod agent_loop;
+pub mod events;
 pub mod file_tools;
 pub mod form;
 pub mod mcp;
@@ -10,6 +11,7 @@ pub mod workspace_tree;
 
 pub use {
     agent_loop::AgentLoop,
+    events::AgentEvent,
     file_tools::{ReadFileTool, WriteFileTool},
     form::{FieldKind, FormField, FormModel},
     mcp::{McpClient, McpTool, McpToolSpec},

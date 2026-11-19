@@ -73,11 +73,29 @@ impl ChatSession {
         model: String,
         max_iterations: usize,
     ) -> tokio::task::AbortHandle {
+        self.run_agent_on_with_events(rt, agent_state, messages, model, max_iterations, None)
+    }
+
+    /// Like [`run_agent_on`](Self::run_agent_on) but attaches an event channel
+    /// so structured agent events (tool calls, finish, cap, error) can be
+    /// observed by a UI inspector.
+    pub fn run_agent_on_with_events(
+        &self,
+        rt: &tokio::runtime::Handle,
+        agent_state: Arc<AgentState>,
+        messages: Vec<Value>,
+        model: String,
+        max_iterations: usize,
+        events: Option<tokio::sync::mpsc::UnboundedSender<super::agent::AgentEvent>>,
+    ) -> tokio::task::AbortHandle {
         let state = self.state.clone();
         let tx = self.tx.clone();
         rt.spawn(async move {
             let mut messages = messages;
-            let agent = AgentLoop::new(state, agent_state, model, max_iterations);
+            let mut agent = AgentLoop::new(state, agent_state, model, max_iterations);
+            if let Some(events) = events {
+                agent = agent.with_events(events);
+            }
             let outcome = match agent.run(&mut messages, None).await {
                 Ok(answer) => {
                     serde_json::json!({

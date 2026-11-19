@@ -3014,6 +3014,76 @@ async fn agent_loop_executes_tools_and_returns_final_answer() {
     assert!(roles.contains(&"tool"));
 }
 
+#[tokio::test]
+async fn agent_loop_emits_structured_events() {
+    let port = start_tool_calling_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("hello.txt"), "hi from workspace").unwrap();
+
+    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(lithe_proxy::proxy::agent::ReadFileTool::new(
+        tmp.path().to_path_buf(),
+    )));
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "m".to_string(),
+        10,
+    )
+    .with_events(tx);
+
+    let mut messages = vec![json!({"role": "user", "content": "read hello.txt"})];
+    let answer = agent.run(&mut messages, None).await.unwrap();
+    assert_eq!(answer, "finished reading the file");
+
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    assert!(
+        events.iter().any(|ev| {
+            matches!(
+                ev,
+                lithe_proxy::proxy::agent::AgentEvent::ToolCallStarted { name, .. }
+                    if name == "read_file"
+            )
+        }),
+        "expected ToolCallStarted for read_file, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|ev| {
+            matches!(
+                ev,
+                lithe_proxy::proxy::agent::AgentEvent::ToolCallFinished { name, .. }
+                    if name == "read_file"
+            )
+        }),
+        "expected ToolCallFinished for read_file, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|ev| {
+            matches!(
+                ev,
+                lithe_proxy::proxy::agent::AgentEvent::AgentFinished { .. }
+            )
+        }),
+        "expected AgentFinished, got {events:?}"
+    );
+}
+
 /// Mock upstream that always asks for a tool call, so the agent loop hits
 /// its iteration cap.
 #[derive(Clone)]
