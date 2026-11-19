@@ -35,6 +35,20 @@ const DEFAULT_MODEL: &str = "mix (default)";
 const HISTORY_FILE: &str = ".lithe_ui_history.json";
 const SESSION_DIR: &str = ".lithe_sessions";
 
+/// Upper bound on global search results shown at once.
+const MAX_GLOBAL_SEARCH_HITS: usize = 50;
+/// Upper bound on the in-memory agent-event ring buffer.
+const MAX_EVENT_LOG_LEN: usize = 500;
+/// Vertical space reserved below the message list (input area + footer).
+const MESSAGE_LIST_BOTTOM_RESERVE: f32 = 70.0;
+/// Height of the file editor scroll area.
+const FILE_EDITOR_HEIGHT: f32 = 160.0;
+
+/// Background for non-current search matches.
+const SEARCH_MATCH_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(110, 95, 60);
+/// Background for the active search match.
+const SEARCH_CURRENT_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(190, 150, 40);
+
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -178,6 +192,26 @@ enum Mode {
     Agent,
 }
 
+/// How the most recent agent run ended, parsed from the `_lithe_agent` meta
+/// field. Drives the Continue / Try again buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgentOutcome {
+    /// Hit the iteration cap; the run can continue from preserved history.
+    Cap,
+    /// Ended in a genuine error; the last turn can be retried.
+    Error,
+}
+
+impl AgentOutcome {
+    fn from_meta(value: &str) -> Option<Self> {
+        match value {
+            "cap" => Some(Self::Cap),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
 struct LitheApp {
     state:                  lithe_proxy::proxy::SharedState,
     session:                ChatSession,
@@ -215,18 +249,18 @@ struct LitheApp {
     config_path:            PathBuf,
     /// Result of the most recent UI-triggered config reload.
     reload_status:          String,
-    /// Outcome of the most recent agent run ("ok" | "cap" | "error"), from
-    /// the `_lithe_agent` meta field. Drives Continue / Try again buttons.
-    last_agent_outcome:     Option<String>,
+    /// Outcome of the most recent agent run (`cap` | `error`), from the
+    /// `_lithe_agent` meta field. Drives Continue / Try again buttons.
+    last_agent_outcome:     Option<AgentOutcome>,
     /// Preserved agent message history (assistant + tool results) from the
     /// most recent run, used to resume after the iteration cap.
     last_agent_history:     Option<Vec<serde_json::Value>>,
     /// Which left side panels are shown (session-scoped).
     panel_visibility:       lithe_proxy::proxy::panels::PanelVisibility,
     /// Pending sends received from the background scheduler.
-    pending_fire:           VecDeque<lithe_proxy::proxy::scheduler::PendingSend>,
+    pending_due:            VecDeque<lithe_proxy::proxy::scheduler::PendingSend>,
     /// Receiver for due pending sends.
-    pending_send_rx:
+    pending_rx:
         Option<tokio::sync::mpsc::UnboundedReceiver<lithe_proxy::proxy::scheduler::PendingSend>>,
     /// Delay amount for "Send later" quick scheduling.
     send_later_delay:       u64,
@@ -237,7 +271,7 @@ struct LitheApp {
     /// Whether the schedule form is shown.
     show_schedule_form:     bool,
     /// Cached pending sends for the Pending list.
-    pending_sends:          Vec<lithe_proxy::proxy::scheduler::PendingSend>,
+    pending_list:           Vec<lithe_proxy::proxy::scheduler::PendingSend>,
     /// Last time the pending list was reloaded from disk.
     last_pending_refresh:   std::time::Instant,
     /// Automations received from the background scheduler.
@@ -409,13 +443,13 @@ impl LitheApp {
             last_agent_outcome: None,
             last_agent_history: None,
             panel_visibility: lithe_proxy::proxy::panels::PanelVisibility::default(),
-            pending_fire: VecDeque::new(),
-            pending_send_rx: None,
+            pending_due: VecDeque::new(),
+            pending_rx: None,
             send_later_delay: 1,
             send_later_unit: lithe_proxy::proxy::delay::DelayUnit::Minutes,
             send_later_datetime: String::new(),
             show_schedule_form: false,
-            pending_sends: Vec::new(),
+            pending_list: Vec::new(),
             last_pending_refresh: std::time::Instant::now(),
             automation_fire: VecDeque::new(),
             automation_rx: None,
@@ -434,7 +468,7 @@ impl LitheApp {
         // Spawn background scheduler ticker.
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let session_dir = PathBuf::from(SESSION_DIR);
-        app.pending_send_rx = Some(rx);
+        app.pending_rx = Some(rx);
         let (auto_tx, auto_rx) = tokio::sync::mpsc::unbounded_channel();
         app.automation_rx = Some(auto_rx);
         let runtime_handle = app.runtime.handle().clone();
@@ -450,7 +484,10 @@ impl LitheApp {
                     for item in due {
                         let _ = tx.send(item);
                     }
-                    let _ = lithe_proxy::proxy::scheduler::save_pending(&path, &rest);
+                    log_io_error(
+                        "save_pending",
+                        lithe_proxy::proxy::scheduler::save_pending(&path, &rest),
+                    );
                 }
 
                 // Automations: advance, persist the mutated state, and ship due
@@ -462,8 +499,10 @@ impl LitheApp {
                     for run in due_runs {
                         let _ = auto_tx.send(run);
                     }
-                    let _ =
-                        lithe_proxy::proxy::automation::save_automations(&auto_path, &automations);
+                    log_io_error(
+                        "save_automations",
+                        lithe_proxy::proxy::automation::save_automations(&auto_path, &automations),
+                    );
                 }
             }
         });
@@ -658,7 +697,7 @@ impl LitheApp {
             return;
         }
         // Prioritize pending sends over user queue.
-        if let Some(send) = self.pending_fire.pop_front() {
+        if let Some(send) = self.pending_due.pop_front() {
             self.fire_pending_send(send);
             return;
         }
@@ -719,9 +758,9 @@ impl LitheApp {
     }
 
     /// Reload the pending-send list from disk.
-    fn refresh_pending_sends(&mut self) {
+    fn refresh_pending_list(&mut self) {
         let path = lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(SESSION_DIR));
-        self.pending_sends = lithe_proxy::proxy::scheduler::load_pending(&path);
+        self.pending_list = lithe_proxy::proxy::scheduler::load_pending(&path);
     }
 
     /// Cancel a pending send by id and persist.
@@ -729,9 +768,12 @@ impl LitheApp {
         let path = lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(SESSION_DIR));
         let mut pending = lithe_proxy::proxy::scheduler::load_pending(&path);
         if lithe_proxy::proxy::scheduler::cancel_pending(&mut pending, id) {
-            let _ = lithe_proxy::proxy::scheduler::save_pending(&path, &pending);
+            log_io_error(
+                "save_pending",
+                lithe_proxy::proxy::scheduler::save_pending(&path, &pending),
+            );
         }
-        self.refresh_pending_sends();
+        self.refresh_pending_list();
     }
 
     /// Reload automations from disk.
@@ -754,7 +796,10 @@ impl LitheApp {
     fn save_automations_now(&mut self) {
         let path =
             lithe_proxy::proxy::automation::automations_path(std::path::Path::new(SESSION_DIR));
-        let _ = lithe_proxy::proxy::automation::save_automations(&path, &self.automations);
+        log_io_error(
+            "save_automations",
+            lithe_proxy::proxy::automation::save_automations(&path, &self.automations),
+        );
     }
 
     /// Delete an automation by id and persist.
@@ -934,7 +979,7 @@ impl LitheApp {
                 .unwrap_or(0)
                 .min(self.search_results.len() - 1);
             self.current_match = Some(idx);
-            self.need_scroll_to = Some(self.search_results[idx]);
+            self.reveal_message(self.search_results[idx]);
         }
     }
 
@@ -943,6 +988,15 @@ impl LitheApp {
         self.search_results.clear();
         self.current_match = None;
         self.need_scroll_to = None;
+    }
+
+    /// Ensure `index` is inside the visible message window, then scroll to it.
+    fn reveal_message(&mut self, index: usize) {
+        let needed = self.messages.len().min(self.visible_messages);
+        if index >= needed {
+            self.visible = index + 1;
+        }
+        self.need_scroll_to = Some(index);
     }
 
     /// Move the current match by `delta` (+1/-1), wrapping around.
@@ -954,7 +1008,7 @@ impl LitheApp {
         let cur = self.current_match.unwrap_or(0) as isize;
         let next = (cur + delta).rem_euclid(len) as usize;
         self.current_match = Some(next);
-        self.need_scroll_to = Some(self.search_results[next]);
+        self.reveal_message(self.search_results[next]);
     }
 
     /// Recompute global (cross-session) search results on demand.
@@ -978,7 +1032,7 @@ impl LitheApp {
             &sessions,
             &self.global_search_query,
             self.global_search_regex,
-            50,
+            MAX_GLOBAL_SEARCH_HITS,
         );
     }
 
@@ -987,12 +1041,14 @@ impl LitheApp {
         if self.current_session_id.as_deref() != Some(&hit.session_id) {
             self.switch_session(&hit.session_id);
         }
-        // Ensure the target message is within the visible window.
-        let needed = self.messages.len().min(self.visible_messages);
-        if hit.message_index >= needed {
-            self.visible = hit.message_index + 1;
-        }
-        self.need_scroll_to = Some(hit.message_index);
+        self.reveal_message(hit.message_index);
+    }
+}
+
+/// Log a failed persistence write instead of silently ignoring it.
+fn log_io_error(action: &str, result: std::io::Result<()>) {
+    if let Err(e) = result {
+        tracing::warn!(action, error = %e, "persist failed");
     }
 }
 
@@ -1012,9 +1068,9 @@ fn render_search_highlighted(
     is_current: bool,
 ) {
     let bg = if is_current {
-        egui::Color32::from_rgb(190, 150, 40)
+        SEARCH_CURRENT_BACKGROUND
     } else {
-        egui::Color32::from_rgb(110, 95, 60)
+        SEARCH_MATCH_BACKGROUND
     };
     ui.horizontal_wrapped(|ui| {
         let mut cursor = 0;
@@ -1056,7 +1112,7 @@ impl eframe::App for LitheApp {
                 // the preserved message history for Continue / Try again.
                 if let Some(meta) = val.get("_lithe_agent") {
                     if let Some(outcome) = meta.get("outcome").and_then(|o| o.as_str()) {
-                        self.last_agent_outcome = Some(outcome.to_string());
+                        self.last_agent_outcome = AgentOutcome::from_meta(outcome);
                     }
                     if let Some(msgs) = meta.get("messages").and_then(|m| m.as_array()) {
                         self.last_agent_history = Some(msgs.clone());
@@ -1092,19 +1148,19 @@ impl eframe::App for LitheApp {
         if let Some(rx) = &mut self.agent_events_rx {
             while let Ok(ev) = rx.try_recv() {
                 self.agent_events.push_back(ev);
-                if self.agent_events.len() > 500 {
+                if self.agent_events.len() > MAX_EVENT_LOG_LEN {
                     self.agent_events.pop_front();
                 }
             }
         }
 
         // Drain due pending sends from the background scheduler.
-        if let Some(rx) = &mut self.pending_send_rx {
+        if let Some(rx) = &mut self.pending_rx {
             while let Ok(send) = rx.try_recv() {
-                self.pending_fire.push_back(send);
+                self.pending_due.push_back(send);
             }
         }
-        if !self.pending_fire.is_empty() && !self.loading {
+        if !self.pending_due.is_empty() && !self.loading {
             self.drain_queue();
         }
 
@@ -1122,7 +1178,7 @@ impl eframe::App for LitheApp {
 
         // Refresh the pending-send list at most once per second.
         if self.last_pending_refresh.elapsed() >= std::time::Duration::from_secs(1) {
-            self.refresh_pending_sends();
+            self.refresh_pending_list();
             self.refresh_automations();
             self.last_pending_refresh = std::time::Instant::now();
         }
@@ -1414,8 +1470,8 @@ impl eframe::App for LitheApp {
                     if !draft.target_new {
                         ui.horizontal(|ui| {
                             ui.label("Target conversation:");
-                            let ids: Vec<String> =
-                                self.store.list().into_iter().map(|m| m.id).collect();
+                            let metas = self.store.list();
+                            let ids: Vec<String> = metas.iter().map(|m| m.id.clone()).collect();
                             let current = draft.target_session_id.clone().unwrap_or_default();
                             egui::ComboBox::from_id_salt("automation_target_session")
                                 .selected_text(if current.is_empty() {
@@ -1430,12 +1486,10 @@ impl eframe::App for LitheApp {
                                         "(oldest)",
                                     );
                                     for id in ids {
-                                        let label = self
-                                            .store
-                                            .list()
-                                            .into_iter()
+                                        let label = metas
+                                            .iter()
                                             .find(|m| m.id == id)
-                                            .map(|m| m.title)
+                                            .map(|m| m.title.clone())
                                             .unwrap_or_default();
                                         ui.selectable_value(
                                             &mut draft.target_session_id,
@@ -1579,7 +1633,7 @@ impl eframe::App for LitheApp {
                     } else {
                         "chat"
                     };
-                    let _ = ui_state::save_mode(&path, mode_name);
+                    log_io_error("save_mode", ui_state::save_mode(&path, mode_name));
                 }
                 if self.loading {
                     ui.separator();
@@ -1668,7 +1722,7 @@ impl eframe::App for LitheApp {
             let search_active =
                 !self.search_query.trim().is_empty() && !self.search_results.is_empty();
             egui::ScrollArea::vertical()
-                .max_height(ui.available_height() - 70.0)
+                .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     if self.messages.len() > self.visible {
@@ -1799,9 +1853,8 @@ impl eframe::App for LitheApp {
             // Agent run control: Continue after iteration cap, Try again after
             // error. Shown only when no run is active.
             if !self.loading {
-                let outcome = self.last_agent_outcome.clone();
-                match outcome.as_deref() {
-                    Some("cap") => {
+                match self.last_agent_outcome {
+                    Some(AgentOutcome::Cap) => {
                         ui.horizontal(|ui| {
                             ui.label("Agent hit its iteration cap.");
                             if ui.button("Continue").clicked() {
@@ -1809,7 +1862,7 @@ impl eframe::App for LitheApp {
                             }
                         });
                     },
-                    Some("error") => {
+                    Some(AgentOutcome::Error) => {
                         ui.horizontal(|ui| {
                             ui.label("Agent run errored.");
                             if ui.button("Try again").clicked() {
@@ -1817,18 +1870,18 @@ impl eframe::App for LitheApp {
                             }
                         });
                     },
-                    _ => {},
+                    None => {},
                 }
             }
 
             // Pending sends (send-later) overview.
-            if !self.pending_sends.is_empty() {
+            if !self.pending_list.is_empty() {
                 ui.collapsing(
-                    format!("Pending sends ({})", self.pending_sends.len()),
+                    format!("Pending sends ({})", self.pending_list.len()),
                     |ui| {
                         let due = lithe_proxy::proxy::scheduler::now_secs();
                         let mut to_cancel: Option<String> = None;
-                        for send in self.pending_sends.clone() {
+                        for send in self.pending_list.clone() {
                             ui.horizontal(|ui| {
                                 ui.label(lithe_proxy::proxy::scheduler::format_utc(
                                     send.due_at_secs,
@@ -1886,7 +1939,7 @@ impl eframe::App for LitheApp {
                 });
                 let mut content = std::mem::take(&mut self.edited_content);
                 egui::ScrollArea::vertical()
-                    .max_height(160.0)
+                    .max_height(FILE_EDITOR_HEIGHT)
                     .show(ui, |ui| {
                         ui.add(
                             egui::TextEdit::multiline(&mut content)
