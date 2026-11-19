@@ -178,4 +178,17 @@ mod tests {
         assert!(res.is_ok());
         assert!(tmp.path().join("deep/nested/dir/file.rs").exists());
     }
+
+    #[test]
+    fn write_file_rejects_unsafe_paths() {
+        let tmp = TempDir::new().unwrap();
+        let writer = WriteFileTool::new(tmp.path().to_path_buf());
+
+        let res = writer.execute(&json!({
+            "path": "../../outside.txt",
+            "content": "nope"
+        }));
+        assert!(res.is_err());
+        assert!(!tmp.path().join("outside.txt").exists());
+    }
 }

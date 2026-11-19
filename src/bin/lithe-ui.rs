@@ -190,7 +190,9 @@ impl LitheApp {
                 if skill_md.exists()
                     && let Ok(skill) = lithe_proxy::proxy::agent::load_skill_from_path(&skill_md)
                 {
-                    skills.push(Arc::new(skill) as Arc<dyn Skill>);
+                    let skill = Arc::new(skill) as Arc<dyn Skill>;
+                    agent_state.register_skill(skill.clone());
+                    skills.push(skill);
                 }
             }
         }
