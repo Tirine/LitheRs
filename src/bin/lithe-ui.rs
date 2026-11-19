@@ -19,6 +19,7 @@ use {
             markdown,
             panels,
             session_store::{SessionMessage, SessionStore},
+            ui_state,
         },
     },
     serde::{Deserialize, Serialize},
@@ -286,6 +287,14 @@ impl LitheApp {
             }
         }
 
+        // Restore the persisted Chat/Agent mode (falls back to Chat).
+        let mode = match ui_state::load_mode(&ui_state::ui_state_path(std::path::Path::new(
+            SESSION_DIR,
+        ))) {
+            Some(m) if m == "agent" => Mode::Agent,
+            _ => Mode::Chat,
+        };
+
         Self {
             state: boot.state.clone(),
             session: ChatSession::new(boot.state.0.clone()),
@@ -298,7 +307,7 @@ impl LitheApp {
             queue: VecDeque::new(),
             visible,
             active_abort: None,
-            mode: Mode::Chat,
+            mode,
             agent_state: Arc::new(Mutex::new(agent_state)),
             skills,
             expanded_dirs: HashSet::new(),
@@ -851,6 +860,7 @@ impl eframe::App for LitheApp {
                     });
                 ui.separator();
                 ui.label("Mode:");
+                let mode_before = self.mode;
                 egui::ComboBox::from_id_salt("mode_picker")
                     .selected_text(match self.mode {
                         Mode::Chat => "Chat",
@@ -860,6 +870,15 @@ impl eframe::App for LitheApp {
                         ui.selectable_value(&mut self.mode, Mode::Chat, "Chat");
                         ui.selectable_value(&mut self.mode, Mode::Agent, "Agent");
                     });
+                if self.mode != mode_before {
+                    let path = ui_state::ui_state_path(std::path::Path::new(SESSION_DIR));
+                    let mode_name = if self.mode == Mode::Agent {
+                        "agent"
+                    } else {
+                        "chat"
+                    };
+                    let _ = ui_state::save_mode(&path, mode_name);
+                }
                 if self.loading {
                     ui.separator();
                     if ui.button("Stop").clicked() {

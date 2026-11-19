@@ -16,6 +16,7 @@ pub mod session_store;
 pub mod sse;
 pub mod status;
 pub mod tools;
+pub mod ui_state;
 pub mod validate;
 
 pub use admin::{admin_dashboard, admin_signatures, admin_status, healthz, list_models};
