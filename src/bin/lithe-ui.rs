@@ -348,56 +348,9 @@ impl LitheApp {
         let mut models = boot.state.0.router().chat_model_ids();
         models.insert(0, DEFAULT_MODEL.to_string());
 
-        let history_path = PathBuf::from(HISTORY_FILE);
-        let store = SessionStore::new(SESSION_DIR);
-        let metas = store.list();
-        let current_session_id = if metas.is_empty() {
-            // Migrate old single history file if present
-            let old_msgs = load_history(&history_path);
-            let id = store.create("Default Session");
-            if !old_msgs.is_empty() {
-                let session_msgs: Vec<SessionMessage> =
-                    old_msgs.iter().map(SessionMessage::from).collect();
-                store.save(&id, &session_msgs);
-            }
-            Some(id)
-        } else {
-            Some(metas[0].id.clone())
-        };
-
-        let messages = if let Some(id) = &current_session_id {
-            store.load(id).into_iter().map(Message::from).collect()
-        } else {
-            Vec::new()
-        };
-        let visible = messages.len().min(visible_messages);
-
-        let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let mut agent_state = AgentState::new(workspace_root.clone());
-        agent_state.register(Arc::new(ReadFileTool::new(workspace_root.clone())));
-        agent_state.register(Arc::new(WriteFileTool::new(workspace_root.clone())));
-        agent_state.register(Arc::new(ListDirTool::new(workspace_root.clone())));
-        agent_state.register(Arc::new(SearchTool::new(workspace_root.clone())));
-        agent_state.register(Arc::new(RunCommandTool::new(workspace_root)));
-
-        // Load skills from .agents/skills/
-        let mut skills = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(".agents/skills/") {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let skill_md = path.join("SKILL.md");
-                if skill_md.exists()
-                    && let Ok(skill) = lithe_proxy::proxy::agent::load_skill_from_path(&skill_md)
-                {
-                    let skill = Arc::new(skill) as Arc<dyn Skill>;
-                    agent_state.register_skill(skill.clone());
-                    skills.push(skill);
-                }
-            }
-        }
+        let (store, current_session_id, messages, visible) =
+            Self::bootstrap_session_store(&PathBuf::from(HISTORY_FILE), visible_messages);
+        let (agent_state, skills) = Self::setup_agent_state();
 
         // Restore the persisted Chat/Agent mode (falls back to Chat).
         let mode = match ui_state::load_mode(&ui_state::ui_state_path(std::path::Path::new(
@@ -465,13 +418,80 @@ impl LitheApp {
             global_search_hits: Vec::new(),
         };
 
-        // Spawn background scheduler ticker.
+        app.spawn_background_tickers();
+        app
+    }
+
+    /// Load the session store, restoring from the legacy single history file
+    /// on first run. Returns the store, the active session id, its messages,
+    /// and the initial number of visible messages.
+    fn bootstrap_session_store(
+        history_path: &PathBuf,
+        visible_messages: usize,
+    ) -> (SessionStore, Option<String>, Vec<Message>, usize) {
+        let store = SessionStore::new(SESSION_DIR);
+        let metas = store.list();
+        let current_session_id = if metas.is_empty() {
+            let old_msgs = load_history(history_path);
+            let id = store.create("Default Session");
+            if !old_msgs.is_empty() {
+                let session_msgs: Vec<SessionMessage> =
+                    old_msgs.iter().map(SessionMessage::from).collect();
+                store.save(&id, &session_msgs);
+            }
+            Some(id)
+        } else {
+            Some(metas[0].id.clone())
+        };
+
+        let messages = if let Some(id) = &current_session_id {
+            store.load(id).into_iter().map(Message::from).collect()
+        } else {
+            Vec::new()
+        };
+        let visible = messages.len().min(visible_messages);
+        (store, current_session_id, messages, visible)
+    }
+
+    /// Register the built-in tools and load skills from `.agents/skills/`.
+    fn setup_agent_state() -> (AgentState, Vec<Arc<dyn Skill>>) {
+        let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut agent_state = AgentState::new(workspace_root.clone());
+        agent_state.register(Arc::new(ReadFileTool::new(workspace_root.clone())));
+        agent_state.register(Arc::new(WriteFileTool::new(workspace_root.clone())));
+        agent_state.register(Arc::new(ListDirTool::new(workspace_root.clone())));
+        agent_state.register(Arc::new(SearchTool::new(workspace_root.clone())));
+        agent_state.register(Arc::new(RunCommandTool::new(workspace_root)));
+
+        let mut skills = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(".agents/skills/") {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let skill_md = path.join("SKILL.md");
+                if skill_md.exists()
+                    && let Ok(skill) = lithe_proxy::proxy::agent::load_skill_from_path(&skill_md)
+                {
+                    let skill = Arc::new(skill) as Arc<dyn Skill>;
+                    agent_state.register_skill(skill.clone());
+                    skills.push(skill);
+                }
+            }
+        }
+        (agent_state, skills)
+    }
+
+    /// Spawn a 1s background ticker that ships due pending sends and
+    /// automations to the UI over unbounded channels.
+    fn spawn_background_tickers(&mut self) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let session_dir = PathBuf::from(SESSION_DIR);
-        app.pending_rx = Some(rx);
+        self.pending_rx = Some(rx);
         let (auto_tx, auto_rx) = tokio::sync::mpsc::unbounded_channel();
-        app.automation_rx = Some(auto_rx);
-        let runtime_handle = app.runtime.handle().clone();
+        self.automation_rx = Some(auto_rx);
+        let session_dir = PathBuf::from(SESSION_DIR);
+        let runtime_handle = self.runtime.handle().clone();
         runtime_handle.spawn(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
             loop {
@@ -506,8 +526,6 @@ impl LitheApp {
                 }
             }
         });
-
-        app
     }
 
     /// Render the workspace file tree lazily: only directories in
