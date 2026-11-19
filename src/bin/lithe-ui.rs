@@ -367,13 +367,7 @@ impl LitheApp {
         self.drain_queue();
     }
 
-    fn drain_queue(&mut self) {
-        if self.loading {
-            return;
-        }
-        let Some(prompt) = self.queue.pop_front() else {
-            return;
-        };
+    fn run_turn(&mut self, prompt: String) {
         self.messages.push(Message {
             role:      "user".to_string(),
             content:   prompt.clone(),
@@ -427,6 +421,36 @@ impl LitheApp {
             },
         };
         self.active_abort = Some(abort);
+    }
+
+    /// Re-run the last user turn: drop the trailing assistant response (and
+    /// any system messages after the last user prompt), then resend that
+    /// prompt through the normal submit path.
+    fn retry(&mut self) {
+        if self.loading {
+            return;
+        }
+        let snapshot: Vec<(String, String)> = self
+            .messages
+            .iter()
+            .map(|m| (m.role.clone(), m.content.clone()))
+            .collect();
+        let Some((prefix, prompt)) = lithe_proxy::proxy::retry::retry_target(&snapshot) else {
+            return;
+        };
+        self.messages.truncate(prefix);
+        self.save_history();
+        self.run_turn(prompt);
+    }
+
+    fn drain_queue(&mut self) {
+        if self.loading {
+            return;
+        }
+        let Some(prompt) = self.queue.pop_front() else {
+            return;
+        };
+        self.run_turn(prompt);
     }
 
     fn stop(&mut self) {
@@ -763,6 +787,7 @@ impl eframe::App for LitheApp {
             }
 
             // Message list.
+            let mut retry_requested = false;
             egui::ScrollArea::vertical()
                 .max_height(ui.available_height() - 70.0)
                 .stick_to_bottom(true)
@@ -787,9 +812,24 @@ impl eframe::App for LitheApp {
                         self.visible,
                         self.messages.len(),
                     );
-                    for msg in &self.messages[start..] {
+                    for (i, msg) in self.messages[start..].iter().enumerate() {
+                        let index = start + i;
                         ui.group(|ui| {
-                            ui.strong(&msg.role);
+                            ui.horizontal(|ui| {
+                                ui.strong(&msg.role);
+                                if ui.small_button("Copy").clicked() {
+                                    ui.ctx().copy_text(msg.content.clone());
+                                }
+                                // Retry regenerates the most recent completed
+                                // assistant reply (re-runs its turn).
+                                if !self.loading
+                                    && msg.role == "assistant"
+                                    && index == self.messages.len() - 1
+                                    && ui.small_button("Retry").clicked()
+                                {
+                                    retry_requested = true;
+                                }
+                            });
                             if let Some(reasoning) = &msg.reasoning {
                                 ui.collapsing("Thinking", |ui| {
                                     ui.label(reasoning);
@@ -852,6 +892,10 @@ impl eframe::App for LitheApp {
                         });
                     }
                 });
+
+            if retry_requested {
+                self.retry();
+            }
 
             // File editor (shown when a file is open).
             if self.open_file.is_some() {

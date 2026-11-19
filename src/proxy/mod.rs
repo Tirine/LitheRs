@@ -8,6 +8,7 @@ pub mod limits;
 pub mod markdown;
 pub mod paging;
 pub mod reserve;
+pub mod retry;
 pub mod sample;
 pub mod session_store;
 pub mod sse;
