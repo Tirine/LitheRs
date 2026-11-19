@@ -14,6 +14,7 @@ use {
                 Skill,
                 Tool,
                 WriteFileTool,
+                git_status::{FileStatus, StatusKind, display_kind},
             },
             chat_session::ChatSession,
             markdown,
@@ -48,6 +49,10 @@ const FILE_EDITOR_HEIGHT: f32 = 160.0;
 const SEARCH_MATCH_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(110, 95, 60);
 /// Background for the active search match.
 const SEARCH_CURRENT_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(190, 150, 40);
+
+const GIT_MODIFIED_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 180, 60);
+const GIT_STAGED_COLOR: egui::Color32 = egui::Color32::from_rgb(100, 200, 120);
+const GIT_UNTRACKED_COLOR: egui::Color32 = egui::Color32::from_rgb(150, 150, 160);
 
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
@@ -329,6 +334,8 @@ struct LitheApp {
     skill_override_drafts:  HashMap<String, SkillOverrideDraft>,
     /// Status message from the last skill-override save.
     skill_override_status:  String,
+    /// Git status markers for the workspace tree.
+    git_status:             lithe_proxy::proxy::agent::git_status::GitStatus,
 }
 
 /// Draft for the automation editor; built into an `Automation` on save.
@@ -466,6 +473,7 @@ impl LitheApp {
             global_search_hits: Vec::new(),
             skill_override_drafts,
             skill_override_status: String::new(),
+            git_status: lithe_proxy::proxy::agent::git_status::GitStatus::default(),
         };
 
         app.spawn_background_tickers();
@@ -581,7 +589,13 @@ impl LitheApp {
     /// Render the workspace file tree lazily: only directories in
     /// `expanded_dirs` are read and listed; all others are collapsed. Each
     /// expansion reads that directory on demand (no preload).
-    fn show_tree(&mut self, ui: &mut egui::Ui, root: &std::path::Path, rel: &str) {
+    fn show_tree(
+        &mut self,
+        ui: &mut egui::Ui,
+        root: &std::path::Path,
+        rel: &str,
+        status: &HashMap<PathBuf, FileStatus>,
+    ) {
         let Ok(entries) = lithe_proxy::proxy::agent::read_dir_entries(root, rel) else {
             return;
         };
@@ -598,11 +612,14 @@ impl LitheApp {
                             self.expanded_dirs.insert(key.clone());
                         }
                     }
+                    if let Some(file_status) = status.get(&entry.rel_path).copied() {
+                        self.git_marker(ui, file_status);
+                    }
                     ui.label(format!("📁 {}", entry.name));
                 });
                 if open {
                     ui.indent(&key, |ui| {
-                        self.show_tree(ui, root, &key);
+                        self.show_tree(ui, root, &key, status);
                     });
                 }
             } else {
@@ -623,10 +640,24 @@ impl LitheApp {
                             },
                         }
                     }
+                    if let Some(file_status) = status.get(&entry.rel_path).copied() {
+                        self.git_marker(ui, file_status);
+                    }
                     ui.weak(entry.name.clone());
                 });
             }
         }
+    }
+
+    /// Render the git status marker for a file-tree entry.
+    fn git_marker(&self, ui: &mut egui::Ui, status: FileStatus) {
+        let (glyph, color) = match display_kind(status) {
+            Some(StatusKind::Staged) => ("+", GIT_STAGED_COLOR),
+            Some(StatusKind::Modified) => ("M", GIT_MODIFIED_COLOR),
+            Some(StatusKind::Untracked) => ("?", GIT_UNTRACKED_COLOR),
+            None => return,
+        };
+        ui.colored_label(color, glyph);
     }
 
     fn submit(&mut self) {
@@ -1389,9 +1420,19 @@ impl LitheApp {
         ui.separator();
         let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
         ui.label(format!("Root: {:?}", workspace_root));
+        ui.horizontal(|ui| {
+            if ui.button("Refresh git status").clicked() {
+                self.git_status =
+                    lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
+            }
+            if !self.git_status.is_repo {
+                ui.weak("not a git repository");
+            }
+        });
         ui.separator();
+        let status_map = self.git_status.entries.clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            self.show_tree(ui, &workspace_root, "");
+            self.show_tree(ui, &workspace_root, "", &status_map);
         });
     }
 

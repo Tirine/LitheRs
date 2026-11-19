@@ -3539,6 +3539,39 @@ impl lithe_proxy::proxy::agent::Skill for TestSkill {
     fn instructions(&self) -> Option<&str> { None }
 }
 
+#[test]
+fn worktree_status_reports_staged_modified_and_untracked() {
+    use lithe_proxy::proxy::agent::git_status::worktree_status;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let ok = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(tmp.path())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        // git unavailable in this environment: nothing to assert.
+        return;
+    }
+    std::fs::write(tmp.path().join("a.txt"), "v1").unwrap();
+    std::fs::write(tmp.path().join("b.txt"), "new").unwrap();
+    let staged = std::process::Command::new("git")
+        .arg("-C")
+        .arg(tmp.path())
+        .args(["add", "a.txt"])
+        .status()
+        .unwrap();
+    assert!(staged.success());
+    std::fs::write(tmp.path().join("a.txt"), "v2").unwrap();
+
+    let status = worktree_status(tmp.path());
+    assert!(status.is_repo);
+    let a = status.entries.get(&PathBuf::from("a.txt")).unwrap();
+    assert!(a.staged && a.modified, "a.txt staged then modified");
+    let b = status.entries.get(&PathBuf::from("b.txt")).unwrap();
+    assert!(b.untracked, "b.txt untracked");
+}
+
 #[tokio::test]
 async fn agent_loop_applies_active_skill_overrides_to_request_body() {
     let (port, bodies) = start_recording_upstream().await;

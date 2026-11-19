@@ -2,6 +2,7 @@ pub mod agent_loop;
 pub mod events;
 pub mod file_tools;
 pub mod form;
+pub mod git_status;
 pub mod mcp;
 pub mod native_tools;
 pub mod registry;
