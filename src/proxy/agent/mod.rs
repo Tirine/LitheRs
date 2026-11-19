@@ -1,11 +1,13 @@
 pub mod agent_loop;
 pub mod file_tools;
 pub mod registry;
+pub mod skill;
 pub mod tool;
 
 pub use {
     agent_loop::AgentLoop,
     file_tools::{ReadFileTool, WriteFileTool},
     registry::{AgentState, ToolRegistry},
+    skill::{BasicSkill, Skill, load_skill_from_path, parse_skill_markdown},
     tool::{Tool, ToolCall, parse_tool_calls, to_openai_tool, tool_result_message},
 };

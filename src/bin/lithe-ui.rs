@@ -4,13 +4,13 @@ use {
         bootstrap,
         config::Config,
         proxy::{
-            agent::{AgentState, ReadFileTool, WriteFileTool},
+            agent::{AgentState, ReadFileTool, Skill, WriteFileTool},
             chat_session::ChatSession,
         },
     },
     serde::{Deserialize, Serialize},
     serde_json::json,
-    std::{collections::VecDeque, path::PathBuf, sync::Arc},
+    std::{collections::VecDeque, path::PathBuf, sync::{Arc, Mutex}},
 };
 
 const DEFAULT_MODEL: &str = "mix (default)";
@@ -148,7 +148,8 @@ struct LitheApp {
     visible:              usize,
     active_abort:         Option<tokio::task::AbortHandle>,
     mode:                 Mode,
-    agent_state:          Arc<AgentState>,
+    agent_state:          Arc<Mutex<AgentState>>,
+    skills:               Vec<Arc<dyn Skill>>,
     max_agent_iterations: usize,
 }
 
@@ -170,6 +171,22 @@ impl LitheApp {
         agent_state.register(Arc::new(ReadFileTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(WriteFileTool::new(workspace_root)));
 
+        // Load skills from .agents/skills/
+        let mut skills = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(".agents/skills/") {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    let skill_md = path.join("SKILL.md");
+                    if skill_md.exists() {
+                        if let Ok(skill) = lithe_proxy::proxy::agent::load_skill_from_path(&skill_md) {
+                            skills.push(Arc::new(skill) as Arc<dyn Skill>);
+                        }
+                    }
+                }
+            }
+        }
+
         Self {
             session: ChatSession::new(boot.state.0.clone()),
             runtime,
@@ -183,7 +200,8 @@ impl LitheApp {
             visible,
             active_abort: None,
             mode: Mode::Chat,
-            agent_state: Arc::new(agent_state),
+            agent_state: Arc::new(Mutex::new(agent_state)),
+            skills,
             max_agent_iterations,
         }
     }
@@ -242,9 +260,9 @@ impl LitheApp {
                 } else {
                     self.model.clone()
                 };
-                self.session.run_agent_on(
+                                self.session.run_agent_on(
                     &self.runtime.handle().clone(),
-                    self.agent_state.clone(),
+                    Arc::new(self.agent_state.lock().unwrap().clone()),
                     messages,
                     model,
                     self.max_agent_iterations,
@@ -348,6 +366,24 @@ impl eframe::App for LitheApp {
         if finished {
             self.finish_turn();
         }
+
+        egui::SidePanel::left("skills_panel").show(ctx, |ui| {
+            ui.heading("Skills");
+            ui.separator();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let mut agent_state = self.agent_state.lock().unwrap();
+                for skill in &self.skills {
+                    let mut active = agent_state.active_skills().contains(&skill.name().to_string());
+                    if ui.checkbox(&mut active, skill.name()).changed() {
+                        if active {
+                            agent_state.activate_skill(skill.name());
+                        } else {
+                            agent_state.deactivate_skill(skill.name());
+                        }
+                    }
+                }
+            });
+        });
 
         egui::CentralPanel::default().show(ctx, |ui| {
             // Top toolbar.
