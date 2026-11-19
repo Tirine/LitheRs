@@ -53,7 +53,7 @@ fn main() -> eframe::Result<()> {
     let config = Config::load(&config_path).expect("failed to load config");
 
     let boot = bootstrap::build_state(&config).expect("failed to build state");
-    bootstrap::spawn_reload(boot.state.0.clone(), config_path);
+    bootstrap::spawn_reload(boot.state.0.clone(), config_path.clone());
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 700.0]),
@@ -71,6 +71,7 @@ fn main() -> eframe::Result<()> {
                 config.visible_messages,
                 config.show_more_increment,
                 config.session_list_page_size,
+                config_path.clone(),
             )))
         }),
     )
@@ -189,6 +190,9 @@ struct LitheApp {
     agent_events:           std::collections::VecDeque<AgentEvent>,
     agent_events_rx:        Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
     show_agent_events:      bool,
+    config_path:            PathBuf,
+    /// Result of the most recent UI-triggered config reload.
+    reload_status:          String,
 }
 
 impl LitheApp {
@@ -199,6 +203,7 @@ impl LitheApp {
         visible_messages: usize,
         show_more_increment: usize,
         session_list_page_size: usize,
+        config_path: PathBuf,
     ) -> Self {
         let mut models = boot.state.0.router().chat_model_ids();
         models.insert(0, DEFAULT_MODEL.to_string());
@@ -303,6 +308,8 @@ impl LitheApp {
             agent_events: VecDeque::new(),
             agent_events_rx: None,
             show_agent_events: false,
+            config_path,
+            reload_status: String::new(),
         }
     }
 
@@ -451,6 +458,19 @@ impl LitheApp {
             return;
         };
         self.run_turn(prompt);
+    }
+
+    /// Bump the config file's mtime so the watcher hot-reloads it. Returns a
+    /// short status string for the UI.
+    fn trigger_reload(&mut self) -> String {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&self.config_path)
+            .and_then(|file| {
+                file.set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()))
+            })
+            .map(|_| format!("reload triggered: {}", self.config_path.display()))
+            .unwrap_or_else(|e| format!("reload failed: {e}"))
     }
 
     fn stop(&mut self) {
@@ -655,6 +675,37 @@ impl eframe::App for LitheApp {
                         .clicked()
                 {
                     self.session_list_page += self.session_list_page_size;
+                }
+            });
+            ui.separator();
+
+            // Read-only effective-config view with a hot-reload trigger. The
+            // snapshot is rendered from the live `Config` behind the state
+            // lock, so it reflects the last applied reload.
+            ui.collapsing("Config", |ui| {
+                let lines = {
+                    let snapshot = self.state.0.config.read().unwrap();
+                    lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
+                };
+                for line in lines {
+                    ui.monospace(line);
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Reload").clicked() {
+                        self.reload_status = self.trigger_reload();
+                    }
+                    if ui.button("Copy").clicked() {
+                        let text = {
+                            let snapshot = self.state.0.config.read().unwrap();
+                            lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
+                                .join("\n")
+                        };
+                        ui.ctx().copy_text(text);
+                    }
+                });
+                if !self.reload_status.is_empty() {
+                    ui.weak(&self.reload_status);
                 }
             });
         });
