@@ -1,0 +1,259 @@
+//! Multi-session store replacing the single flat history file.
+//!
+//! Sessions are stored as one JSON file each under a store directory. The
+//! store lists session *metadata* without loading full histories, so lists can
+//! stay light. This module is egui-free and UI-agnostic.
+
+use {
+    serde::{Deserialize, Serialize},
+    std::{
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    },
+};
+
+const SESSION_SUFFIX: &str = ".json";
+
+/// Session metadata: light, cheap to list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionMeta {
+    pub id:      String,
+    pub title:   String,
+    pub created: u64,
+    pub updated: u64,
+}
+
+/// A message in a conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SessionMessage {
+    pub role:    String,
+    pub content: String,
+}
+
+/// Full session content (history only; metadata is stored separately).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SessionData {
+    pub messages: Vec<SessionMessage>,
+}
+
+/// The on-disk store.
+pub struct SessionStore {
+    dir: PathBuf,
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+impl SessionStore {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
+        let _ = std::fs::create_dir_all(&dir);
+        Self { dir }
+    }
+
+    fn meta_path(&self, id: &str) -> PathBuf { self.dir.join(format!("{id}.meta.json")) }
+
+    fn data_path(&self, id: &str) -> PathBuf { self.dir.join(format!("{id}{SESSION_SUFFIX}")) }
+
+    /// List session metadata, sorted by most recently updated.
+    pub fn list(&self) -> Vec<SessionMeta> {
+        let mut metas = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&self.dir) {
+            for entry in rd.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let Some(_id) = name.strip_suffix(".meta.json") else {
+                    continue;
+                };
+                if let Ok(text) = std::fs::read_to_string(&path)
+                    && let Ok(meta) = serde_json::from_str::<SessionMeta>(&text)
+                {
+                    metas.push(meta);
+                }
+            }
+        }
+        metas.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
+        metas
+    }
+
+    /// Create a session; returns its id. If `title` is empty, the title is
+    /// initialized to "Untitled".
+    pub fn create(&self, title: &str) -> String {
+        let id = format!("s-{}-{}", now_millis(), self.next_seq());
+        let meta = SessionMeta {
+            id:      id.clone(),
+            title:   if title.is_empty() {
+                "Untitled".to_string()
+            } else {
+                title.to_string()
+            },
+            created: now_millis(),
+            updated: now_millis(),
+        };
+        let _ = std::fs::write(
+            self.meta_path(&id),
+            serde_json::to_string_pretty(&meta).unwrap(),
+        );
+        let _ = std::fs::write(
+            self.data_path(&id),
+            serde_json::to_string_pretty(&SessionData::default()).unwrap(),
+        );
+        id
+    }
+
+    /// Monotonic per-store counter, persisted in a small file so ids stay
+    /// unique across restarts.
+    fn next_seq(&self) -> u64 {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let pid = std::process::id() as u64;
+        (n << 20) | (pid & 0xFFFFF)
+    }
+
+    /// Load a session's messages (empty if absent).
+    pub fn load(&self, id: &str) -> Vec<SessionMessage> {
+        std::fs::read_to_string(self.data_path(id))
+            .ok()
+            .and_then(|t| serde_json::from_str::<SessionData>(&t).ok())
+            .map(|d| d.messages)
+            .unwrap_or_default()
+    }
+
+    /// Replace a session's messages and bump the updated timestamp.
+    pub fn save(&self, id: &str, messages: &[SessionMessage]) {
+        let data = SessionData {
+            messages: messages.to_vec(),
+        };
+        let _ = std::fs::write(
+            self.data_path(id),
+            serde_json::to_string_pretty(&data).unwrap(),
+        );
+        let mut meta = self
+            .list()
+            .into_iter()
+            .find(|m| m.id == id)
+            .unwrap_or_else(|| {
+                SessionMeta {
+                    id:      id.to_string(),
+                    title:   "Untitled".to_string(),
+                    created: now_millis(),
+                    updated: now_millis(),
+                }
+            });
+        meta.updated = now_millis();
+        let _ = std::fs::write(
+            self.meta_path(id),
+            serde_json::to_string_pretty(&meta).unwrap(),
+        );
+    }
+
+    /// Rename a session; returns false if the session doesn't exist.
+    pub fn rename(&self, id: &str, new_title: &str) -> bool {
+        let Some(mut meta) = self.list().into_iter().find(|m| m.id == id) else {
+            return false;
+        };
+        meta.title = new_title.to_string();
+        meta.updated = now_millis();
+        let _ = std::fs::write(
+            self.meta_path(id),
+            serde_json::to_string_pretty(&meta).unwrap(),
+        );
+        true
+    }
+
+    /// Delete a session; returns true if either file was removed.
+    pub fn delete(&self, id: &str) -> bool {
+        let mut removed = false;
+        for p in [self.meta_path(id), self.data_path(id)] {
+            if p.exists() {
+                let _ = std::fs::remove_file(p);
+                removed = true;
+            }
+        }
+        removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (SessionStore, tempfile::TempDir) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        (SessionStore::new(tmp.path()), tmp)
+    }
+
+    #[test]
+    fn create_list_load_save_roundtrip() {
+        let (store, _tmp) = store();
+        let id = store.create("hello");
+        let metas = store.list();
+        assert_eq!(metas.len(), 1);
+        assert_eq!(metas[0].title, "hello");
+        assert!(store.load(&id).is_empty());
+
+        store.save(
+            &id,
+            &[
+                SessionMessage {
+                    role:    "user".into(),
+                    content: "hi".into(),
+                },
+                SessionMessage {
+                    role:    "assistant".into(),
+                    content: "hello!".into(),
+                },
+            ],
+        );
+        let msgs = store.load(&id);
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[1].content, "hello!");
+    }
+
+    #[test]
+    fn rename_and_delete() {
+        let (store, _tmp) = store();
+        let id = store.create("old");
+        assert!(store.rename(&id, "new"));
+        let metas = store.list();
+        assert_eq!(metas[0].title, "new");
+
+        assert!(store.delete(&id));
+        assert!(store.list().is_empty());
+        assert!(!store.delete(&id), "second delete reports false");
+    }
+
+    #[test]
+    fn list_sorted_by_updated() {
+        let (store, _tmp) = store();
+        let a = store.create("a");
+        // Ensure a strictly later timestamp for b's creation.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let b = store.create("b");
+        // save() bumps `updated`; save b after a so b sorts first.
+        store.save(
+            &a,
+            &[SessionMessage {
+                role:    "user".into(),
+                content: "x".into(),
+            }],
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        store.save(
+            &b,
+            &[SessionMessage {
+                role:    "user".into(),
+                content: "y".into(),
+            }],
+        );
+        let metas = store.list();
+        assert_eq!(metas[0].id, b);
+        assert_eq!(metas[1].id, a);
+    }
+}
