@@ -1043,6 +1043,993 @@ impl LitheApp {
         }
         self.reveal_message(hit.message_index);
     }
+
+    /// Drain the output channel non-blockingly. Returns true when the current
+    /// turn finished (either `[DONE]` or a terminal chunk).
+    fn poll_output_events(&mut self) -> bool {
+        let mut finished = false;
+        while let Ok(chunk) = self.session.output.try_recv() {
+            let text = String::from_utf8_lossy(&chunk).into_owned();
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                let data = line.strip_prefix("data: ").unwrap_or(line);
+                if data == "[DONE]" {
+                    finished = true;
+                    continue;
+                }
+                let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
+                    continue;
+                };
+                // Capture agent-run outcome metadata (cap vs error vs ok) plus
+                // the preserved message history for Continue / Try again.
+                if let Some(meta) = val.get("_lithe_agent") {
+                    if let Some(outcome) = meta.get("outcome").and_then(|o| o.as_str()) {
+                        self.last_agent_outcome = AgentOutcome::from_meta(outcome);
+                    }
+                    if let Some(msgs) = meta.get("messages").and_then(|m| m.as_array()) {
+                        self.last_agent_history = Some(msgs.clone());
+                    }
+                }
+                // Accumulate content and reasoning into the trailing assistant
+                // placeholder (created in `submit`).
+                let mut acc = lithe_proxy::proxy::delta::AssistantDeltas::default();
+                let terminal = lithe_proxy::proxy::delta::apply_response_chunk(&mut acc, &val);
+                if (!acc.content.is_empty() || !acc.reasoning.is_empty())
+                    && let Some(last) = self.messages.last_mut()
+                {
+                    last.content.push_str(&acc.content);
+                    match &mut last.reasoning {
+                        Some(r) => r.push_str(&acc.reasoning),
+                        None if !acc.reasoning.is_empty() => {
+                            last.reasoning = Some(acc.reasoning);
+                        },
+                        _ => {},
+                    }
+                }
+                // Non-stream message/error chunks are terminal.
+                if terminal {
+                    finished = true;
+                }
+            }
+        }
+        finished
+    }
+
+    /// Drain background channels (agent events, pending sends, automations)
+    /// and refresh scheduler lists at most once per second.
+    fn drain_background(&mut self) {
+        // Drain any pending agent events into the inspector log.
+        if let Some(rx) = &mut self.agent_events_rx {
+            while let Ok(ev) = rx.try_recv() {
+                self.agent_events.push_back(ev);
+                if self.agent_events.len() > MAX_EVENT_LOG_LEN {
+                    self.agent_events.pop_front();
+                }
+            }
+        }
+
+        // Drain due pending sends from the background scheduler.
+        if let Some(rx) = &mut self.pending_rx {
+            while let Ok(send) = rx.try_recv() {
+                self.pending_due.push_back(send);
+            }
+        }
+        if !self.pending_due.is_empty() && !self.loading {
+            self.drain_queue();
+        }
+
+        // Drain due automation runs from the background scheduler.
+        if let Some(rx) = &mut self.automation_rx {
+            while let Ok(run) = rx.try_recv() {
+                self.automation_fire.push_back(run);
+            }
+        }
+        while let Some(run) = self.automation_fire.pop_front() {
+            self.fire_automation(run);
+        }
+
+        // Refresh the pending-send list at most once per second.
+        if self.last_pending_refresh.elapsed() >= std::time::Duration::from_secs(1) {
+            self.refresh_pending_list();
+            self.refresh_automations();
+            self.last_pending_refresh = std::time::Instant::now();
+        }
+    }
+
+    fn sessions_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Sessions");
+        ui.separator();
+
+        // New + delete buttons. Rename is inline below when active.
+        ui.horizontal(|ui| {
+            if ui.button("New").clicked() {
+                let id = self.store.create("Untitled");
+                self.switch_session(&id);
+            }
+            if ui.button("Delete").clicked()
+                && let Some(id) = self.current_session_id.clone()
+            {
+                self.store.delete(&id);
+                self.current_session_id = None;
+                if let Some(next) = self.store.list().first().map(|m| m.id.clone()) {
+                    self.switch_session(&next);
+                } else {
+                    let id = self.store.create("Untitled");
+                    self.messages.clear();
+                    self.current_session_id = Some(id);
+                }
+            }
+        });
+
+        // Inline rename editor.
+        if self.renaming_session {
+            let mut new_title = self.rename_buffer.clone();
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut new_title)
+                    .hint_text("New session name")
+                    .desired_width(120.0),
+            );
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if let Some(id) = self.current_session_id.clone() {
+                    self.store.rename(&id, new_title.trim());
+                }
+                self.renaming_session = false;
+            }
+        }
+        if ui.button("Rename").clicked() {
+            self.renaming_session = !self.renaming_session;
+            if self.renaming_session {
+                self.rename_buffer = self
+                    .current_session_id
+                    .clone()
+                    .and_then(|id| {
+                        self.store
+                            .list()
+                            .into_iter()
+                            .find(|m| m.id == id)
+                            .map(|m| m.title)
+                    })
+                    .unwrap_or_default();
+            }
+        }
+        ui.separator();
+
+        // Lazy conversation list: metadata only. Show
+        // `session_list_page` newest sessions; "Show
+        // more" reveals `session_list_page_size` more.
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let metas = self.store.list();
+            let visible_count = metas.len().min(self.session_list_page);
+            for meta in metas.iter().take(visible_count) {
+                let is_current = self.current_session_id.as_deref() == Some(&meta.id);
+                if ui.selectable_label(is_current, &meta.title).clicked() {
+                    self.switch_session(&meta.id);
+                }
+            }
+            if metas.len() > visible_count
+                && ui
+                    .button(format!("Show more… ({} more)", metas.len() - visible_count))
+                    .clicked()
+            {
+                self.session_list_page += self.session_list_page_size;
+            }
+        });
+        ui.separator();
+
+        // Global search across all conversations (on-demand, no
+        // preload). Results open the owning session at the hit.
+        ui.collapsing("Search all sessions", |ui| {
+            ui.horizontal(|ui| {
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.global_search_query)
+                        .hint_text("search all conversations")
+                        .desired_width(140.0),
+                );
+                if resp.changed() {
+                    self.recompute_global_search();
+                }
+                if ui
+                    .checkbox(&mut self.global_search_regex, "Regex")
+                    .changed()
+                {
+                    self.recompute_global_search();
+                }
+            });
+            if !self.global_search_query.trim().is_empty() {
+                if self.global_search_hits.is_empty() {
+                    ui.weak("no matches");
+                } else {
+                    ui.weak(format!("{} hit(s)", self.global_search_hits.len()));
+                    for hit in self.global_search_hits.clone() {
+                        let label = format!(
+                            "{} · msg {} · {}",
+                            hit.session_title, hit.message_index, hit.snippet
+                        );
+                        if ui.selectable_label(false, label).clicked() {
+                            self.jump_to_global_hit(&hit);
+                        }
+                    }
+                }
+            }
+        });
+        ui.separator();
+
+        // Read-only effective-config view with a hot-reload trigger.
+        // The snapshot is rendered from the live
+        // `Config` behind the state lock, so it
+        // reflects the last applied reload.
+        ui.collapsing("Config", |ui| {
+            let lines = {
+                let snapshot = self.state.0.config.read().unwrap();
+                lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
+            };
+            for line in lines {
+                ui.monospace(line);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Reload").clicked() {
+                    self.reload_status = self.trigger_reload();
+                }
+                if ui.button("Copy").clicked() {
+                    let text = {
+                        let snapshot = self.state.0.config.read().unwrap();
+                        lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot).join("\n")
+                    };
+                    ui.ctx().copy_text(text);
+                }
+            });
+            if !self.reload_status.is_empty() {
+                ui.weak(&self.reload_status);
+            }
+        });
+    }
+
+    fn workspace_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Workspace");
+        ui.separator();
+        let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
+        ui.label(format!("Root: {:?}", workspace_root));
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            self.show_tree(ui, &workspace_root, "");
+        });
+    }
+
+    fn skills_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Skills");
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut agent_state = self.agent_state.lock().unwrap();
+            for skill in &self.skills {
+                let mut active = agent_state
+                    .active_skills()
+                    .contains(&skill.name().to_string());
+                if ui.checkbox(&mut active, skill.name()).changed() {
+                    if active {
+                        agent_state.activate_skill(skill.name());
+                    } else {
+                        agent_state.deactivate_skill(skill.name());
+                    }
+                }
+            }
+        });
+        ui.separator();
+        ui.collapsing("Agent context", |ui| {
+            ui.label(format!("Model: {}", self.model));
+            ui.label(format!("Max iterations: {}", self.max_agent_iterations));
+            let agent_state = self.agent_state.lock().unwrap();
+            ui.label(format!("Workspace: {:?}", agent_state.workspace_root));
+            let tool_names: Vec<&str> = agent_state.registry.iter().map(|t| t.name()).collect();
+            ui.label(format!(
+                "Tools ({}): {}",
+                tool_names.len(),
+                tool_names.join(", ")
+            ));
+            let active = agent_state.active_skills();
+            ui.label(format!(
+                "Active skills ({}): {}",
+                active.len(),
+                if active.is_empty() {
+                    "none".to_string()
+                } else {
+                    active.join(", ")
+                }
+            ));
+        });
+    }
+
+    fn automations_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Automations");
+        ui.separator();
+
+        ui.horizontal(|ui| {
+            if ui.button("New").clicked() {
+                self.automation_editor = Some(AutomationDraft::new());
+            }
+            if ui.button("Refresh").clicked() {
+                self.refresh_automations();
+            }
+        });
+
+        // Editor form for a new automation.
+        if let Some(draft) = &mut self.automation_editor {
+            ui.separator();
+            ui.strong("New automation");
+            ui.horizontal(|ui| {
+                ui.label("Name:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.name)
+                        .hint_text("e.g. Morning summary")
+                        .desired_width(160.0),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label("Prompt:");
+                ui.add(
+                    egui::TextEdit::multiline(&mut draft.prompt)
+                        .hint_text("prompt to send")
+                        .desired_rows(2)
+                        .desired_width(220.0),
+                );
+            });
+            ui.checkbox(&mut draft.enabled, "Enabled");
+
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut draft.use_interval, "Interval:");
+                if draft.use_interval {
+                    ui.add(
+                        egui::DragValue::new(&mut draft.interval_value)
+                            .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
+                    );
+                    egui::ComboBox::from_id_salt("automation_interval_unit")
+                        .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
+                            draft.interval_unit,
+                        ))
+                        .show_ui(ui, |ui| {
+                            for unit in [
+                                lithe_proxy::proxy::delay::DelayUnit::Minutes,
+                                lithe_proxy::proxy::delay::DelayUnit::Hours,
+                                lithe_proxy::proxy::delay::DelayUnit::Days,
+                            ] {
+                                ui.selectable_value(
+                                    &mut draft.interval_unit,
+                                    unit,
+                                    lithe_proxy::proxy::delay::delay_unit_label(unit),
+                                );
+                            }
+                        });
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut draft.use_datetime, "At UTC datetime:");
+                if draft.use_datetime {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut draft.datetime)
+                            .hint_text("YYYY-MM-DDTHH:MM[:SS]Z"),
+                    );
+                }
+            });
+            ui.checkbox(&mut draft.target_new, "Create a new conversation each run");
+            if !draft.target_new {
+                ui.horizontal(|ui| {
+                    ui.label("Target conversation:");
+                    let metas = self.store.list();
+                    let ids: Vec<String> = metas.iter().map(|m| m.id.clone()).collect();
+                    let current = draft.target_session_id.clone().unwrap_or_default();
+                    egui::ComboBox::from_id_salt("automation_target_session")
+                        .selected_text(if current.is_empty() {
+                            "(oldest)".to_string()
+                        } else {
+                            current
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut draft.target_session_id, None, "(oldest)");
+                            for id in ids {
+                                let label = metas
+                                    .iter()
+                                    .find(|m| m.id == id)
+                                    .map(|m| m.title.clone())
+                                    .unwrap_or_default();
+                                ui.selectable_value(
+                                    &mut draft.target_session_id,
+                                    Some(id.clone()),
+                                    label,
+                                );
+                            }
+                        });
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label("Mode:");
+                egui::ComboBox::from_id_salt("automation_mode")
+                    .selected_text(match draft.mode {
+                        lithe_proxy::proxy::automation::AutomationMode::Chat => "Chat",
+                        lithe_proxy::proxy::automation::AutomationMode::Agent => "Agent",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut draft.mode,
+                            lithe_proxy::proxy::automation::AutomationMode::Chat,
+                            "Chat",
+                        );
+                        ui.selectable_value(
+                            &mut draft.mode,
+                            lithe_proxy::proxy::automation::AutomationMode::Agent,
+                            "Agent",
+                        );
+                    });
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Save").clicked()
+                    && let Err(e) = self.save_automation_draft()
+                {
+                    ui.label(format!("Error: {e}"));
+                }
+                if ui.button("Cancel").clicked() {
+                    self.automation_editor = None;
+                }
+            });
+            ui.separator();
+        }
+
+        let mut to_delete: Option<String> = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for automation in self.automations.clone() {
+                ui.group(|ui| {
+                    ui.horizontal(|ui| {
+                        let mut enabled = automation.enabled;
+                        if ui.checkbox(&mut enabled, "").changed() {
+                            if let Some(a) =
+                                self.automations.iter_mut().find(|a| a.id == automation.id)
+                            {
+                                a.enabled = enabled;
+                            }
+                            self.save_automations_now();
+                        }
+                        ui.strong(&automation.name);
+                        if ui.small_button("Delete").clicked() {
+                            to_delete = Some(automation.id.clone());
+                        }
+                    });
+                    let schedule = match (automation.interval_secs, automation.times.is_empty()) {
+                        (Some(secs), _) => {
+                            format!(
+                                "every {}",
+                                lithe_proxy::proxy::delay::format_interval_secs(secs)
+                            )
+                        },
+                        (None, false) => {
+                            let t = automation.times[0];
+                            format!(
+                                "at {} UTC ({} more)",
+                                lithe_proxy::proxy::scheduler::format_utc(t),
+                                automation.times.len()
+                            )
+                        },
+                        (None, true) => "no schedule".to_string(),
+                    };
+                    ui.weak(format!(
+                        "{schedule} · {}",
+                        match automation.mode {
+                            lithe_proxy::proxy::automation::AutomationMode::Chat => "chat",
+                            lithe_proxy::proxy::automation::AutomationMode::Agent => {
+                                "agent"
+                            },
+                        }
+                    ));
+                    ui.label(&automation.prompt);
+                    if !automation.enabled {
+                        ui.weak("(disabled)");
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if self.automations.is_empty() && self.automation_editor.is_none() {
+                ui.weak("No automations yet — create one with New.");
+            }
+        });
+        if let Some(id) = to_delete {
+            self.delete_automation(&id);
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        // Top toolbar.
+        ui.horizontal(|ui| {
+            ui.heading("Lithe UI");
+            ui.separator();
+            ui.checkbox(&mut self.panel_visibility.sessions, "Sessions");
+            ui.checkbox(&mut self.panel_visibility.workspace, "Workspace");
+            ui.checkbox(&mut self.panel_visibility.skills, "Skills");
+            ui.checkbox(&mut self.panel_visibility.automations, "Automations");
+            ui.separator();
+            ui.label("Model:");
+            egui::ComboBox::from_id_salt("model_picker")
+                .selected_text(&self.model)
+                .show_ui(ui, |ui| {
+                    for m in &self.models {
+                        ui.selectable_value(&mut self.model, m.clone(), m);
+                    }
+                });
+            ui.separator();
+            ui.label("Mode:");
+            let mode_before = self.mode;
+            egui::ComboBox::from_id_salt("mode_picker")
+                .selected_text(match self.mode {
+                    Mode::Chat => "Chat",
+                    Mode::Agent => "Agent",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.mode, Mode::Chat, "Chat");
+                    ui.selectable_value(&mut self.mode, Mode::Agent, "Agent");
+                });
+            if self.mode != mode_before {
+                let path = ui_state::ui_state_path(std::path::Path::new(SESSION_DIR));
+                let mode_name = if self.mode == Mode::Agent {
+                    "agent"
+                } else {
+                    "chat"
+                };
+                log_io_error("save_mode", ui_state::save_mode(&path, mode_name));
+            }
+            if self.loading {
+                ui.separator();
+                if ui.button("Stop").clicked() {
+                    self.stop();
+                }
+            }
+            ui.separator();
+            ui.checkbox(&mut self.show_agent_events, "Agent events");
+        });
+        ui.separator();
+    }
+
+    fn agent_events_inspector(&mut self, ui: &mut egui::Ui) {
+        // Agent events inspector.
+        if self.show_agent_events {
+            ui.collapsing("Agent events", |ui| {
+                let mut lines: Vec<String> = self
+                    .agent_events
+                    .iter()
+                    .map(|ev| {
+                        match ev {
+                            AgentEvent::ToolCallStarted {
+                                name, arguments, ..
+                            } => {
+                                format!("tool {name} start: {arguments}")
+                            },
+                            AgentEvent::ToolCallFinished { name, result, .. } => {
+                                format!("tool {name} finish: {result}")
+                            },
+                            AgentEvent::AgentFinished { content } => {
+                                format!("agent finished: {content}")
+                            },
+                            AgentEvent::AgentCapReached { iterations } => {
+                                format!("iteration cap reached: {iterations}")
+                            },
+                            AgentEvent::AgentError { message } => {
+                                format!("agent error: {message}")
+                            },
+                        }
+                    })
+                    .collect();
+                if lines.is_empty() {
+                    lines.push("no events yet".to_string());
+                }
+                for line in lines {
+                    ui.monospace(line);
+                }
+            });
+            ui.separator();
+        }
+    }
+
+    fn conversation_search_bar(&mut self, ui: &mut egui::Ui) {
+        // In-conversation search bar.
+        ui.horizontal(|ui| {
+            ui.label("Search:");
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut self.search_query)
+                    .hint_text("find in this conversation")
+                    .desired_width(180.0),
+            );
+            if resp.changed() {
+                self.recompute_search();
+            }
+            if ui.checkbox(&mut self.search_regex, "Regex").changed() {
+                self.recompute_search();
+            }
+            if !self.search_results.is_empty() {
+                let cur = self.current_match.unwrap_or(0);
+                ui.label(format!("{}/{}", cur + 1, self.search_results.len()));
+                if ui.small_button("↑").clicked() {
+                    self.step_search(-1);
+                }
+                if ui.small_button("↓").clicked() {
+                    self.step_search(1);
+                }
+            } else if !self.search_query.trim().is_empty() {
+                ui.weak("no matches");
+            }
+            if !self.search_query.trim().is_empty() && ui.small_button("✕").clicked() {
+                self.search_query.clear();
+                self.clear_search();
+            }
+        });
+    }
+
+    fn message_list(&mut self, ui: &mut egui::Ui) {
+        // Message list.
+        let mut retry_requested = false;
+        let scroll_target = self.need_scroll_to.take();
+        let search_active = !self.search_query.trim().is_empty() && !self.search_results.is_empty();
+        egui::ScrollArea::vertical()
+            .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if self.messages.len() > self.visible {
+                    if ui
+                        .button(format!(
+                            "See older… ({} more)",
+                            self.messages.len() - self.visible
+                        ))
+                        .clicked()
+                    {
+                        self.visible = lithe_proxy::proxy::paging::page_more(
+                            self.visible,
+                            self.show_more_increment,
+                            self.messages.len(),
+                        );
+                    }
+                    ui.add_space(4.0);
+                }
+                let start =
+                    lithe_proxy::proxy::paging::visible_start(self.visible, self.messages.len());
+                for (i, msg) in self.messages[start..].iter().enumerate() {
+                    let index = start + i;
+                    let is_match = search_active && self.search_results.contains(&index);
+                    let is_current = self
+                        .current_match
+                        .map(|c| self.search_results.get(c) == Some(&index))
+                        .unwrap_or(false);
+                    let group_resp = ui.group(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong(&msg.role);
+                            if ui.small_button("Copy").clicked() {
+                                ui.ctx().copy_text(msg.content.clone());
+                            }
+                            // Retry regenerates the most recent completed
+                            // assistant reply (re-runs its turn).
+                            if !self.loading
+                                && msg.role == "assistant"
+                                && index == self.messages.len() - 1
+                                && ui.small_button("Retry").clicked()
+                            {
+                                retry_requested = true;
+                            }
+                        });
+                        if let Some(reasoning) = &msg.reasoning {
+                            ui.collapsing("Thinking", |ui| {
+                                ui.label(reasoning);
+                            });
+                        }
+                        if is_match {
+                            let ranges = lithe_proxy::proxy::search::match_ranges(
+                                &msg.content,
+                                &self.search_query,
+                                self.search_regex,
+                            );
+                            render_search_highlighted(ui, &msg.content, &ranges, is_current);
+                        } else {
+                            // Render content as markdown.
+                            for block in markdown::parse(&msg.content) {
+                                match block {
+                                    markdown::Block::Paragraph(spans) => {
+                                        ui.horizontal_wrapped(|ui| {
+                                            for span in spans {
+                                                match span {
+                                                    markdown::Span::Text(t) => {
+                                                        ui.label(t);
+                                                    },
+                                                    markdown::Span::InlineCode(c) => {
+                                                        ui.code(c);
+                                                    },
+                                                    markdown::Span::Bold(b) => {
+                                                        ui.strong(b);
+                                                    },
+                                                }
+                                            }
+                                        });
+                                    },
+                                    markdown::Block::CodeBlock { lang, code } => {
+                                        ui.add_space(4.0);
+                                        ui.group(|ui| {
+                                            ui.horizontal(|ui| {
+                                                let label =
+                                                    if lang.is_empty() { "text" } else { &lang };
+                                                ui.weak(format!("lang: {label}"));
+                                                if ui.button("Copy").clicked() {
+                                                    ui.ctx().copy_text(code.clone());
+                                                }
+                                            });
+                                            ui.add(
+                                                egui::TextEdit::multiline(&mut code.as_str())
+                                                    .code_editor()
+                                                    .desired_width(f32::INFINITY),
+                                            );
+                                        });
+                                        ui.add_space(4.0);
+                                    },
+                                    markdown::Block::ListItem(item) => {
+                                        ui.horizontal(|ui| {
+                                            ui.label("•");
+                                            ui.label(item);
+                                        });
+                                    },
+                                }
+                            }
+                        }
+                    });
+                    if scroll_target == Some(index) {
+                        ui.scroll_to_rect(group_resp.response.rect, Some(egui::Align::Center));
+                    }
+                    ui.add_space(4.0);
+                }
+                if self.loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Thinking / streaming...");
+                    });
+                }
+            });
+
+        if retry_requested {
+            self.retry();
+        }
+    }
+
+    fn agent_run_control(&mut self, ui: &mut egui::Ui) {
+        // Agent run control: Continue after iteration cap, Try again after
+        // error. Shown only when no run is active.
+        if !self.loading {
+            match self.last_agent_outcome {
+                Some(AgentOutcome::Cap) => {
+                    ui.horizontal(|ui| {
+                        ui.label("Agent hit its iteration cap.");
+                        if ui.button("Continue").clicked() {
+                            self.continue_agent();
+                        }
+                    });
+                },
+                Some(AgentOutcome::Error) => {
+                    ui.horizontal(|ui| {
+                        ui.label("Agent run errored.");
+                        if ui.button("Try again").clicked() {
+                            self.retry();
+                        }
+                    });
+                },
+                None => {},
+            }
+        }
+    }
+
+    fn pending_sends_view(&mut self, ui: &mut egui::Ui) {
+        // Pending sends (send-later) overview.
+        if !self.pending_list.is_empty() {
+            ui.collapsing(
+                format!("Pending sends ({})", self.pending_list.len()),
+                |ui| {
+                    let due = lithe_proxy::proxy::scheduler::now_secs();
+                    let mut to_cancel: Option<String> = None;
+                    for send in self.pending_list.clone() {
+                        ui.horizontal(|ui| {
+                            ui.label(lithe_proxy::proxy::scheduler::format_utc(send.due_at_secs));
+                            let overdue = send.due_at_secs <= due;
+                            ui.label(format!(
+                                "{}{}",
+                                if overdue { "⚠ " } else { "" },
+                                send.message
+                            ));
+                            if ui.small_button("Cancel").clicked() {
+                                to_cancel = Some(send.id.clone());
+                            }
+                        });
+                    }
+                    if let Some(id) = to_cancel {
+                        self.cancel_pending_send(&id);
+                    }
+                },
+            );
+        }
+    }
+
+    fn file_editor(&mut self, ui: &mut egui::Ui) {
+        // File editor (shown when a file is open).
+        if self.open_file.is_some() {
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.strong(self.open_file.as_deref().unwrap_or(""));
+                if ui.button("Close").clicked() {
+                    self.open_file = None;
+                    self.edited_content.clear();
+                }
+                if ui.button("Save").clicked() {
+                    let root = self.agent_state.lock().unwrap().workspace_root.clone();
+                    let write = lithe_proxy::proxy::agent::WriteFileTool::new(root);
+                    let path = self.open_file.clone().unwrap_or_default();
+                    match write.execute(&json!({"path": path, "content": self.edited_content})) {
+                        Ok(_) => {
+                            self.messages.push(Message {
+                                role:      "system".to_string(),
+                                content:   format!("Saved {path}"),
+                                reasoning: None,
+                            });
+                            self.save_history();
+                        },
+                        Err(e) => {
+                            self.messages.push(Message {
+                                role:      "system".to_string(),
+                                content:   format!("Save failed: {e}"),
+                                reasoning: None,
+                            });
+                        },
+                    }
+                }
+            });
+            let mut content = std::mem::take(&mut self.edited_content);
+            egui::ScrollArea::vertical()
+                .max_height(FILE_EDITOR_HEIGHT)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut content)
+                            .code_editor()
+                            .desired_rows(8)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+            self.edited_content = content;
+            ui.separator();
+        }
+    }
+
+    fn input_area(&mut self, ui: &mut egui::Ui) {
+        // Input area.
+        ui.separator();
+        let input_id = ui.id().with("chat_input");
+        let input_focused = ui.memory(|m| m.focused() == Some(input_id));
+
+        // Intercept Enter before the MultiEdit sees it. Shift+Enter passes
+        // through to the editor, which inserts a newline; plain Enter and
+        // Alt+Enter are consumed and submit the message.
+        let mut submit_after = false;
+        if input_focused
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            && !ui.input(|i| i.modifiers.shift)
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+        {
+            submit_after = true;
+        }
+
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut self.input)
+                    .id(input_id)
+                    .hint_text("Type a message… (Enter send, Shift+Enter newline, Alt+Enter queue)")
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            if submit_after {
+                self.submit();
+            }
+            if ui.button("Send").clicked() {
+                self.submit();
+            }
+            if ui.button("Send later…").clicked() {
+                self.show_schedule_form = !self.show_schedule_form;
+            }
+        });
+    }
+
+    fn send_later_form(&mut self, ui: &mut egui::Ui) {
+        // Send-later schedule form.
+        if self.show_schedule_form {
+            ui.horizontal(|ui| {
+                ui.label("Delay:");
+                ui.add(
+                    egui::DragValue::new(&mut self.send_later_delay)
+                        .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
+                );
+                egui::ComboBox::from_id_salt("send_later_unit")
+                    .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
+                        self.send_later_unit,
+                    ))
+                    .show_ui(ui, |ui| {
+                        for unit in [
+                            lithe_proxy::proxy::delay::DelayUnit::Minutes,
+                            lithe_proxy::proxy::delay::DelayUnit::Hours,
+                            lithe_proxy::proxy::delay::DelayUnit::Days,
+                        ] {
+                            ui.selectable_value(
+                                &mut self.send_later_unit,
+                                unit,
+                                lithe_proxy::proxy::delay::delay_unit_label(unit),
+                            );
+                        }
+                    });
+                ui.label("or absolute UTC:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.send_later_datetime)
+                        .hint_text("YYYY-MM-DDTHH:MM[:SS]Z"),
+                );
+                if ui.button("Schedule").clicked() {
+                    let status = self.schedule_send_later();
+                    ui.horizontal(|ui| {
+                        ui.label(status);
+                    });
+                }
+            });
+            if !self.send_later_datetime.is_empty()
+                && lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime)
+                    .is_none()
+            {
+                ui.weak("datetime ignored: expected YYYY-MM-DDTHH:MM[:SS]Z");
+            }
+        }
+    }
+
+    fn status_footer(&mut self, ui: &mut egui::Ui) {
+        // Status footer: live proxy snapshot (model, tokens, headroom).
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            let snapshot = self
+                .state
+                .0
+                .router()
+                .status_snapshot(std::time::Instant::now());
+            let total_requests: u64 = snapshot.deployments.iter().map(|d| d.requests_served).sum();
+            let total_tokens: u64 = snapshot.deployments.iter().map(|d| d.tokens_served).sum();
+            ui.label(format!(
+                "Model: {} | requests: {} | tokens: {} | deployments: {}",
+                self.model,
+                total_requests,
+                total_tokens,
+                snapshot.deployments.len()
+            ));
+            ui.separator();
+            match self.last_served.as_deref() {
+                Some(key) => {
+                    ui.label(format!("last turn served by: {key}"));
+                },
+                None => {
+                    ui.label("last turn: not routed yet");
+                },
+            }
+            ui.separator();
+            // Headroom: first window of the most-recently-updated limited
+            // deployment.
+            let mut limited = snapshot
+                .deployments
+                .iter()
+                .filter(|d| !d.unlimited)
+                .collect::<Vec<_>>();
+            limited.sort_by_key(|d| std::cmp::Reverse(d.requests_served));
+            if let Some(d) = limited.first() {
+                let windows: Vec<String> = d
+                    .windows
+                    .iter()
+                    .map(|w| format!("{} {}/{}", w.kind, w.used, w.max))
+                    .collect();
+                ui.label(format!("limiter ({}): {}", d.model, windows.join(", ")));
+            } else {
+                ui.label("limiter: unlimited");
+            }
+        });
+    }
 }
 
 /// Log a failed persistence write instead of silently ignoring it.
@@ -1092,996 +2079,47 @@ fn render_search_highlighted(
 impl eframe::App for LitheApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Poll output channel non-blockingly.
-        let mut finished = false;
-        while let Ok(chunk) = self.session.output.try_recv() {
-            let text = String::from_utf8_lossy(&chunk).into_owned();
-            for line in text.lines() {
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                let data = line.strip_prefix("data: ").unwrap_or(line);
-                if data == "[DONE]" {
-                    finished = true;
-                    continue;
-                }
-                let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
-                    continue;
-                };
-                // Capture agent-run outcome metadata (cap vs error vs ok) plus
-                // the preserved message history for Continue / Try again.
-                if let Some(meta) = val.get("_lithe_agent") {
-                    if let Some(outcome) = meta.get("outcome").and_then(|o| o.as_str()) {
-                        self.last_agent_outcome = AgentOutcome::from_meta(outcome);
-                    }
-                    if let Some(msgs) = meta.get("messages").and_then(|m| m.as_array()) {
-                        self.last_agent_history = Some(msgs.clone());
-                    }
-                }
-                // Accumulate content and reasoning into the trailing assistant
-                // placeholder (created in `submit`).
-                let mut acc = lithe_proxy::proxy::delta::AssistantDeltas::default();
-                let terminal = lithe_proxy::proxy::delta::apply_response_chunk(&mut acc, &val);
-                if (!acc.content.is_empty() || !acc.reasoning.is_empty())
-                    && let Some(last) = self.messages.last_mut()
-                {
-                    last.content.push_str(&acc.content);
-                    match &mut last.reasoning {
-                        Some(r) => r.push_str(&acc.reasoning),
-                        None if !acc.reasoning.is_empty() => {
-                            last.reasoning = Some(acc.reasoning);
-                        },
-                        _ => {},
-                    }
-                }
-                // Non-stream message/error chunks are terminal.
-                if terminal {
-                    finished = true;
-                }
-            }
-        }
-        if finished {
+        if self.poll_output_events() {
             self.finish_turn();
         }
 
-        // Drain any pending agent events into the inspector log.
-        if let Some(rx) = &mut self.agent_events_rx {
-            while let Ok(ev) = rx.try_recv() {
-                self.agent_events.push_back(ev);
-                if self.agent_events.len() > MAX_EVENT_LOG_LEN {
-                    self.agent_events.pop_front();
-                }
-            }
-        }
-
-        // Drain due pending sends from the background scheduler.
-        if let Some(rx) = &mut self.pending_rx {
-            while let Ok(send) = rx.try_recv() {
-                self.pending_due.push_back(send);
-            }
-        }
-        if !self.pending_due.is_empty() && !self.loading {
-            self.drain_queue();
-        }
-
-        // Drain due automation runs from the background scheduler. These run
-        // the full turn immediately (or queue) and are not gated on loading,
-        // matching "automation fires at its scheduled time".
-        if let Some(rx) = &mut self.automation_rx {
-            while let Ok(run) = rx.try_recv() {
-                self.automation_fire.push_back(run);
-            }
-        }
-        while let Some(run) = self.automation_fire.pop_front() {
-            self.fire_automation(run);
-        }
-
-        // Refresh the pending-send list at most once per second.
-        if self.last_pending_refresh.elapsed() >= std::time::Duration::from_secs(1) {
-            self.refresh_pending_list();
-            self.refresh_automations();
-            self.last_pending_refresh = std::time::Instant::now();
-        }
+        self.drain_background();
 
         if self.panel_visibility.is_visible(panels::Panel::Sessions) {
             egui::SidePanel::left("sessions_panel").show(ctx, |ui| {
-                ui.heading("Sessions");
-                ui.separator();
-
-                // New + delete buttons. Rename is inline below when active.
-                ui.horizontal(|ui| {
-                    if ui.button("New").clicked() {
-                        let id = self.store.create("Untitled");
-                        self.switch_session(&id);
-                    }
-                    if ui.button("Delete").clicked()
-                        && let Some(id) = self.current_session_id.clone()
-                    {
-                        self.store.delete(&id);
-                        self.current_session_id = None;
-                        if let Some(next) = self.store.list().first().map(|m| m.id.clone()) {
-                            self.switch_session(&next);
-                        } else {
-                            let id = self.store.create("Untitled");
-                            self.messages.clear();
-                            self.current_session_id = Some(id);
-                        }
-                    }
-                });
-
-                // Inline rename editor.
-                if self.renaming_session {
-                    let mut new_title = self.rename_buffer.clone();
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut new_title)
-                            .hint_text("New session name")
-                            .desired_width(120.0),
-                    );
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        if let Some(id) = self.current_session_id.clone() {
-                            self.store.rename(&id, new_title.trim());
-                        }
-                        self.renaming_session = false;
-                    }
-                }
-                if ui.button("Rename").clicked() {
-                    self.renaming_session = !self.renaming_session;
-                    if self.renaming_session {
-                        self.rename_buffer = self
-                            .current_session_id
-                            .clone()
-                            .and_then(|id| {
-                                self.store
-                                    .list()
-                                    .into_iter()
-                                    .find(|m| m.id == id)
-                                    .map(|m| m.title)
-                            })
-                            .unwrap_or_default();
-                    }
-                }
-                ui.separator();
-
-                // Lazy conversation list: metadata only. Show
-                // `session_list_page` newest sessions; "Show
-                // more" reveals `session_list_page_size` more.
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let metas = self.store.list();
-                    let visible_count = metas.len().min(self.session_list_page);
-                    for meta in metas.iter().take(visible_count) {
-                        let is_current = self.current_session_id.as_deref() == Some(&meta.id);
-                        if ui.selectable_label(is_current, &meta.title).clicked() {
-                            self.switch_session(&meta.id);
-                        }
-                    }
-                    if metas.len() > visible_count
-                        && ui
-                            .button(format!("Show more… ({} more)", metas.len() - visible_count))
-                            .clicked()
-                    {
-                        self.session_list_page += self.session_list_page_size;
-                    }
-                });
-                ui.separator();
-
-                // Global search across all conversations (on-demand, no
-                // preload). Results open the owning session at the hit.
-                ui.collapsing("Search all sessions", |ui| {
-                    ui.horizontal(|ui| {
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut self.global_search_query)
-                                .hint_text("search all conversations")
-                                .desired_width(140.0),
-                        );
-                        if resp.changed() {
-                            self.recompute_global_search();
-                        }
-                        if ui
-                            .checkbox(&mut self.global_search_regex, "Regex")
-                            .changed()
-                        {
-                            self.recompute_global_search();
-                        }
-                    });
-                    if !self.global_search_query.trim().is_empty() {
-                        if self.global_search_hits.is_empty() {
-                            ui.weak("no matches");
-                        } else {
-                            ui.weak(format!("{} hit(s)", self.global_search_hits.len()));
-                            for hit in self.global_search_hits.clone() {
-                                let label = format!(
-                                    "{} · msg {} · {}",
-                                    hit.session_title, hit.message_index, hit.snippet
-                                );
-                                if ui.selectable_label(false, label).clicked() {
-                                    self.jump_to_global_hit(&hit);
-                                }
-                            }
-                        }
-                    }
-                });
-                ui.separator();
-
-                // Read-only effective-config view with a hot-reload trigger.
-                // The snapshot is rendered from the live
-                // `Config` behind the state lock, so it
-                // reflects the last applied reload.
-                ui.collapsing("Config", |ui| {
-                    let lines = {
-                        let snapshot = self.state.0.config.read().unwrap();
-                        lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
-                    };
-                    for line in lines {
-                        ui.monospace(line);
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Reload").clicked() {
-                            self.reload_status = self.trigger_reload();
-                        }
-                        if ui.button("Copy").clicked() {
-                            let text = {
-                                let snapshot = self.state.0.config.read().unwrap();
-                                lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
-                                    .join("\n")
-                            };
-                            ui.ctx().copy_text(text);
-                        }
-                    });
-                    if !self.reload_status.is_empty() {
-                        ui.weak(&self.reload_status);
-                    }
-                });
+                self.sessions_panel(ui);
             });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Workspace) {
             egui::SidePanel::left("workspace_panel").show(ctx, |ui| {
-                ui.heading("Workspace");
-                ui.separator();
-                let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
-                ui.label(format!("Root: {:?}", workspace_root));
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.show_tree(ui, &workspace_root, "");
-                });
+                self.workspace_panel(ui);
             });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Skills) {
             egui::SidePanel::left("skills_panel").show(ctx, |ui| {
-                ui.heading("Skills");
-                ui.separator();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let mut agent_state = self.agent_state.lock().unwrap();
-                    for skill in &self.skills {
-                        let mut active = agent_state
-                            .active_skills()
-                            .contains(&skill.name().to_string());
-                        if ui.checkbox(&mut active, skill.name()).changed() {
-                            if active {
-                                agent_state.activate_skill(skill.name());
-                            } else {
-                                agent_state.deactivate_skill(skill.name());
-                            }
-                        }
-                    }
-                });
-                ui.separator();
-                ui.collapsing("Agent context", |ui| {
-                    ui.label(format!("Model: {}", self.model));
-                    ui.label(format!("Max iterations: {}", self.max_agent_iterations));
-                    let agent_state = self.agent_state.lock().unwrap();
-                    ui.label(format!("Workspace: {:?}", agent_state.workspace_root));
-                    let tool_names: Vec<&str> =
-                        agent_state.registry.iter().map(|t| t.name()).collect();
-                    ui.label(format!(
-                        "Tools ({}): {}",
-                        tool_names.len(),
-                        tool_names.join(", ")
-                    ));
-                    let active = agent_state.active_skills();
-                    ui.label(format!(
-                        "Active skills ({}): {}",
-                        active.len(),
-                        if active.is_empty() {
-                            "none".to_string()
-                        } else {
-                            active.join(", ")
-                        }
-                    ));
-                });
+                self.skills_panel(ui);
             });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Automations) {
             egui::SidePanel::left("automations_panel").show(ctx, |ui| {
-                ui.heading("Automations");
-                ui.separator();
-
-                ui.horizontal(|ui| {
-                    if ui.button("New").clicked() {
-                        self.automation_editor = Some(AutomationDraft::new());
-                    }
-                    if ui.button("Refresh").clicked() {
-                        self.refresh_automations();
-                    }
-                });
-
-                // Editor form for a new automation.
-                if let Some(draft) = &mut self.automation_editor {
-                    ui.separator();
-                    ui.strong("New automation");
-                    ui.horizontal(|ui| {
-                        ui.label("Name:");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut draft.name)
-                                .hint_text("e.g. Morning summary")
-                                .desired_width(160.0),
-                        );
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Prompt:");
-                        ui.add(
-                            egui::TextEdit::multiline(&mut draft.prompt)
-                                .hint_text("prompt to send")
-                                .desired_rows(2)
-                                .desired_width(220.0),
-                        );
-                    });
-                    ui.checkbox(&mut draft.enabled, "Enabled");
-
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut draft.use_interval, "Interval:");
-                        if draft.use_interval {
-                            ui.add(
-                                egui::DragValue::new(&mut draft.interval_value)
-                                    .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
-                            );
-                            egui::ComboBox::from_id_salt("automation_interval_unit")
-                                .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
-                                    draft.interval_unit,
-                                ))
-                                .show_ui(ui, |ui| {
-                                    for unit in [
-                                        lithe_proxy::proxy::delay::DelayUnit::Minutes,
-                                        lithe_proxy::proxy::delay::DelayUnit::Hours,
-                                        lithe_proxy::proxy::delay::DelayUnit::Days,
-                                    ] {
-                                        ui.selectable_value(
-                                            &mut draft.interval_unit,
-                                            unit,
-                                            lithe_proxy::proxy::delay::delay_unit_label(unit),
-                                        );
-                                    }
-                                });
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut draft.use_datetime, "At UTC datetime:");
-                        if draft.use_datetime {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut draft.datetime)
-                                    .hint_text("YYYY-MM-DDTHH:MM[:SS]Z"),
-                            );
-                        }
-                    });
-                    ui.checkbox(&mut draft.target_new, "Create a new conversation each run");
-                    if !draft.target_new {
-                        ui.horizontal(|ui| {
-                            ui.label("Target conversation:");
-                            let metas = self.store.list();
-                            let ids: Vec<String> = metas.iter().map(|m| m.id.clone()).collect();
-                            let current = draft.target_session_id.clone().unwrap_or_default();
-                            egui::ComboBox::from_id_salt("automation_target_session")
-                                .selected_text(if current.is_empty() {
-                                    "(oldest)".to_string()
-                                } else {
-                                    current
-                                })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut draft.target_session_id,
-                                        None,
-                                        "(oldest)",
-                                    );
-                                    for id in ids {
-                                        let label = metas
-                                            .iter()
-                                            .find(|m| m.id == id)
-                                            .map(|m| m.title.clone())
-                                            .unwrap_or_default();
-                                        ui.selectable_value(
-                                            &mut draft.target_session_id,
-                                            Some(id.clone()),
-                                            label,
-                                        );
-                                    }
-                                });
-                        });
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label("Mode:");
-                        egui::ComboBox::from_id_salt("automation_mode")
-                            .selected_text(match draft.mode {
-                                lithe_proxy::proxy::automation::AutomationMode::Chat => "Chat",
-                                lithe_proxy::proxy::automation::AutomationMode::Agent => "Agent",
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut draft.mode,
-                                    lithe_proxy::proxy::automation::AutomationMode::Chat,
-                                    "Chat",
-                                );
-                                ui.selectable_value(
-                                    &mut draft.mode,
-                                    lithe_proxy::proxy::automation::AutomationMode::Agent,
-                                    "Agent",
-                                );
-                            });
-                    });
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked()
-                            && let Err(e) = self.save_automation_draft()
-                        {
-                            ui.label(format!("Error: {e}"));
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.automation_editor = None;
-                        }
-                    });
-                    ui.separator();
-                }
-
-                let mut to_delete: Option<String> = None;
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for automation in self.automations.clone() {
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                let mut enabled = automation.enabled;
-                                if ui.checkbox(&mut enabled, "").changed() {
-                                    if let Some(a) =
-                                        self.automations.iter_mut().find(|a| a.id == automation.id)
-                                    {
-                                        a.enabled = enabled;
-                                    }
-                                    self.save_automations_now();
-                                }
-                                ui.strong(&automation.name);
-                                if ui.small_button("Delete").clicked() {
-                                    to_delete = Some(automation.id.clone());
-                                }
-                            });
-                            let schedule =
-                                match (automation.interval_secs, automation.times.is_empty()) {
-                                    (Some(secs), _) => {
-                                        format!(
-                                            "every {}",
-                                            lithe_proxy::proxy::delay::format_interval_secs(secs)
-                                        )
-                                    },
-                                    (None, false) => {
-                                        let t = automation.times[0];
-                                        format!(
-                                            "at {} UTC ({} more)",
-                                            lithe_proxy::proxy::scheduler::format_utc(t),
-                                            automation.times.len()
-                                        )
-                                    },
-                                    (None, true) => "no schedule".to_string(),
-                                };
-                            ui.weak(format!(
-                                "{schedule} · {}",
-                                match automation.mode {
-                                    lithe_proxy::proxy::automation::AutomationMode::Chat => "chat",
-                                    lithe_proxy::proxy::automation::AutomationMode::Agent => {
-                                        "agent"
-                                    },
-                                }
-                            ));
-                            ui.label(&automation.prompt);
-                            if !automation.enabled {
-                                ui.weak("(disabled)");
-                            }
-                        });
-                        ui.add_space(4.0);
-                    }
-                    if self.automations.is_empty() && self.automation_editor.is_none() {
-                        ui.weak("No automations yet — create one with New.");
-                    }
-                });
-                if let Some(id) = to_delete {
-                    self.delete_automation(&id);
-                }
+                self.automations_panel(ui);
             });
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            // Top toolbar.
-            ui.horizontal(|ui| {
-                ui.heading("Lithe UI");
-                ui.separator();
-                ui.checkbox(&mut self.panel_visibility.sessions, "Sessions");
-                ui.checkbox(&mut self.panel_visibility.workspace, "Workspace");
-                ui.checkbox(&mut self.panel_visibility.skills, "Skills");
-                ui.checkbox(&mut self.panel_visibility.automations, "Automations");
-                ui.separator();
-                ui.label("Model:");
-                egui::ComboBox::from_id_salt("model_picker")
-                    .selected_text(&self.model)
-                    .show_ui(ui, |ui| {
-                        for m in &self.models {
-                            ui.selectable_value(&mut self.model, m.clone(), m);
-                        }
-                    });
-                ui.separator();
-                ui.label("Mode:");
-                let mode_before = self.mode;
-                egui::ComboBox::from_id_salt("mode_picker")
-                    .selected_text(match self.mode {
-                        Mode::Chat => "Chat",
-                        Mode::Agent => "Agent",
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.mode, Mode::Chat, "Chat");
-                        ui.selectable_value(&mut self.mode, Mode::Agent, "Agent");
-                    });
-                if self.mode != mode_before {
-                    let path = ui_state::ui_state_path(std::path::Path::new(SESSION_DIR));
-                    let mode_name = if self.mode == Mode::Agent {
-                        "agent"
-                    } else {
-                        "chat"
-                    };
-                    log_io_error("save_mode", ui_state::save_mode(&path, mode_name));
-                }
-                if self.loading {
-                    ui.separator();
-                    if ui.button("Stop").clicked() {
-                        self.stop();
-                    }
-                }
-                ui.separator();
-                ui.checkbox(&mut self.show_agent_events, "Agent events");
-            });
-            ui.separator();
-
-            // Agent events inspector.
-            if self.show_agent_events {
-                ui.collapsing("Agent events", |ui| {
-                    let mut lines: Vec<String> = self
-                        .agent_events
-                        .iter()
-                        .map(|ev| {
-                            match ev {
-                                AgentEvent::ToolCallStarted {
-                                    name, arguments, ..
-                                } => {
-                                    format!("tool {name} start: {arguments}")
-                                },
-                                AgentEvent::ToolCallFinished { name, result, .. } => {
-                                    format!("tool {name} finish: {result}")
-                                },
-                                AgentEvent::AgentFinished { content } => {
-                                    format!("agent finished: {content}")
-                                },
-                                AgentEvent::AgentCapReached { iterations } => {
-                                    format!("iteration cap reached: {iterations}")
-                                },
-                                AgentEvent::AgentError { message } => {
-                                    format!("agent error: {message}")
-                                },
-                            }
-                        })
-                        .collect();
-                    if lines.is_empty() {
-                        lines.push("no events yet".to_string());
-                    }
-                    for line in lines {
-                        ui.monospace(line);
-                    }
-                });
-                ui.separator();
-            }
-
-            // In-conversation search bar.
-            ui.horizontal(|ui| {
-                ui.label("Search:");
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.search_query)
-                        .hint_text("find in this conversation")
-                        .desired_width(180.0),
-                );
-                if resp.changed() {
-                    self.recompute_search();
-                }
-                if ui.checkbox(&mut self.search_regex, "Regex").changed() {
-                    self.recompute_search();
-                }
-                if !self.search_results.is_empty() {
-                    let cur = self.current_match.unwrap_or(0);
-                    ui.label(format!("{}/{}", cur + 1, self.search_results.len()));
-                    if ui.small_button("↑").clicked() {
-                        self.step_search(-1);
-                    }
-                    if ui.small_button("↓").clicked() {
-                        self.step_search(1);
-                    }
-                } else if !self.search_query.trim().is_empty() {
-                    ui.weak("no matches");
-                }
-                if !self.search_query.trim().is_empty() && ui.small_button("✕").clicked() {
-                    self.search_query.clear();
-                    self.clear_search();
-                }
-            });
-
-            // Message list.
-            let mut retry_requested = false;
-            let scroll_target = self.need_scroll_to.take();
-            let search_active =
-                !self.search_query.trim().is_empty() && !self.search_results.is_empty();
-            egui::ScrollArea::vertical()
-                .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    if self.messages.len() > self.visible {
-                        if ui
-                            .button(format!(
-                                "See older… ({} more)",
-                                self.messages.len() - self.visible
-                            ))
-                            .clicked()
-                        {
-                            self.visible = lithe_proxy::proxy::paging::page_more(
-                                self.visible,
-                                self.show_more_increment,
-                                self.messages.len(),
-                            );
-                        }
-                        ui.add_space(4.0);
-                    }
-                    let start = lithe_proxy::proxy::paging::visible_start(
-                        self.visible,
-                        self.messages.len(),
-                    );
-                    for (i, msg) in self.messages[start..].iter().enumerate() {
-                        let index = start + i;
-                        let is_match = search_active && self.search_results.contains(&index);
-                        let is_current = self
-                            .current_match
-                            .map(|c| self.search_results.get(c) == Some(&index))
-                            .unwrap_or(false);
-                        let group_resp = ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.strong(&msg.role);
-                                if ui.small_button("Copy").clicked() {
-                                    ui.ctx().copy_text(msg.content.clone());
-                                }
-                                // Retry regenerates the most recent completed
-                                // assistant reply (re-runs its turn).
-                                if !self.loading
-                                    && msg.role == "assistant"
-                                    && index == self.messages.len() - 1
-                                    && ui.small_button("Retry").clicked()
-                                {
-                                    retry_requested = true;
-                                }
-                            });
-                            if let Some(reasoning) = &msg.reasoning {
-                                ui.collapsing("Thinking", |ui| {
-                                    ui.label(reasoning);
-                                });
-                            }
-                            if is_match {
-                                let ranges = lithe_proxy::proxy::search::match_ranges(
-                                    &msg.content,
-                                    &self.search_query,
-                                    self.search_regex,
-                                );
-                                render_search_highlighted(ui, &msg.content, &ranges, is_current);
-                            } else {
-                                // Render content as markdown.
-                                for block in markdown::parse(&msg.content) {
-                                    match block {
-                                        markdown::Block::Paragraph(spans) => {
-                                            ui.horizontal_wrapped(|ui| {
-                                                for span in spans {
-                                                    match span {
-                                                        markdown::Span::Text(t) => {
-                                                            ui.label(t);
-                                                        },
-                                                        markdown::Span::InlineCode(c) => {
-                                                            ui.code(c);
-                                                        },
-                                                        markdown::Span::Bold(b) => {
-                                                            ui.strong(b);
-                                                        },
-                                                    }
-                                                }
-                                            });
-                                        },
-                                        markdown::Block::CodeBlock { lang, code } => {
-                                            ui.add_space(4.0);
-                                            ui.group(|ui| {
-                                                ui.horizontal(|ui| {
-                                                    let label = if lang.is_empty() {
-                                                        "text"
-                                                    } else {
-                                                        &lang
-                                                    };
-                                                    ui.weak(format!("lang: {label}"));
-                                                    if ui.button("Copy").clicked() {
-                                                        ui.ctx().copy_text(code.clone());
-                                                    }
-                                                });
-                                                ui.add(
-                                                    egui::TextEdit::multiline(&mut code.as_str())
-                                                        .code_editor()
-                                                        .desired_width(f32::INFINITY),
-                                                );
-                                            });
-                                            ui.add_space(4.0);
-                                        },
-                                        markdown::Block::ListItem(item) => {
-                                            ui.horizontal(|ui| {
-                                                ui.label("•");
-                                                ui.label(item);
-                                            });
-                                        },
-                                    }
-                                }
-                            }
-                        });
-                        if scroll_target == Some(index) {
-                            ui.scroll_to_rect(group_resp.response.rect, Some(egui::Align::Center));
-                        }
-                        ui.add_space(4.0);
-                    }
-                    if self.loading {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Thinking / streaming...");
-                        });
-                    }
-                });
-
-            if retry_requested {
-                self.retry();
-            }
-
-            // Agent run control: Continue after iteration cap, Try again after
-            // error. Shown only when no run is active.
-            if !self.loading {
-                match self.last_agent_outcome {
-                    Some(AgentOutcome::Cap) => {
-                        ui.horizontal(|ui| {
-                            ui.label("Agent hit its iteration cap.");
-                            if ui.button("Continue").clicked() {
-                                self.continue_agent();
-                            }
-                        });
-                    },
-                    Some(AgentOutcome::Error) => {
-                        ui.horizontal(|ui| {
-                            ui.label("Agent run errored.");
-                            if ui.button("Try again").clicked() {
-                                self.retry();
-                            }
-                        });
-                    },
-                    None => {},
-                }
-            }
-
-            // Pending sends (send-later) overview.
-            if !self.pending_list.is_empty() {
-                ui.collapsing(
-                    format!("Pending sends ({})", self.pending_list.len()),
-                    |ui| {
-                        let due = lithe_proxy::proxy::scheduler::now_secs();
-                        let mut to_cancel: Option<String> = None;
-                        for send in self.pending_list.clone() {
-                            ui.horizontal(|ui| {
-                                ui.label(lithe_proxy::proxy::scheduler::format_utc(
-                                    send.due_at_secs,
-                                ));
-                                let overdue = send.due_at_secs <= due;
-                                ui.label(format!(
-                                    "{}{}",
-                                    if overdue { "⚠ " } else { "" },
-                                    send.message
-                                ));
-                                if ui.small_button("Cancel").clicked() {
-                                    to_cancel = Some(send.id.clone());
-                                }
-                            });
-                        }
-                        if let Some(id) = to_cancel {
-                            self.cancel_pending_send(&id);
-                        }
-                    },
-                );
-            }
-
-            // File editor (shown when a file is open).
-            if self.open_file.is_some() {
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.strong(self.open_file.as_deref().unwrap_or(""));
-                    if ui.button("Close").clicked() {
-                        self.open_file = None;
-                        self.edited_content.clear();
-                    }
-                    if ui.button("Save").clicked() {
-                        let root = self.agent_state.lock().unwrap().workspace_root.clone();
-                        let write = lithe_proxy::proxy::agent::WriteFileTool::new(root);
-                        let path = self.open_file.clone().unwrap_or_default();
-                        match write.execute(&json!({"path": path, "content": self.edited_content}))
-                        {
-                            Ok(_) => {
-                                self.messages.push(Message {
-                                    role:      "system".to_string(),
-                                    content:   format!("Saved {path}"),
-                                    reasoning: None,
-                                });
-                                self.save_history();
-                            },
-                            Err(e) => {
-                                self.messages.push(Message {
-                                    role:      "system".to_string(),
-                                    content:   format!("Save failed: {e}"),
-                                    reasoning: None,
-                                });
-                            },
-                        }
-                    }
-                });
-                let mut content = std::mem::take(&mut self.edited_content);
-                egui::ScrollArea::vertical()
-                    .max_height(FILE_EDITOR_HEIGHT)
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut content)
-                                .code_editor()
-                                .desired_rows(8)
-                                .desired_width(f32::INFINITY),
-                        );
-                    });
-                self.edited_content = content;
-                ui.separator();
-            }
-
-            // Input area.
-            ui.separator();
-            let input_id = ui.id().with("chat_input");
-            let input_focused = ui.memory(|m| m.focused() == Some(input_id));
-
-            // Intercept Enter before the MultiEdit sees it. Shift+Enter passes
-            // through to the editor, which inserts a newline; plain Enter and
-            // Alt+Enter are consumed and submit the message.
-            let mut submit_after = false;
-            if input_focused
-                && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                && !ui.input(|i| i.modifiers.shift)
-                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
-            {
-                submit_after = true;
-            }
-
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.input)
-                        .id(input_id)
-                        .hint_text(
-                            "Type a message… (Enter send, Shift+Enter newline, Alt+Enter queue)",
-                        )
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY),
-                );
-                if submit_after {
-                    self.submit();
-                }
-                if ui.button("Send").clicked() {
-                    self.submit();
-                }
-                if ui.button("Send later…").clicked() {
-                    self.show_schedule_form = !self.show_schedule_form;
-                }
-            });
-
-            // Send-later schedule form.
-            if self.show_schedule_form {
-                ui.horizontal(|ui| {
-                    ui.label("Delay:");
-                    ui.add(
-                        egui::DragValue::new(&mut self.send_later_delay)
-                            .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
-                    );
-                    egui::ComboBox::from_id_salt("send_later_unit")
-                        .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
-                            self.send_later_unit,
-                        ))
-                        .show_ui(ui, |ui| {
-                            for unit in [
-                                lithe_proxy::proxy::delay::DelayUnit::Minutes,
-                                lithe_proxy::proxy::delay::DelayUnit::Hours,
-                                lithe_proxy::proxy::delay::DelayUnit::Days,
-                            ] {
-                                ui.selectable_value(
-                                    &mut self.send_later_unit,
-                                    unit,
-                                    lithe_proxy::proxy::delay::delay_unit_label(unit),
-                                );
-                            }
-                        });
-                    ui.label("or absolute UTC:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.send_later_datetime)
-                            .hint_text("YYYY-MM-DDTHH:MM[:SS]Z"),
-                    );
-                    if ui.button("Schedule").clicked() {
-                        let status = self.schedule_send_later();
-                        ui.horizontal(|ui| {
-                            ui.label(status);
-                        });
-                    }
-                });
-                if !self.send_later_datetime.is_empty()
-                    && lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime)
-                        .is_none()
-                {
-                    ui.weak("datetime ignored: expected YYYY-MM-DDTHH:MM[:SS]Z");
-                }
-            }
-
-            // Status footer: live proxy snapshot (model, tokens, headroom).
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                let snapshot = self
-                    .state
-                    .0
-                    .router()
-                    .status_snapshot(std::time::Instant::now());
-                let total_requests: u64 =
-                    snapshot.deployments.iter().map(|d| d.requests_served).sum();
-                let total_tokens: u64 = snapshot.deployments.iter().map(|d| d.tokens_served).sum();
-                ui.label(format!(
-                    "Model: {} | requests: {} | tokens: {} | deployments: {}",
-                    self.model,
-                    total_requests,
-                    total_tokens,
-                    snapshot.deployments.len()
-                ));
-                ui.separator();
-                match self.last_served.as_deref() {
-                    Some(key) => {
-                        ui.label(format!("last turn served by: {key}"));
-                    },
-                    None => {
-                        ui.label("last turn: not routed yet");
-                    },
-                }
-                ui.separator();
-                // Headroom: first window of the most-recently-updated limited
-                // deployment.
-                let mut limited = snapshot
-                    .deployments
-                    .iter()
-                    .filter(|d| !d.unlimited)
-                    .collect::<Vec<_>>();
-                limited.sort_by_key(|d| std::cmp::Reverse(d.requests_served));
-                if let Some(d) = limited.first() {
-                    let windows: Vec<String> = d
-                        .windows
-                        .iter()
-                        .map(|w| format!("{} {}/{}", w.kind, w.used, w.max))
-                        .collect();
-                    ui.label(format!("limiter ({}): {}", d.model, windows.join(", ")));
-                } else {
-                    ui.label("limiter: unlimited");
-                }
-            });
+            self.toolbar(ui);
+            self.agent_events_inspector(ui);
+            self.conversation_search_bar(ui);
+            self.message_list(ui);
+            self.agent_run_control(ui);
+            self.pending_sends_view(ui);
+            self.file_editor(ui);
+            self.input_area(ui);
+            self.send_later_form(ui);
+            self.status_footer(ui);
         });
     }
 }
