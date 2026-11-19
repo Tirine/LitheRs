@@ -167,18 +167,20 @@ fn install_fonts(ctx: &egui::Context, extra: &[String]) {
 
 #[derive(Serialize, Deserialize, Default)]
 struct Message {
-    role:      String,
-    content:   String,
+    role:       String,
+    content:    String,
     /// Optional reasoning/thinking text, rendered separately from content.
-    reasoning: Option<String>,
+    reasoning:  Option<String>,
+    tool_calls: Vec<serde_json::Value>,
 }
 
 impl From<SessionMessage> for Message {
     fn from(m: SessionMessage) -> Self {
         Self {
-            role:      m.role,
-            content:   m.content,
-            reasoning: m.reasoning,
+            role:       m.role,
+            content:    m.content,
+            reasoning:  m.reasoning,
+            tool_calls: m.tool_calls.unwrap_or_default(),
         }
     }
 }
@@ -186,9 +188,10 @@ impl From<SessionMessage> for Message {
 impl From<&Message> for SessionMessage {
     fn from(m: &Message) -> Self {
         Self {
-            role:      m.role.clone(),
-            content:   m.content.clone(),
-            reasoning: m.reasoning.clone(),
+            role:       m.role.clone(),
+            content:    m.content.clone(),
+            reasoning:  m.reasoning.clone(),
+            tool_calls: Some(m.tool_calls.clone()),
         }
     }
 }
@@ -706,14 +709,16 @@ impl LitheApp {
         // A fresh turn invalidates the previous agent run's outcome.
         self.last_agent_outcome = None;
         self.messages.push(Message {
-            role:      "user".to_string(),
-            content:   prompt.clone(),
-            reasoning: None,
+            role:       "user".to_string(),
+            content:    prompt.clone(),
+            reasoning:  None,
+            tool_calls: Vec::new(),
         });
         self.messages.push(Message {
-            role:      "assistant".to_string(),
-            content:   String::new(),
-            reasoning: None,
+            role:       "assistant".to_string(),
+            content:    String::new(),
+            reasoning:  None,
+            tool_calls: Vec::new(),
         });
         self.loading = true;
 
@@ -791,9 +796,10 @@ impl LitheApp {
             return;
         };
         self.messages.push(Message {
-            role:      "assistant".to_string(),
-            content:   String::new(),
-            reasoning: None,
+            role:       "assistant".to_string(),
+            content:    String::new(),
+            reasoning:  None,
+            tool_calls: Vec::new(),
         });
         self.loading = true;
 
@@ -1249,10 +1255,13 @@ impl LitheApp {
                 // placeholder (created in `submit`).
                 let mut acc = lithe_proxy::proxy::delta::AssistantDeltas::default();
                 let terminal = lithe_proxy::proxy::delta::apply_response_chunk(&mut acc, &val);
-                if (!acc.content.is_empty() || !acc.reasoning.is_empty())
+                if (!acc.content.is_empty()
+                    || !acc.reasoning.is_empty()
+                    || !acc.tool_calls.is_empty())
                     && let Some(last) = self.messages.last_mut()
                 {
                     last.content.push_str(&acc.content);
+                    last.tool_calls.append(&mut acc.tool_calls);
                     match &mut last.reasoning {
                         Some(r) => r.push_str(&acc.reasoning),
                         None if !acc.reasoning.is_empty() => {
@@ -2182,6 +2191,16 @@ impl LitheApp {
                                 ui.label(reasoning);
                             });
                         }
+                        if !msg.tool_calls.is_empty() {
+                            ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
+                                for call in &msg.tool_calls {
+                                    let name = call["function"]["name"].as_str().unwrap_or("?");
+                                    let arguments =
+                                        call["function"]["arguments"].as_str().unwrap_or("");
+                                    ui.monospace(format!("{name}({arguments})"));
+                                }
+                            });
+                        }
                         if is_match {
                             let ranges = lithe_proxy::proxy::search::match_ranges(
                                 &msg.content,
@@ -2330,17 +2349,19 @@ impl LitheApp {
                     match write.execute(&json!({"path": path, "content": self.edited_content})) {
                         Ok(_) => {
                             self.messages.push(Message {
-                                role:      "system".to_string(),
-                                content:   format!("Saved {path}"),
-                                reasoning: None,
+                                role:       "system".to_string(),
+                                content:    format!("Saved {path}"),
+                                reasoning:  None,
+                                tool_calls: Vec::new(),
                             });
                             self.save_history();
                         },
                         Err(e) => {
                             self.messages.push(Message {
-                                role:      "system".to_string(),
-                                content:   format!("Save failed: {e}"),
-                                reasoning: None,
+                                role:       "system".to_string(),
+                                content:    format!("Save failed: {e}"),
+                                reasoning:  None,
+                                tool_calls: Vec::new(),
                             });
                         },
                     }

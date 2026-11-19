@@ -26,11 +26,13 @@ pub struct SessionMeta {
 /// A message in a conversation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionMessage {
-    pub role:      String,
-    pub content:   String,
+    pub role:       String,
+    pub content:    String,
     /// Optional reasoning/thinking text, rendered separately from content.
     #[serde(default)]
-    pub reasoning: Option<String>,
+    pub reasoning:  Option<String>,
+    #[serde(default)]
+    pub tool_calls: Option<Vec<serde_json::Value>>,
 }
 
 /// Full session content (history only; metadata is stored separately).
@@ -205,14 +207,16 @@ mod tests {
             &id,
             &[
                 SessionMessage {
-                    role:      "user".into(),
-                    content:   "hi".into(),
-                    reasoning: None,
+                    role:       "user".into(),
+                    content:    "hi".into(),
+                    reasoning:  None,
+                    tool_calls: None,
                 },
                 SessionMessage {
-                    role:      "assistant".into(),
-                    content:   "hello!".into(),
-                    reasoning: None,
+                    role:       "assistant".into(),
+                    content:    "hello!".into(),
+                    reasoning:  None,
+                    tool_calls: None,
                 },
             ],
         );
@@ -245,18 +249,20 @@ mod tests {
         store.save(
             &a,
             &[SessionMessage {
-                role:      "user".into(),
-                content:   "x".into(),
-                reasoning: None,
+                role:       "user".into(),
+                content:    "x".into(),
+                reasoning:  None,
+                tool_calls: None,
             }],
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
         store.save(
             &b,
             &[SessionMessage {
-                role:      "user".into(),
-                content:   "y".into(),
-                reasoning: None,
+                role:       "user".into(),
+                content:    "y".into(),
+                reasoning:  None,
+                tool_calls: None,
             }],
         );
         let metas = store.list();
