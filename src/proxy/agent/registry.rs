@@ -15,7 +15,9 @@ pub struct ToolRegistry {
 pub struct AgentState {
     pub registry:       ToolRegistry,
     pub workspace_root: PathBuf,
-    /// Active skills (by name) that contribute instructions/tools to the loop.
+    /// All known skills, keyed by name.
+    pub skills:         HashMap<String, Arc<dyn Skill>>,
+    /// Active skills (by name) that contribute instructions to the loop.
     pub active_skills:  Vec<String>,
 }
 
@@ -24,16 +26,24 @@ impl AgentState {
         Self {
             registry: ToolRegistry::default(),
             workspace_root,
+            skills: HashMap::new(),
             active_skills: Vec::new(),
         }
     }
 
     pub fn register(&mut self, tool: Arc<dyn Tool>) -> bool { self.registry.register(tool) }
 
-    /// Activate a skill by name. Returns `false` if already active.
+    /// Register a skill by name. Returns `false` if the name is taken.
+    pub fn register_skill(&mut self, skill: Arc<dyn Skill>) -> bool {
+        self.skills
+            .insert(skill.name().to_string(), skill)
+            .is_none()
+    }
+
+    /// Activate a skill by name. Returns `false` if unknown or already active.
     pub fn activate_skill(&mut self, name: impl Into<String>) -> bool {
         let name = name.into();
-        if self.active_skills.contains(&name) {
+        if !self.skills.contains_key(&name) || self.active_skills.contains(&name) {
             return false;
         }
         self.active_skills.push(name);
@@ -54,10 +64,10 @@ impl AgentState {
     pub fn active_skills(&self) -> &[String] { &self.active_skills }
 
     /// Collect instructions from all active skills into a single string.
-    pub fn active_instructions(&self, skills: &[Arc<dyn Skill>]) -> String {
+    pub fn active_instructions(&self) -> String {
         let mut parts = Vec::new();
-        for skill in skills {
-            if self.active_skills.contains(&skill.name().to_string())
+        for name in &self.active_skills {
+            if let Some(skill) = self.skills.get(name)
                 && let Some(instr) = skill.instructions()
             {
                 parts.push(format!("[{}] {}", skill.name(), instr));
@@ -123,5 +133,56 @@ mod tests {
         let second = Arc::new(EchoTool);
         assert!(!reg.register(second));
         assert_eq!(reg.len(), 1);
+    }
+
+    struct TestSkill(Option<String>);
+
+    impl Skill for TestSkill {
+        fn name(&self) -> &str { "t" }
+
+        fn description(&self) -> &str { "test skill" }
+
+        fn instructions(&self) -> Option<&str> { self.0.as_deref() }
+    }
+
+    fn state_with_skill() -> AgentState {
+        let mut s = AgentState::new(PathBuf::from("/ws"));
+        assert!(s.register_skill(Arc::new(TestSkill(Some("do x".to_string())))));
+        s
+    }
+
+    #[test]
+    fn register_skill_duplicate_rejected() {
+        let mut s = AgentState::new(PathBuf::from("/ws"));
+        assert!(s.register_skill(Arc::new(TestSkill(Some("a".to_string())))));
+        assert!(!s.register_skill(Arc::new(TestSkill(Some("b".to_string())))));
+        assert_eq!(s.skills.len(), 1);
+    }
+
+    #[test]
+    fn activate_unknown_skill_rejected() {
+        let mut s = state_with_skill();
+        assert!(!s.activate_skill("nope"));
+        assert!(s.active_skills().is_empty());
+    }
+
+    #[test]
+    fn activate_deactivate_roundtrip() {
+        let mut s = state_with_skill();
+        assert!(s.activate_skill("t"));
+        assert_eq!(s.active_skills(), &["t".to_string()]);
+        assert!(!s.activate_skill("t"), "double activate rejected");
+        assert!(s.deactivate_skill("t"));
+        assert!(s.active_skills().is_empty());
+        assert!(!s.deactivate_skill("t"), "double deactivate rejected");
+    }
+
+    #[test]
+    fn active_instructions_only_for_active_skills() {
+        let mut s = state_with_skill();
+        assert_eq!(s.active_instructions(), "");
+        assert!(s.activate_skill("t"));
+        let instr = s.active_instructions();
+        assert!(instr.contains("[t]") && instr.contains("do x"));
     }
 }

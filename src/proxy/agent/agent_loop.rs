@@ -54,6 +54,22 @@ impl AgentLoop {
             .map(|t| to_openai_tool(t.as_ref()))
             .collect();
 
+        // Prepend active-skill instructions as a system message once per run.
+        let skill_instructions = self.agent_state.active_instructions();
+        if !skill_instructions.is_empty()
+            && !messages.first().is_some_and(|m| {
+                m.get("role").and_then(|r| r.as_str()) == Some("system")
+                    && m.get("content")
+                        .and_then(|c| c.as_str())
+                        .is_some_and(|c| c.contains("[Skills]"))
+            })
+        {
+            messages.insert(
+                0,
+                json!({"role": "system", "content": format!("[Skills] {}", skill_instructions)}),
+            );
+        }
+
         for _iteration in 0..self.max_iterations {
             if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
                 return Err("Agent cancelled by user".to_string());
