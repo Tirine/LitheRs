@@ -26,8 +26,11 @@ pub struct SessionMeta {
 /// A message in a conversation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionMessage {
-    pub role:    String,
-    pub content: String,
+    pub role:      String,
+    pub content:   String,
+    /// Optional reasoning/thinking text, rendered separately from content.
+    #[serde(default)]
+    pub reasoning: Option<String>,
 }
 
 /// Full session content (history only; metadata is stored separately).
@@ -202,12 +205,14 @@ mod tests {
             &id,
             &[
                 SessionMessage {
-                    role:    "user".into(),
-                    content: "hi".into(),
+                    role:      "user".into(),
+                    content:   "hi".into(),
+                    reasoning: None,
                 },
                 SessionMessage {
-                    role:    "assistant".into(),
-                    content: "hello!".into(),
+                    role:      "assistant".into(),
+                    content:   "hello!".into(),
+                    reasoning: None,
                 },
             ],
         );
@@ -240,16 +245,18 @@ mod tests {
         store.save(
             &a,
             &[SessionMessage {
-                role:    "user".into(),
-                content: "x".into(),
+                role:      "user".into(),
+                content:   "x".into(),
+                reasoning: None,
             }],
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
         store.save(
             &b,
             &[SessionMessage {
-                role:    "user".into(),
-                content: "y".into(),
+                role:      "user".into(),
+                content:   "y".into(),
+                reasoning: None,
             }],
         );
         let metas = store.list();

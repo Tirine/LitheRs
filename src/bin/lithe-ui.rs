@@ -140,10 +140,12 @@ fn install_fonts(ctx: &egui::Context, extra: &[String]) {
     ctx.set_fonts(fonts);
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 struct Message {
-    role:    String,
-    content: String,
+    role:      String,
+    content:   String,
+    /// Optional reasoning/thinking text, rendered separately from content.
+    reasoning: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -212,8 +214,9 @@ impl LitheApp {
                     .iter()
                     .map(|m| {
                         SessionMessage {
-                            role:    m.role.clone(),
-                            content: m.content.clone(),
+                            role:      m.role.clone(),
+                            content:   m.content.clone(),
+                            reasoning: None,
                         }
                     })
                     .collect();
@@ -230,8 +233,9 @@ impl LitheApp {
                 .into_iter()
                 .map(|m| {
                     Message {
-                        role:    m.role,
-                        content: m.content,
+                        role:      m.role,
+                        content:   m.content,
+                        reasoning: m.reasoning,
                     }
                 })
                 .collect()
@@ -370,12 +374,14 @@ impl LitheApp {
             return;
         };
         self.messages.push(Message {
-            role:    "user".to_string(),
-            content: prompt.clone(),
+            role:      "user".to_string(),
+            content:   prompt.clone(),
+            reasoning: None,
         });
         self.messages.push(Message {
-            role:    "assistant".to_string(),
-            content: String::new(),
+            role:      "assistant".to_string(),
+            content:   String::new(),
+            reasoning: None,
         });
         self.loading = true;
 
@@ -453,8 +459,9 @@ impl LitheApp {
             .iter()
             .map(|m| {
                 SessionMessage {
-                    role:    m.role.clone(),
-                    content: m.content.clone(),
+                    role:      m.role.clone(),
+                    content:   m.content.clone(),
+                    reasoning: m.reasoning.clone(),
                 }
             })
             .collect();
@@ -474,8 +481,9 @@ impl LitheApp {
             .into_iter()
             .map(|m| {
                 Message {
-                    role:    m.role,
-                    content: m.content,
+                    role:      m.role,
+                    content:   m.content,
+                    reasoning: m.reasoning,
                 }
             })
             .collect();
@@ -499,40 +507,35 @@ impl eframe::App for LitheApp {
             let text = String::from_utf8_lossy(&chunk).into_owned();
             for line in text.lines() {
                 let line = line.trim();
-                if let Some(data) = line.strip_prefix("data: ") {
-                    if data == "[DONE]" {
-                        finished = true;
-                        continue;
+                if line.is_empty() {
+                    continue;
+                }
+                let data = line.strip_prefix("data: ").unwrap_or(line);
+                if data == "[DONE]" {
+                    finished = true;
+                    continue;
+                }
+                let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
+                    continue;
+                };
+                // Accumulate content and reasoning into the trailing assistant
+                // placeholder (created in `submit`).
+                let mut acc = lithe_proxy::proxy::delta::AssistantDeltas::default();
+                let terminal = lithe_proxy::proxy::delta::apply_response_chunk(&mut acc, &val);
+                if (!acc.content.is_empty() || !acc.reasoning.is_empty())
+                    && let Some(last) = self.messages.last_mut()
+                {
+                    last.content.push_str(&acc.content);
+                    match &mut last.reasoning {
+                        Some(r) => r.push_str(&acc.reasoning),
+                        None if !acc.reasoning.is_empty() => {
+                            last.reasoning = Some(acc.reasoning);
+                        },
+                        _ => {},
                     }
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
-                        if let Some(delta) = val["choices"][0]["delta"]["content"].as_str() {
-                            if let Some(last) = self.messages.last_mut() {
-                                last.content.push_str(delta);
-                            }
-                        } else if let Some(content) =
-                            val["choices"][0]["message"]["content"].as_str()
-                        {
-                            if let Some(last) = self.messages.last_mut() {
-                                last.content.push_str(content);
-                            }
-                        } else if let Some(err) = val["error"]["message"].as_str()
-                            && let Some(last) = self.messages.last_mut()
-                        {
-                            last.content.push_str(&format!("\nError: {err}"));
-                            finished = true;
-                        }
-                    }
-                } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
-                    // Non-stream JSON response.
-                    if let Some(content) = val["choices"][0]["message"]["content"].as_str() {
-                        if let Some(last) = self.messages.last_mut() {
-                            last.content.push_str(content);
-                        }
-                    } else if let Some(err) = val["error"]["message"].as_str()
-                        && let Some(last) = self.messages.last_mut()
-                    {
-                        last.content.push_str(&format!("\nError: {err}"));
-                    }
+                }
+                // Non-stream message/error chunks are terminal.
+                if terminal {
                     finished = true;
                 }
             }
@@ -786,6 +789,11 @@ impl eframe::App for LitheApp {
                     for msg in &self.messages[start..] {
                         ui.group(|ui| {
                             ui.strong(&msg.role);
+                            if let Some(reasoning) = &msg.reasoning {
+                                ui.collapsing("Thinking", |ui| {
+                                    ui.label(reasoning);
+                                });
+                            }
                             ui.label(&msg.content);
                         });
                         ui.add_space(4.0);
@@ -815,15 +823,17 @@ impl eframe::App for LitheApp {
                         {
                             Ok(_) => {
                                 self.messages.push(Message {
-                                    role:    "system".to_string(),
-                                    content: format!("Saved {path}"),
+                                    role:      "system".to_string(),
+                                    content:   format!("Saved {path}"),
+                                    reasoning: None,
                                 });
                                 self.save_history();
                             },
                             Err(e) => {
                                 self.messages.push(Message {
-                                    role:    "system".to_string(),
-                                    content: format!("Save failed: {e}"),
+                                    role:      "system".to_string(),
+                                    content:   format!("Save failed: {e}"),
+                                    reasoning: None,
                                 });
                             },
                         }
