@@ -1727,7 +1727,17 @@ impl LitheApp {
                         .cloned()
                         .unwrap_or_default();
                     match s.trim().parse::<f64>() {
-                        Ok(n) => values.push((field.name.clone(), json!(n))),
+                        Ok(n) => {
+                            // Emit integers for whole-number inputs so tools
+                            // that read `as_u64`/
+                            // `as_i64` (e.g. depth, timeout_secs)
+                            // see a real integer instead of a float.
+                            if n.fract() == 0.0 && n >= 0.0 && n <= u64::MAX as f64 {
+                                values.push((field.name.clone(), json!(n as u64)));
+                            } else {
+                                values.push((field.name.clone(), json!(n)));
+                            }
+                        },
                         Err(_) => {
                             self.tool_test_result = format!("invalid number for '{}'", field.name);
                             return;
@@ -2449,6 +2459,10 @@ impl LitheApp {
             } else {
                 ui.label("limiter: unlimited");
             }
+            if !self.reload_status.is_empty() {
+                ui.separator();
+                ui.weak(&self.reload_status);
+            }
         });
     }
 }
@@ -2506,6 +2520,14 @@ impl eframe::App for LitheApp {
 
         self.drain_background();
 
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            self.toolbar(ui);
+        });
+
+        egui::TopBottomPanel::bottom("status_footer").show(ctx, |ui| {
+            self.status_footer(ui);
+        });
+
         if self.panel_visibility.is_visible(panels::Panel::Sessions) {
             egui::SidePanel::left("sessions_panel").show(ctx, |ui| {
                 self.sessions_panel(ui);
@@ -2531,7 +2553,6 @@ impl eframe::App for LitheApp {
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            self.toolbar(ui);
             self.agent_events_inspector(ui);
             self.conversation_search_bar(ui);
             self.message_list(ui);
@@ -2540,7 +2561,6 @@ impl eframe::App for LitheApp {
             self.file_editor(ui);
             self.input_area(ui);
             self.send_later_form(ui);
-            self.status_footer(ui);
         });
     }
 }
