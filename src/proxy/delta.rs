@@ -25,6 +25,7 @@ pub fn apply_response_chunk(acc: &mut AssistantDeltas, val: &Value) -> bool {
     let choice = val["choices"].get(0);
     if let Some(delta) = choice.and_then(|ch| ch.get("delta")) {
         if let Some(reasoning) = delta["reasoning_content"].as_str() {
+            tracing::debug!(reasoning = %reasoning, "accumulating reasoning delta");
             acc.reasoning.push_str(reasoning);
         }
         if let Some(content) = delta["content"].as_str() {
@@ -33,6 +34,7 @@ pub fn apply_response_chunk(acc: &mut AssistantDeltas, val: &Value) -> bool {
         false
     } else if let Some(message) = choice.and_then(|ch| ch.get("message")) {
         if let Some(reasoning) = message["reasoning_content"].as_str() {
+            tracing::debug!(reasoning = %reasoning, "accumulating reasoning message");
             acc.reasoning.push_str(reasoning);
         }
         if let Some(content) = message["content"].as_str() {

@@ -1090,6 +1090,19 @@ impl LitheApp {
         };
         self.last_served = self.state.0.router().last_served(route_model);
         self.save_history();
+
+        // Debug: summarize reasoning presence on the last assistant message.
+        if let Some(last) = self.messages.last()
+            && last.role == "assistant"
+        {
+            tracing::debug!(
+                role = %last.role,
+                has_reasoning = last.reasoning.is_some(),
+                reasoning_len = last.reasoning.as_ref().map_or(0, String::len),
+                "turn assistant message"
+            );
+        }
+
         if !self.search_query.trim().is_empty() {
             self.recompute_search();
         }
