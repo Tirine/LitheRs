@@ -1,3 +1,5 @@
+mod mcp;
+
 use {
     axum::{
         Json,

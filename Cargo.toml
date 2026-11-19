@@ -23,5 +23,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tokio-util = "0.7.20"
 
+[[bin]]
+name = "mcp-echo-server"
+path = "src/bin/mcp-echo-server.rs"
+
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -1,5 +1,6 @@
 pub mod agent_loop;
 pub mod file_tools;
+pub mod mcp;
 pub mod native_tools;
 pub mod registry;
 pub mod skill;
@@ -9,6 +10,7 @@ pub mod workspace_tree;
 pub use {
     agent_loop::AgentLoop,
     file_tools::{ReadFileTool, WriteFileTool},
+    mcp::{McpClient, McpTool, McpToolSpec},
     native_tools::{ListDirTool, RunCommandTool, SearchTool},
     registry::{AgentState, ToolRegistry},
     skill::{BasicSkill, Skill, load_skill_from_path, parse_skill_markdown},
