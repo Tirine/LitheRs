@@ -203,6 +203,30 @@ struct LitheApp {
     last_agent_history:     Option<Vec<serde_json::Value>>,
     /// Which left side panels are shown (session-scoped).
     panel_visibility:       lithe_proxy::proxy::panels::PanelVisibility,
+    /// Pending sends received from the background scheduler.
+    pending_fire:           VecDeque<lithe_proxy::proxy::scheduler::PendingSend>,
+    /// Receiver for due pending sends.
+    pending_send_rx:
+        Option<tokio::sync::mpsc::UnboundedReceiver<lithe_proxy::proxy::scheduler::PendingSend>>,
+    /// Delay amount for "Send later" quick scheduling.
+    send_later_delay:       u64,
+    /// Delay unit for "Send later" quick scheduling.
+    send_later_unit:        SendLaterUnit,
+    /// Optional absolute UTC datetime text for "Send later".
+    send_later_datetime:    String,
+    /// Whether the schedule form is shown.
+    show_schedule_form:     bool,
+    /// Cached pending sends for the Pending list.
+    pending_sends:          Vec<lithe_proxy::proxy::scheduler::PendingSend>,
+    /// Last time the pending list was reloaded from disk.
+    last_pending_refresh:   std::time::Instant,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum SendLaterUnit {
+    Minutes,
+    Hours,
+    Days,
 }
 
 impl LitheApp {
@@ -295,7 +319,7 @@ impl LitheApp {
             _ => Mode::Chat,
         };
 
-        Self {
+        let mut app = Self {
             state: boot.state.clone(),
             session: ChatSession::new(boot.state.0.clone()),
             runtime,
@@ -331,7 +355,39 @@ impl LitheApp {
             last_agent_outcome: None,
             last_agent_history: None,
             panel_visibility: lithe_proxy::proxy::panels::PanelVisibility::default(),
-        }
+            pending_fire: VecDeque::new(),
+            pending_send_rx: None,
+            send_later_delay: 1,
+            send_later_unit: SendLaterUnit::Minutes,
+            send_later_datetime: String::new(),
+            show_schedule_form: false,
+            pending_sends: Vec::new(),
+            last_pending_refresh: std::time::Instant::now(),
+        };
+
+        // Spawn background scheduler ticker.
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let session_dir = PathBuf::from(SESSION_DIR);
+        app.pending_send_rx = Some(rx);
+        let runtime_handle = app.runtime.handle().clone();
+        runtime_handle.spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
+            loop {
+                ticker.tick().await;
+                let path = lithe_proxy::proxy::scheduler::pending_path(&session_dir);
+                let pending = lithe_proxy::proxy::scheduler::load_pending(&path);
+                let now = lithe_proxy::proxy::scheduler::now_secs();
+                let (due, rest) = lithe_proxy::proxy::scheduler::partition_due(&pending, now);
+                if !due.is_empty() {
+                    for item in due {
+                        let _ = tx.send(item);
+                    }
+                    let _ = lithe_proxy::proxy::scheduler::save_pending(&path, &rest);
+                }
+            }
+        });
+
+        app
     }
 
     /// Render the workspace file tree lazily: only directories in
@@ -509,14 +565,95 @@ impl LitheApp {
         self.active_abort = Some(abort);
     }
 
+    fn fire_pending_send(&mut self, send: lithe_proxy::proxy::scheduler::PendingSend) {
+        if let Some(target_id) = send.session_id {
+            self.switch_session(&target_id);
+        }
+        self.run_turn(send.message);
+    }
+
     fn drain_queue(&mut self) {
         if self.loading {
+            return;
+        }
+        // Prioritize pending sends over user queue.
+        if let Some(send) = self.pending_fire.pop_front() {
+            self.fire_pending_send(send);
             return;
         }
         let Some(prompt) = self.queue.pop_front() else {
             return;
         };
         self.run_turn(prompt);
+    }
+
+    /// Schedule the current input to be sent later. Returns a status string.
+    fn schedule_send_later(&mut self) -> String {
+        let prompt = self.input.clone();
+        if prompt.trim().is_empty() {
+            return "nothing to schedule — input is empty".to_string();
+        }
+        let delay_secs = match self.send_later_unit {
+            SendLaterUnit::Minutes => self.send_later_delay.saturating_mul(60),
+            SendLaterUnit::Hours => self.send_later_delay.saturating_mul(3600),
+            SendLaterUnit::Days => self.send_later_delay.saturating_mul(86_400),
+        };
+        let due_at_secs = if !self.send_later_datetime.trim().is_empty() {
+            match lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime) {
+                Some(secs) => secs,
+                None => {
+                    return format!(
+                        "invalid datetime {:?} — expected YYYY-MM-DDTHH:MM[:SS]Z",
+                        self.send_later_datetime.trim()
+                    );
+                },
+            }
+        } else {
+            lithe_proxy::proxy::scheduler::due_in_secs(delay_secs)
+        };
+        let id = format!(
+            "send-{}-{}",
+            due_at_secs,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let path = lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(SESSION_DIR));
+        let mut pending = lithe_proxy::proxy::scheduler::load_pending(&path);
+        pending.push(lithe_proxy::proxy::scheduler::PendingSend {
+            id,
+            due_at_secs,
+            message: prompt,
+            session_id: self.current_session_id.clone(),
+        });
+        match lithe_proxy::proxy::scheduler::save_pending(&path, &pending) {
+            Ok(()) => {
+                self.input.clear();
+                self.send_later_datetime.clear();
+                format!(
+                    "scheduled for {} UTC",
+                    lithe_proxy::proxy::scheduler::format_utc(due_at_secs)
+                )
+            },
+            Err(e) => format!("failed to save pending send: {e}"),
+        }
+    }
+
+    /// Reload the pending-send list from disk.
+    fn refresh_pending_sends(&mut self) {
+        let path = lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(SESSION_DIR));
+        self.pending_sends = lithe_proxy::proxy::scheduler::load_pending(&path);
+    }
+
+    /// Cancel a pending send by id and persist.
+    fn cancel_pending_send(&mut self, id: &str) {
+        let path = lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(SESSION_DIR));
+        let mut pending = lithe_proxy::proxy::scheduler::load_pending(&path);
+        if lithe_proxy::proxy::scheduler::cancel_pending(&mut pending, id) {
+            let _ = lithe_proxy::proxy::scheduler::save_pending(&path, &pending);
+        }
+        self.refresh_pending_sends();
     }
 
     /// Bump the config file's mtime so the watcher hot-reloads it. Returns a
@@ -666,6 +803,22 @@ impl eframe::App for LitheApp {
                     self.agent_events.pop_front();
                 }
             }
+        }
+
+        // Drain due pending sends from the background scheduler.
+        if let Some(rx) = &mut self.pending_send_rx {
+            while let Ok(send) = rx.try_recv() {
+                self.pending_fire.push_back(send);
+            }
+        }
+        if !self.pending_fire.is_empty() && !self.loading {
+            self.drain_queue();
+        }
+
+        // Refresh the pending-send list at most once per second.
+        if self.last_pending_refresh.elapsed() >= std::time::Duration::from_secs(1) {
+            self.refresh_pending_sends();
+            self.last_pending_refresh = std::time::Instant::now();
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Sessions) {
@@ -1064,6 +1217,36 @@ impl eframe::App for LitheApp {
                 }
             }
 
+            // Pending sends (send-later) overview.
+            if !self.pending_sends.is_empty() {
+                ui.collapsing(
+                    format!("Pending sends ({})", self.pending_sends.len()),
+                    |ui| {
+                        let due = lithe_proxy::proxy::scheduler::now_secs();
+                        let mut to_cancel: Option<String> = None;
+                        for send in self.pending_sends.clone() {
+                            ui.horizontal(|ui| {
+                                ui.label(lithe_proxy::proxy::scheduler::format_utc(
+                                    send.due_at_secs,
+                                ));
+                                let overdue = send.due_at_secs <= due;
+                                ui.label(format!(
+                                    "{}{}",
+                                    if overdue { "⚠ " } else { "" },
+                                    send.message
+                                ));
+                                if ui.small_button("Cancel").clicked() {
+                                    to_cancel = Some(send.id.clone());
+                                }
+                            });
+                        }
+                        if let Some(id) = to_cancel {
+                            self.cancel_pending_send(&id);
+                        }
+                    },
+                );
+            }
+
             // File editor (shown when a file is open).
             if self.open_file.is_some() {
                 ui.separator();
@@ -1145,7 +1328,60 @@ impl eframe::App for LitheApp {
                 if ui.button("Send").clicked() {
                     self.submit();
                 }
+                if ui.button("Send later…").clicked() {
+                    self.show_schedule_form = !self.show_schedule_form;
+                }
             });
+
+            // Send-later schedule form.
+            if self.show_schedule_form {
+                ui.horizontal(|ui| {
+                    ui.label("Delay:");
+                    ui.add(
+                        egui::DragValue::new(&mut self.send_later_delay).range(1..=365 * 24 * 60),
+                    );
+                    egui::ComboBox::from_id_salt("send_later_unit")
+                        .selected_text(match self.send_later_unit {
+                            SendLaterUnit::Minutes => "minutes",
+                            SendLaterUnit::Hours => "hours",
+                            SendLaterUnit::Days => "days",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.send_later_unit,
+                                SendLaterUnit::Minutes,
+                                "minutes",
+                            );
+                            ui.selectable_value(
+                                &mut self.send_later_unit,
+                                SendLaterUnit::Hours,
+                                "hours",
+                            );
+                            ui.selectable_value(
+                                &mut self.send_later_unit,
+                                SendLaterUnit::Days,
+                                "days",
+                            );
+                        });
+                    ui.label("or absolute UTC:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.send_later_datetime)
+                            .hint_text("YYYY-MM-DDTHH:MM[:SS]Z"),
+                    );
+                    if ui.button("Schedule").clicked() {
+                        let status = self.schedule_send_later();
+                        ui.horizontal(|ui| {
+                            ui.label(status);
+                        });
+                    }
+                });
+                if !self.send_later_datetime.is_empty()
+                    && lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime)
+                        .is_none()
+                {
+                    ui.weak("datetime ignored: expected YYYY-MM-DDTHH:MM[:SS]Z");
+                }
+            }
 
             // Status footer: live proxy snapshot (model, tokens, headroom).
             ui.separator();
