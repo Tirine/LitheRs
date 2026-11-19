@@ -5,6 +5,7 @@ use {
         config::Config,
         proxy::{
             agent::{
+                AgentEvent,
                 AgentState,
                 ListDirTool,
                 ReadFileTool,
@@ -167,6 +168,10 @@ struct LitheApp {
     open_file:            Option<String>,
     edited_content:       String,
     max_agent_iterations: usize,
+    /// Structured agent events from the most recent agent run (inspector).
+    agent_events:         std::collections::VecDeque<AgentEvent>,
+    agent_events_rx:      Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
+    show_agent_events:    bool,
 }
 
 impl LitheApp {
@@ -228,6 +233,9 @@ impl LitheApp {
             open_file: None,
             edited_content: String::new(),
             max_agent_iterations,
+            agent_events: VecDeque::new(),
+            agent_events_rx: None,
+            show_agent_events: false,
         }
     }
 
@@ -336,12 +344,16 @@ impl LitheApp {
                 } else {
                     self.model.clone()
                 };
-                self.session.run_agent_on(
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                self.agent_events.clear();
+                self.agent_events_rx = Some(rx);
+                self.session.run_agent_on_with_events(
                     &self.runtime.handle().clone(),
                     Arc::new(self.agent_state.lock().unwrap().clone()),
                     messages,
                     model,
                     self.max_agent_iterations,
+                    Some(tx),
                 )
             },
         };
@@ -443,6 +455,16 @@ impl eframe::App for LitheApp {
             self.finish_turn();
         }
 
+        // Drain any pending agent events into the inspector log.
+        if let Some(rx) = &mut self.agent_events_rx {
+            while let Ok(ev) = rx.try_recv() {
+                self.agent_events.push_back(ev);
+                if self.agent_events.len() > 500 {
+                    self.agent_events.pop_front();
+                }
+            }
+        }
+
         egui::SidePanel::left("workspace_panel").show(ctx, |ui| {
             ui.heading("Workspace");
             ui.separator();
@@ -504,8 +526,48 @@ impl eframe::App for LitheApp {
                         self.stop();
                     }
                 }
+                ui.separator();
+                ui.checkbox(&mut self.show_agent_events, "Agent events");
             });
             ui.separator();
+
+            // Agent events inspector.
+            if self.show_agent_events {
+                ui.collapsing("Agent events", |ui| {
+                    let mut lines: Vec<String> = self
+                        .agent_events
+                        .iter()
+                        .map(|ev| {
+                            match ev {
+                                AgentEvent::ToolCallStarted {
+                                    name, arguments, ..
+                                } => {
+                                    format!("tool {name} start: {arguments}")
+                                },
+                                AgentEvent::ToolCallFinished { name, result, .. } => {
+                                    format!("tool {name} finish: {result}")
+                                },
+                                AgentEvent::AgentFinished { content } => {
+                                    format!("agent finished: {content}")
+                                },
+                                AgentEvent::AgentCapReached { iterations } => {
+                                    format!("iteration cap reached: {iterations}")
+                                },
+                                AgentEvent::AgentError { message } => {
+                                    format!("agent error: {message}")
+                                },
+                            }
+                        })
+                        .collect();
+                    if lines.is_empty() {
+                        lines.push("no events yet".to_string());
+                    }
+                    for line in lines {
+                        ui.monospace(line);
+                    }
+                });
+                ui.separator();
+            }
 
             // Message list.
             egui::ScrollArea::vertical()
