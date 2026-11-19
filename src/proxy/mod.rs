@@ -8,6 +8,7 @@ pub mod forward;
 pub mod limits;
 pub mod markdown;
 pub mod paging;
+pub mod panels;
 pub mod reserve;
 pub mod retry;
 pub mod sample;

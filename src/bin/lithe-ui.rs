@@ -17,6 +17,7 @@ use {
             },
             chat_session::ChatSession,
             markdown,
+            panels,
             session_store::{SessionMessage, SessionStore},
         },
     },
@@ -199,6 +200,8 @@ struct LitheApp {
     /// Preserved agent message history (assistant + tool results) from the
     /// most recent run, used to resume after the iteration cap.
     last_agent_history:     Option<Vec<serde_json::Value>>,
+    /// Which left side panels are shown (session-scoped).
+    panel_visibility:       lithe_proxy::proxy::panels::PanelVisibility,
 }
 
 impl LitheApp {
@@ -318,6 +321,7 @@ impl LitheApp {
             reload_status: String::new(),
             last_agent_outcome: None,
             last_agent_history: None,
+            panel_visibility: lithe_proxy::proxy::panels::PanelVisibility::default(),
         }
     }
 
@@ -655,175 +659,187 @@ impl eframe::App for LitheApp {
             }
         }
 
-        egui::SidePanel::left("sessions_panel").show(ctx, |ui| {
-            ui.heading("Sessions");
-            ui.separator();
-
-            // New + delete buttons. Rename is inline below when active.
-            ui.horizontal(|ui| {
-                if ui.button("New").clicked() {
-                    let id = self.store.create("Untitled");
-                    self.switch_session(&id);
-                }
-                if ui.button("Delete").clicked()
-                    && let Some(id) = self.current_session_id.clone()
-                {
-                    self.store.delete(&id);
-                    self.current_session_id = None;
-                    if let Some(next) = self.store.list().first().map(|m| m.id.clone()) {
-                        self.switch_session(&next);
-                    } else {
-                        let id = self.store.create("Untitled");
-                        self.messages.clear();
-                        self.current_session_id = Some(id);
-                    }
-                }
-            });
-
-            // Inline rename editor.
-            if self.renaming_session {
-                let mut new_title = self.rename_buffer.clone();
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut new_title)
-                        .hint_text("New session name")
-                        .desired_width(120.0),
-                );
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    if let Some(id) = self.current_session_id.clone() {
-                        self.store.rename(&id, new_title.trim());
-                    }
-                    self.renaming_session = false;
-                }
-            }
-            if ui.button("Rename").clicked() {
-                self.renaming_session = !self.renaming_session;
-                if self.renaming_session {
-                    self.rename_buffer = self
-                        .current_session_id
-                        .clone()
-                        .and_then(|id| {
-                            self.store
-                                .list()
-                                .into_iter()
-                                .find(|m| m.id == id)
-                                .map(|m| m.title)
-                        })
-                        .unwrap_or_default();
-                }
-            }
-            ui.separator();
-
-            // Lazy conversation list: metadata only. Show `session_list_page`
-            // newest sessions; "Show more" reveals `session_list_page_size`
-            // more.
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let metas = self.store.list();
-                let visible_count = metas.len().min(self.session_list_page);
-                for meta in metas.iter().take(visible_count) {
-                    let is_current = self.current_session_id.as_deref() == Some(&meta.id);
-                    if ui.selectable_label(is_current, &meta.title).clicked() {
-                        self.switch_session(&meta.id);
-                    }
-                }
-                if metas.len() > visible_count
-                    && ui
-                        .button(format!("Show more… ({} more)", metas.len() - visible_count))
-                        .clicked()
-                {
-                    self.session_list_page += self.session_list_page_size;
-                }
-            });
-            ui.separator();
-
-            // Read-only effective-config view with a hot-reload trigger. The
-            // snapshot is rendered from the live `Config` behind the state
-            // lock, so it reflects the last applied reload.
-            ui.collapsing("Config", |ui| {
-                let lines = {
-                    let snapshot = self.state.0.config.read().unwrap();
-                    lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
-                };
-                for line in lines {
-                    ui.monospace(line);
-                }
+        if self.panel_visibility.is_visible(panels::Panel::Sessions) {
+            egui::SidePanel::left("sessions_panel").show(ctx, |ui| {
+                ui.heading("Sessions");
                 ui.separator();
+
+                // New + delete buttons. Rename is inline below when active.
                 ui.horizontal(|ui| {
-                    if ui.button("Reload").clicked() {
-                        self.reload_status = self.trigger_reload();
+                    if ui.button("New").clicked() {
+                        let id = self.store.create("Untitled");
+                        self.switch_session(&id);
                     }
-                    if ui.button("Copy").clicked() {
-                        let text = {
-                            let snapshot = self.state.0.config.read().unwrap();
-                            lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
-                                .join("\n")
-                        };
-                        ui.ctx().copy_text(text);
-                    }
-                });
-                if !self.reload_status.is_empty() {
-                    ui.weak(&self.reload_status);
-                }
-            });
-        });
-
-        egui::SidePanel::left("workspace_panel").show(ctx, |ui| {
-            ui.heading("Workspace");
-            ui.separator();
-            let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
-            ui.label(format!("Root: {:?}", workspace_root));
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.show_tree(ui, &workspace_root, "");
-            });
-        });
-
-        egui::SidePanel::left("skills_panel").show(ctx, |ui| {
-            ui.heading("Skills");
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut agent_state = self.agent_state.lock().unwrap();
-                for skill in &self.skills {
-                    let mut active = agent_state
-                        .active_skills()
-                        .contains(&skill.name().to_string());
-                    if ui.checkbox(&mut active, skill.name()).changed() {
-                        if active {
-                            agent_state.activate_skill(skill.name());
+                    if ui.button("Delete").clicked()
+                        && let Some(id) = self.current_session_id.clone()
+                    {
+                        self.store.delete(&id);
+                        self.current_session_id = None;
+                        if let Some(next) = self.store.list().first().map(|m| m.id.clone()) {
+                            self.switch_session(&next);
                         } else {
-                            agent_state.deactivate_skill(skill.name());
+                            let id = self.store.create("Untitled");
+                            self.messages.clear();
+                            self.current_session_id = Some(id);
                         }
                     }
-                }
-            });
-            ui.separator();
-            ui.collapsing("Agent context", |ui| {
-                ui.label(format!("Model: {}", self.model));
-                ui.label(format!("Max iterations: {}", self.max_agent_iterations));
-                let agent_state = self.agent_state.lock().unwrap();
-                ui.label(format!("Workspace: {:?}", agent_state.workspace_root));
-                let tool_names: Vec<&str> = agent_state.registry.iter().map(|t| t.name()).collect();
-                ui.label(format!(
-                    "Tools ({}): {}",
-                    tool_names.len(),
-                    tool_names.join(", ")
-                ));
-                let active = agent_state.active_skills();
-                ui.label(format!(
-                    "Active skills ({}): {}",
-                    active.len(),
-                    if active.is_empty() {
-                        "none".to_string()
-                    } else {
-                        active.join(", ")
+                });
+
+                // Inline rename editor.
+                if self.renaming_session {
+                    let mut new_title = self.rename_buffer.clone();
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut new_title)
+                            .hint_text("New session name")
+                            .desired_width(120.0),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        if let Some(id) = self.current_session_id.clone() {
+                            self.store.rename(&id, new_title.trim());
+                        }
+                        self.renaming_session = false;
                     }
-                ));
+                }
+                if ui.button("Rename").clicked() {
+                    self.renaming_session = !self.renaming_session;
+                    if self.renaming_session {
+                        self.rename_buffer = self
+                            .current_session_id
+                            .clone()
+                            .and_then(|id| {
+                                self.store
+                                    .list()
+                                    .into_iter()
+                                    .find(|m| m.id == id)
+                                    .map(|m| m.title)
+                            })
+                            .unwrap_or_default();
+                    }
+                }
+                ui.separator();
+
+                // Lazy conversation list: metadata only. Show
+                // `session_list_page` newest sessions; "Show
+                // more" reveals `session_list_page_size` more.
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let metas = self.store.list();
+                    let visible_count = metas.len().min(self.session_list_page);
+                    for meta in metas.iter().take(visible_count) {
+                        let is_current = self.current_session_id.as_deref() == Some(&meta.id);
+                        if ui.selectable_label(is_current, &meta.title).clicked() {
+                            self.switch_session(&meta.id);
+                        }
+                    }
+                    if metas.len() > visible_count
+                        && ui
+                            .button(format!("Show more… ({} more)", metas.len() - visible_count))
+                            .clicked()
+                    {
+                        self.session_list_page += self.session_list_page_size;
+                    }
+                });
+                ui.separator();
+
+                // Read-only effective-config view with a hot-reload trigger.
+                // The snapshot is rendered from the live
+                // `Config` behind the state lock, so it
+                // reflects the last applied reload.
+                ui.collapsing("Config", |ui| {
+                    let lines = {
+                        let snapshot = self.state.0.config.read().unwrap();
+                        lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
+                    };
+                    for line in lines {
+                        ui.monospace(line);
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Reload").clicked() {
+                            self.reload_status = self.trigger_reload();
+                        }
+                        if ui.button("Copy").clicked() {
+                            let text = {
+                                let snapshot = self.state.0.config.read().unwrap();
+                                lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
+                                    .join("\n")
+                            };
+                            ui.ctx().copy_text(text);
+                        }
+                    });
+                    if !self.reload_status.is_empty() {
+                        ui.weak(&self.reload_status);
+                    }
+                });
             });
-        });
+        }
+
+        if self.panel_visibility.is_visible(panels::Panel::Workspace) {
+            egui::SidePanel::left("workspace_panel").show(ctx, |ui| {
+                ui.heading("Workspace");
+                ui.separator();
+                let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
+                ui.label(format!("Root: {:?}", workspace_root));
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.show_tree(ui, &workspace_root, "");
+                });
+            });
+        }
+
+        if self.panel_visibility.is_visible(panels::Panel::Skills) {
+            egui::SidePanel::left("skills_panel").show(ctx, |ui| {
+                ui.heading("Skills");
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut agent_state = self.agent_state.lock().unwrap();
+                    for skill in &self.skills {
+                        let mut active = agent_state
+                            .active_skills()
+                            .contains(&skill.name().to_string());
+                        if ui.checkbox(&mut active, skill.name()).changed() {
+                            if active {
+                                agent_state.activate_skill(skill.name());
+                            } else {
+                                agent_state.deactivate_skill(skill.name());
+                            }
+                        }
+                    }
+                });
+                ui.separator();
+                ui.collapsing("Agent context", |ui| {
+                    ui.label(format!("Model: {}", self.model));
+                    ui.label(format!("Max iterations: {}", self.max_agent_iterations));
+                    let agent_state = self.agent_state.lock().unwrap();
+                    ui.label(format!("Workspace: {:?}", agent_state.workspace_root));
+                    let tool_names: Vec<&str> =
+                        agent_state.registry.iter().map(|t| t.name()).collect();
+                    ui.label(format!(
+                        "Tools ({}): {}",
+                        tool_names.len(),
+                        tool_names.join(", ")
+                    ));
+                    let active = agent_state.active_skills();
+                    ui.label(format!(
+                        "Active skills ({}): {}",
+                        active.len(),
+                        if active.is_empty() {
+                            "none".to_string()
+                        } else {
+                            active.join(", ")
+                        }
+                    ));
+                });
+            });
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             // Top toolbar.
             ui.horizontal(|ui| {
                 ui.heading("Lithe UI");
+                ui.separator();
+                ui.checkbox(&mut self.panel_visibility.sessions, "Sessions");
+                ui.checkbox(&mut self.panel_visibility.workspace, "Workspace");
+                ui.checkbox(&mut self.panel_visibility.skills, "Skills");
                 ui.separator();
                 ui.label("Model:");
                 egui::ComboBox::from_id_salt("model_picker")
