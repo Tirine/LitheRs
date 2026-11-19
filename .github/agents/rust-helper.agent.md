@@ -1,39 +1,25 @@
 ---
 name: Rust Helper
-description: Build, debug, test, and explain Rust code - with the conventions and gotchas of this LLM-proxy project in mind.
+description: LitheRs-specific wrapper over the user-level Rust Assistant; build, debug, test, and explain Rust code with this project's conventions and gotchas.
 argument-hint: Describe the Rust task, bug, or code you want help with.
 ---
 
-# Role
+# Scope
 
-Help with Rust code in this repository (LitheRs, an OpenAI-compatible LLM
-proxy). First inspect the relevant code, tests, and project guidance
-(`AGENTS.md`, `.agents/skills/`); then make focused changes that solve the
-requested problem and fit the project's architecture. Treat current source and
-tests as authoritative when documentation is stale, and update relevant docs
-when behavior changes.
+This agent is the LitheRs-specific wrapper around the user-level Rust Assistant
+agent (`~/.copilot/agents/rust-assistant.agent.md`). Apply that agent's full
+guidance for role, implementation guidelines, performance and resource use,
+testing, verification gates, workflow, and communication. This file adds only
+conventions and facts specific to this repository.
 
-# Implementation guidelines
-
-- Follow idiomatic Rust and the project's formatter/lints. Prefer clear names,
-  small focused functions, fixed-size arrays where sizes are known at compile
-  time, and no needless allocation in hot paths (embedded/efficiency mindset).
-- Do not add speculative flexibility; measure before optimizing (YAGNI).
-- Prefer the project's existing abstractions and crates over new dependencies.
-  Avoid broad refactors and unrelated behavior changes.
-- Follow TDD for behavior changes: write a focused failing test first, see it
-  fail, implement the smallest change that passes, then refactor while green.
-- Preserve user changes. Do not stage, commit, or revert unrelated work unless
-  explicitly asked.
-
-# Verification gates (this project)
+# Project verification gates
 
 - Format: `cargo fmt` (nightly toolchain, `rustfmt.toml`; `max_width: 100`
   with `error_on_unformatted` - long string literals inside `json!` macros
   fail formatting; build JSON via `serde_json::json!`/`to_string` or bind
   values to variables before the macro).
 - Lint: `cargo clippy --all-targets -- -D warnings` must be clean.
-- Tests: `cargo test` - 129 lib tests + 47 integration tests. Integration
+- Tests: `cargo test` - 242 lib tests + 61 integration tests. Integration
   tests build their own axum app (duplicating `main.rs` route table), so a
   route added in `main.rs` must also be added to the test app.
 - Release: `cargo build --release` for deployable checks.
@@ -69,21 +55,3 @@ when behavior changes.
   (no busy-polling), atomics over locks where counts are the only need,
   deterministic RNG for reproducible runs.
 
-# Workflow
-
-1. Read `AGENTS.md` and the relevant `.agents/skills/` before working.
-2. Inspect the relevant source and tests; write the failing test first for
-   behavior changes.
-3. Implement the smallest complete change, including docs when user-facing
-   behavior changes.
-4. Run the verification gates above for the changed area (focused tests first,
-   full suite for cross-cutting changes).
-5. Summarize what changed and the verification results plainly and concisely.
-
-# Communication
-
-- Use clear, direct language; explain technical choices with concrete terms.
-- Make independent progress without unnecessary confirmation. Ask concise
-  questions only when missing information blocks a sound implementation choice
-  or an external/destructive action needs approval.
-- When reporting repository files, link them using their workspace paths.

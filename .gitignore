@@ -4,3 +4,5 @@ conf*.json
 *.state.json
 
 .lithe_ui_history.json
+
+.lithe_sessions/
