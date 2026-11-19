@@ -4,7 +4,7 @@ use {
         bootstrap,
         config::Config,
         proxy::{
-            agent::{AgentState, ReadFileTool, Skill, WriteFileTool},
+            agent::{AgentState, ReadFileTool, Skill, Tool, WriteFileTool},
             chat_session::ChatSession,
         },
     },
@@ -155,6 +155,8 @@ struct LitheApp {
     agent_state:          Arc<Mutex<AgentState>>,
     skills:               Vec<Arc<dyn Skill>>,
     expanded_dirs:        HashSet<String>,
+    open_file:            Option<String>,
+    edited_content:       String,
     max_agent_iterations: usize,
 }
 
@@ -209,6 +211,8 @@ impl LitheApp {
             agent_state: Arc::new(Mutex::new(agent_state)),
             skills,
             expanded_dirs: HashSet::new(),
+            open_file: None,
+            edited_content: String::new(),
             max_agent_iterations,
         }
     }
@@ -242,7 +246,23 @@ impl LitheApp {
                 }
             } else {
                 ui.horizontal(|ui| {
-                    ui.weak(format!("• {}", entry.name));
+                    if ui.small_button("📄").clicked() {
+                        // Open the file through the read_file tool (path
+                        // rules).
+                        let root = self.agent_state.lock().unwrap().workspace_root.clone();
+                        let read = lithe_proxy::proxy::agent::ReadFileTool::new(root);
+                        match read.execute(&json!({"path": key})) {
+                            Ok(text) => {
+                                self.open_file = Some(key.clone());
+                                self.edited_content = text;
+                            },
+                            Err(e) => {
+                                self.open_file = Some(key);
+                                self.edited_content = format!("# Error reading file\n{e}");
+                            },
+                        }
+                    }
+                    ui.weak(entry.name.clone());
                 });
             }
         }
@@ -505,6 +525,52 @@ impl eframe::App for LitheApp {
                         });
                     }
                 });
+
+            // File editor (shown when a file is open).
+            if self.open_file.is_some() {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.strong(self.open_file.as_deref().unwrap_or(""));
+                    if ui.button("Close").clicked() {
+                        self.open_file = None;
+                        self.edited_content.clear();
+                    }
+                    if ui.button("Save").clicked() {
+                        let root = self.agent_state.lock().unwrap().workspace_root.clone();
+                        let write = lithe_proxy::proxy::agent::WriteFileTool::new(root);
+                        let path = self.open_file.clone().unwrap_or_default();
+                        match write.execute(&json!({"path": path, "content": self.edited_content}))
+                        {
+                            Ok(_) => {
+                                self.messages.push(Message {
+                                    role:    "system".to_string(),
+                                    content: format!("Saved {path}"),
+                                });
+                                self.save_history();
+                            },
+                            Err(e) => {
+                                self.messages.push(Message {
+                                    role:    "system".to_string(),
+                                    content: format!("Save failed: {e}"),
+                                });
+                            },
+                        }
+                    }
+                });
+                let mut content = std::mem::take(&mut self.edited_content);
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut content)
+                                .code_editor()
+                                .desired_rows(8)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                self.edited_content = content;
+                ui.separator();
+            }
 
             // Input area.
             ui.separator();
