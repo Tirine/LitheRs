@@ -63,13 +63,19 @@ impl AgentState {
     /// Return the names of currently active skills.
     pub fn active_skills(&self) -> &[String] { &self.active_skills }
 
+    /// Return the active skills themselves.
+    pub fn get_active_skills(&self) -> Vec<Arc<dyn Skill>> {
+        self.active_skills
+            .iter()
+            .filter_map(|name| self.skills.get(name).cloned())
+            .collect()
+    }
+
     /// Collect instructions from all active skills into a single string.
     pub fn active_instructions(&self) -> String {
         let mut parts = Vec::new();
-        for name in &self.active_skills {
-            if let Some(skill) = self.skills.get(name)
-                && let Some(instr) = skill.instructions()
-            {
+        for skill in self.get_active_skills() {
+            if let Some(instr) = skill.instructions() {
                 parts.push(format!("[{}] {}", skill.name(), instr));
             }
         }
@@ -184,5 +190,15 @@ mod tests {
         assert!(s.activate_skill("t"));
         let instr = s.active_instructions();
         assert!(instr.contains("[t]") && instr.contains("do x"));
+    }
+
+    #[test]
+    fn get_active_skills_returns_only_active() {
+        let mut s = state_with_skill();
+        assert!(s.get_active_skills().is_empty());
+        assert!(s.activate_skill("t"));
+        let active = s.get_active_skills();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].name(), "t");
     }
 }

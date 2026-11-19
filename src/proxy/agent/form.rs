@@ -128,8 +128,7 @@ fn prop_kind(prop: &Value) -> Result<FieldKind, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
+    use {super::*, serde_json::json};
 
     #[test]
     fn builds_form_from_schema() {

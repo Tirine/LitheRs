@@ -20,6 +20,7 @@ pub trait Skill: Send + Sync {
 }
 
 /// Simple skill implementation wrapping metadata and instructions/tool.
+#[derive(Clone)]
 pub struct BasicSkill {
     name:         String,
     description:  String,
