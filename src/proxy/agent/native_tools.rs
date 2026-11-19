@@ -1,0 +1,395 @@
+use {
+    super::{file_tools::validate_path, tool::Tool},
+    serde_json::{Value, json},
+    std::{
+        path::{Path, PathBuf},
+        process::{Command, Stdio},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    },
+};
+
+const DEFAULT_LIST_DEPTH: usize = 2;
+const DEFAULT_SEARCH_LIMIT: usize = 50;
+const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 30;
+
+/// Recursively list entries under the workspace root, bounded by depth.
+///
+/// - `rel_path` goes through `validate_path` (rejects absolute and traversal).
+/// - A max depth of 0 lists only the immediate children of the starting dir.
+/// - Symlinks are reported as leaves (not recursed into) to avoid cycles.
+fn list_dir_entries(
+    workspace_root: &Path,
+    rel_path: &str,
+    max_depth: usize,
+) -> Result<Vec<Value>, String> {
+    let mut results = Vec::new();
+    collect_dir_entries(workspace_root, rel_path, max_depth, 0, &mut results)?;
+    results.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    Ok(results)
+}
+
+fn collect_dir_entries(
+    workspace_root: &Path,
+    rel_path: &str,
+    max_depth: usize,
+    depth: usize,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    let dir = validate_path(workspace_root, rel_path)?;
+    let rd =
+        std::fs::read_dir(&dir).map_err(|e| format!("failed to read dir '{}': {}", rel_path, e))?;
+
+    let mut child_dirs = Vec::new();
+    for entry in rd {
+        let entry =
+            entry.map_err(|e| format!("failed to read dir entry in '{}': {}", rel_path, e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let abs_path = entry.path();
+        let rel = abs_path
+            .strip_prefix(workspace_root)
+            .map_err(|_| format!("entry escapes workspace root: {}", name))?
+            .to_path_buf();
+
+        let meta = std::fs::symlink_metadata(&abs_path)
+            .map_err(|e| format!("failed to stat '{}': {}", name, e))?;
+        let is_dir = meta.is_dir() && !meta.file_type().is_symlink();
+
+        out.push(json!({
+            "name": name,
+            "path": rel.to_string_lossy(),
+            "type": if is_dir { "dir" } else { "file" },
+        }));
+
+        if is_dir && depth < max_depth {
+            child_dirs.push(rel.to_string_lossy().into_owned());
+        }
+    }
+
+    for child in child_dirs {
+        collect_dir_entries(workspace_root, &child, max_depth, depth + 1, out)?;
+    }
+    Ok(())
+}
+
+/// Tool: list files/directories in the workspace (bounded depth).
+pub struct ListDirTool {
+    workspace_root: PathBuf,
+}
+
+impl ListDirTool {
+    pub fn new(workspace_root: PathBuf) -> Self { Self { workspace_root } }
+}
+
+impl Tool for ListDirTool {
+    fn name(&self) -> &str { "list_dir" }
+
+    fn description(&self) -> &str {
+        "List files and directories relative to the workspace root, up to a depth."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Relative directory path to list (default: workspace root)."
+                },
+                "depth": {
+                    "type": "integer",
+                    "description": "Max recursion depth (default 2).",
+                    "minimum": 0
+                }
+            },
+            "required": []
+        })
+    }
+
+    fn execute(&self, args: &Value) -> Result<String, String> {
+        let rel_path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+        let max_depth = args
+            .get("depth")
+            .and_then(|v| v.as_u64())
+            .map(|d| d as usize)
+            .unwrap_or(DEFAULT_LIST_DEPTH);
+
+        let entries = list_dir_entries(&self.workspace_root, rel_path, max_depth)?;
+        Ok(serde_json::to_string(&entries).unwrap_or_default())
+    }
+}
+
+/// Tool: grep-style content search anchored to the workspace root.
+pub struct SearchTool {
+    workspace_root: PathBuf,
+}
+
+impl SearchTool {
+    pub fn new(workspace_root: PathBuf) -> Self { Self { workspace_root } }
+}
+
+impl Tool for SearchTool {
+    fn name(&self) -> &str { "search" }
+
+    fn description(&self) -> &str {
+        "Search file contents in the workspace for a pattern (regex). Results are capped."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "pattern": {
+                    "type": "string",
+                    "description": "Regular expression to search for."
+                },
+                "path": {
+                    "type": "string",
+                    "description":
+                        "Optional relative path to search under (default: workspace root)."
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum number of matches to return (default 50).",
+                    "minimum": 1
+                }
+            },
+            "required": ["pattern"]
+        })
+    }
+
+    fn execute(&self, args: &Value) -> Result<String, String> {
+        let pattern = args
+            .get("pattern")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'pattern' argument".to_string())?;
+        let regex =
+            regex::Regex::new(pattern).map_err(|e| format!("invalid regex pattern: {e}"))?;
+
+        let rel_path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+        let limit = args
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .map(|l| l as usize)
+            .unwrap_or(DEFAULT_SEARCH_LIMIT);
+
+        let root = validate_path(&self.workspace_root, rel_path)?;
+        let mut results = Vec::new();
+        search_recursive(&root, &regex, limit, &mut results)?;
+        Ok(serde_json::to_string(&results).unwrap_or_default())
+    }
+}
+
+fn search_recursive(
+    dir: &Path,
+    regex: &regex::Regex,
+    limit: usize,
+    out: &mut Vec<Value>,
+) -> Result<(), String> {
+    if out.len() >= limit {
+        return Ok(());
+    }
+    let rd = std::fs::read_dir(dir)
+        .map_err(|e| format!("failed to read dir '{}': {}", dir.display(), e))?;
+
+    for entry in rd {
+        if out.len() >= limit {
+            break;
+        }
+        let entry = entry.map_err(|e| format!("failed to read dir entry: {e}"))?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("failed to stat '{}': {}", path.display(), e))?;
+
+        if meta.is_dir() && !meta.file_type().is_symlink() {
+            search_recursive(&path, regex, limit, out)?;
+        } else if meta.is_file() {
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue; // skip unreadable/binary files
+            };
+            for (line_idx, line) in content.lines().enumerate() {
+                if regex.is_match(line) {
+                    out.push(json!({
+                        "path": path.to_string_lossy(),
+                        "line": line_idx + 1,
+                        "text": line,
+                    }));
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Tool: run a command in the workspace with a timeout.
+///
+/// The command is executed with the workspace root as its current directory.
+/// `timeout_secs` bounds how long the command may run (default 30s).
+pub struct RunCommandTool {
+    workspace_root: PathBuf,
+}
+
+impl RunCommandTool {
+    pub fn new(workspace_root: PathBuf) -> Self { Self { workspace_root } }
+}
+
+impl Tool for RunCommandTool {
+    fn name(&self) -> &str { "run_command" }
+
+    fn description(&self) -> &str {
+        "Run a shell command with the workspace root as the working directory. Output is captured."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "description": "Shell command to run."
+                },
+                "timeout_secs": {
+                    "type": "integer",
+                    "description": "Timeout in seconds (default 30).",
+                    "minimum": 1
+                }
+            },
+            "required": ["command"]
+        })
+    }
+
+    fn execute(&self, args: &Value) -> Result<String, String> {
+        let command = args
+            .get("command")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'command' argument".to_string())?;
+        let timeout_secs = args
+            .get("timeout_secs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS);
+
+        run_command_with_timeout(command, &self.workspace_root, timeout_secs)
+    }
+}
+
+fn run_command_with_timeout(
+    command: &str,
+    cwd: &Path,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let (tx, rx) = mpsc::channel();
+    let command = command.to_string();
+    let cwd = cwd.to_path_buf();
+
+    thread::spawn(move || {
+        let result = Command::new("sh")
+            .arg("-c")
+            .arg(&command)
+            .current_dir(&cwd)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output();
+        let _ = tx.send(result);
+    });
+
+    match rx.recv_timeout(Duration::from_secs(timeout_secs)) {
+        Ok(Ok(output)) => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let status = output.status.code().unwrap_or(-1);
+            let mut text = format!("exit code: {status}\n");
+            if !stdout.is_empty() {
+                text.push_str(&format!("stdout:\n{stdout}"));
+            }
+            if !stderr.is_empty() {
+                text.push_str(&format!("stderr:\n{stderr}"));
+            }
+            Ok(text)
+        },
+        Ok(Err(e)) => Err(format!("failed to run command: {e}")),
+        Err(_) => Err(format!("command timed out after {timeout_secs}s")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {super::*, tempfile::TempDir};
+
+    fn write_file(root: &Path, rel: &str, content: &str) {
+        let full = root.join(rel);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, content).unwrap();
+    }
+
+    #[test]
+    fn list_dir_bounded_depth() {
+        let tmp = TempDir::new().unwrap();
+        write_file(tmp.path(), "a.txt", "a");
+        write_file(tmp.path(), "dir/b.txt", "b");
+        write_file(tmp.path(), "dir/sub/c.txt", "c");
+
+        let tool = ListDirTool::new(tmp.path().to_path_buf());
+        let res = tool.execute(&json!({"depth": 1})).unwrap();
+        let entries: Vec<Value> = serde_json::from_str(&res).unwrap();
+        assert!(entries.iter().any(|e| e["path"] == "a.txt"));
+        assert!(entries.iter().any(|e| e["path"] == "dir/b.txt"));
+        // depth 1 should not reach dir/sub/c.txt
+        assert!(!entries.iter().any(|e| e["path"] == "dir/sub/c.txt"));
+    }
+
+    #[test]
+    fn list_dir_rejects_traversal() {
+        let tmp = TempDir::new().unwrap();
+        let tool = ListDirTool::new(tmp.path().to_path_buf());
+        assert!(tool.execute(&json!({"path": ".."})).is_err());
+        assert!(tool.execute(&json!({"path": "/etc"})).is_err());
+    }
+
+    #[test]
+    fn search_finds_matches_and_caps() {
+        let tmp = TempDir::new().unwrap();
+        write_file(tmp.path(), "a.txt", "hello world\nfoo bar");
+        write_file(tmp.path(), "b.txt", "hello again");
+
+        let tool = SearchTool::new(tmp.path().to_path_buf());
+        let res = tool.execute(&json!({"pattern": "hello"})).unwrap();
+        let matches: Vec<Value> = serde_json::from_str(&res).unwrap();
+        assert_eq!(matches.len(), 2);
+
+        // cap at 1
+        let res = tool
+            .execute(&json!({"pattern": "hello", "limit": 1}))
+            .unwrap();
+        let matches: Vec<Value> = serde_json::from_str(&res).unwrap();
+        assert_eq!(matches.len(), 1);
+    }
+
+    #[test]
+    fn search_invalid_regex_rejected() {
+        let tmp = TempDir::new().unwrap();
+        let tool = SearchTool::new(tmp.path().to_path_buf());
+        assert!(tool.execute(&json!({"pattern": "(["})).is_err());
+    }
+
+    #[test]
+    fn run_command_runs_and_captures() {
+        let tmp = TempDir::new().unwrap();
+        let tool = RunCommandTool::new(tmp.path().to_path_buf());
+        let res = tool.execute(&json!({"command": "printf 'ok'"})).unwrap();
+        assert!(res.contains("exit code: 0"));
+        assert!(res.contains("stdout:\nok"));
+    }
+
+    #[test]
+    fn run_command_times_out() {
+        let tmp = TempDir::new().unwrap();
+        let tool = RunCommandTool::new(tmp.path().to_path_buf());
+        let res = tool.execute(&json!({"command": "sleep 5", "timeout_secs": 1}));
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("timed out"));
+    }
+}

@@ -1,5 +1,6 @@
 pub mod agent_loop;
 pub mod file_tools;
+pub mod native_tools;
 pub mod registry;
 pub mod skill;
 pub mod tool;
@@ -8,6 +9,7 @@ pub mod workspace_tree;
 pub use {
     agent_loop::AgentLoop,
     file_tools::{ReadFileTool, WriteFileTool},
+    native_tools::{ListDirTool, RunCommandTool, SearchTool},
     registry::{AgentState, ToolRegistry},
     skill::{BasicSkill, Skill, load_skill_from_path, parse_skill_markdown},
     tool::{Tool, ToolCall, parse_tool_calls, to_openai_tool, tool_result_message},

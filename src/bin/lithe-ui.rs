@@ -4,7 +4,16 @@ use {
         bootstrap,
         config::Config,
         proxy::{
-            agent::{AgentState, ReadFileTool, Skill, Tool, WriteFileTool},
+            agent::{
+                AgentState,
+                ListDirTool,
+                ReadFileTool,
+                RunCommandTool,
+                SearchTool,
+                Skill,
+                Tool,
+                WriteFileTool,
+            },
             chat_session::ChatSession,
         },
     },
@@ -176,7 +185,10 @@ impl LitheApp {
         let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut agent_state = AgentState::new(workspace_root.clone());
         agent_state.register(Arc::new(ReadFileTool::new(workspace_root.clone())));
-        agent_state.register(Arc::new(WriteFileTool::new(workspace_root)));
+        agent_state.register(Arc::new(WriteFileTool::new(workspace_root.clone())));
+        agent_state.register(Arc::new(ListDirTool::new(workspace_root.clone())));
+        agent_state.register(Arc::new(SearchTool::new(workspace_root.clone())));
+        agent_state.register(Arc::new(RunCommandTool::new(workspace_root)));
 
         // Load skills from .agents/skills/
         let mut skills = Vec::new();

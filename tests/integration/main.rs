@@ -3204,3 +3204,129 @@ async fn agent_loop_reads_modifies_writes_file() {
         "v2"
     );
 }
+
+/// Mock upstream for native-tool integration: drives one list_dir, one search,
+/// and one run_command call, then finishes.
+#[derive(Clone)]
+struct NativeToolUpstream {
+    calls: Arc<AtomicUsize>,
+}
+
+async fn native_tool_chat(State(mock): State<NativeToolUpstream>, _body: Json<Value>) -> Response {
+    let n = mock.calls.fetch_add(1, Ordering::SeqCst);
+    let payload = match n {
+        0 => {
+            json!({
+                "id": "cmpl-n0", "object": "chat.completion", "model": "up",
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": null,
+                    "tool_calls": [{
+                        "id": "call_l", "type": "function",
+                        "function": {"name": "list_dir", "arguments": "{}"}
+                    }]
+                }, "finish_reason": "tool_calls"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            })
+        },
+        1 => {
+            json!({
+                "id": "cmpl-n1", "object": "chat.completion", "model": "up",
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": null,
+                    "tool_calls": [{
+                        "id": "call_s", "type": "function",
+                        "function": {"name": "search",
+                                     "arguments": "{\"pattern\":\"hello\"}"}
+                    }]
+                }, "finish_reason": "tool_calls"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            })
+        },
+        2 => {
+            json!({
+                "id": "cmpl-n2", "object": "chat.completion", "model": "up",
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": null,
+                    "tool_calls": [{
+                        "id": "call_r", "type": "function",
+                        "function": {"name": "run_command",
+                                     "arguments": "{\"command\":\"printf cmd-ok\"}"}
+                    }]
+                }, "finish_reason": "tool_calls"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            })
+        },
+        _ => {
+            json!({
+                "id": "cmpl-n3", "object": "chat.completion", "model": "up",
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": "native tools done"
+                }, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 4},
+            })
+        },
+    };
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+#[tokio::test]
+async fn agent_loop_uses_native_tools() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(native_tool_chat))
+        .with_state(NativeToolUpstream {
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("hello.txt"), "hello lithe").unwrap();
+
+    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(lithe_proxy::proxy::agent::ListDirTool::new(
+        tmp.path().to_path_buf(),
+    )));
+    agent_state.register(Arc::new(lithe_proxy::proxy::agent::SearchTool::new(
+        tmp.path().to_path_buf(),
+    )));
+    agent_state.register(Arc::new(lithe_proxy::proxy::agent::RunCommandTool::new(
+        tmp.path().to_path_buf(),
+    )));
+
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "m".to_string(),
+        5,
+    );
+
+    let mut messages = vec![json!({"role": "user", "content": "use native tools"})];
+    let answer = agent.run(&mut messages, None).await.unwrap();
+    assert_eq!(answer, "native tools done");
+
+    // The tool results must have been appended after each assistant tool call.
+    let tool_results: Vec<&str> = messages
+        .iter()
+        .filter(|m| m["role"].as_str() == Some("tool"))
+        .map(|m| m["content"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(tool_results.len(), 3);
+    assert!(tool_results[0].contains("hello.txt"));
+    assert!(tool_results[1].contains("hello lithe"));
+    assert!(tool_results[2].contains("exit code: 0"));
+    assert!(tool_results[2].contains("cmd-ok"));
+}
