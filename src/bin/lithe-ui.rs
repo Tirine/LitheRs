@@ -494,6 +494,29 @@ impl eframe::App for LitheApp {
                     }
                 }
             });
+            ui.separator();
+            ui.collapsing("Agent context", |ui| {
+                ui.label(format!("Model: {}", self.model));
+                ui.label(format!("Max iterations: {}", self.max_agent_iterations));
+                let agent_state = self.agent_state.lock().unwrap();
+                ui.label(format!("Workspace: {:?}", agent_state.workspace_root));
+                let tool_names: Vec<&str> = agent_state.registry.iter().map(|t| t.name()).collect();
+                ui.label(format!(
+                    "Tools ({}): {}",
+                    tool_names.len(),
+                    tool_names.join(", ")
+                ));
+                let active = agent_state.active_skills();
+                ui.label(format!(
+                    "Active skills ({}): {}",
+                    active.len(),
+                    if active.is_empty() {
+                        "none".to_string()
+                    } else {
+                        active.join(", ")
+                    }
+                ));
+            });
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
