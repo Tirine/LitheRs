@@ -229,6 +229,22 @@ struct LitheApp {
     automations:            Vec<lithe_proxy::proxy::automation::Automation>,
     /// Editor draft state for a new automation.
     automation_editor:      Option<AutomationDraft>,
+    /// Search query for in-conversation search.
+    search_query:           String,
+    /// Whether search query is a regex.
+    search_regex:           bool,
+    /// Indices of messages matching the search query.
+    search_results:         Vec<usize>,
+    /// Currently selected match index in `search_results`.
+    current_match:          Option<usize>,
+    /// Message index to scroll to (search navigation).
+    need_scroll_to:         Option<usize>,
+    /// Global (cross-session) search query.
+    global_search_query:    String,
+    /// Whether global search uses regex.
+    global_search_regex:    bool,
+    /// Cached global search results.
+    global_search_hits:     Vec<lithe_proxy::proxy::search::GlobalHit>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -412,6 +428,14 @@ impl LitheApp {
             automation_rx: None,
             automations: Vec::new(),
             automation_editor: None,
+            search_query: String::new(),
+            search_regex: false,
+            search_results: Vec::new(),
+            current_match: None,
+            need_scroll_to: None,
+            global_search_query: String::new(),
+            global_search_regex: false,
+            global_search_hits: Vec::new(),
         };
 
         // Spawn background scheduler ticker.
@@ -874,6 +898,9 @@ impl LitheApp {
         };
         self.last_served = self.state.0.router().last_served(route_model);
         self.save_history();
+        if !self.search_query.trim().is_empty() {
+            self.recompute_search();
+        }
         self.drain_queue();
     }
 
@@ -916,6 +943,89 @@ impl LitheApp {
             .collect();
         self.visible = self.messages.len().min(self.visible_messages);
         self.current_session_id = Some(id.to_string());
+        self.clear_search();
+    }
+
+    /// Recompute which messages match the search query.
+    fn recompute_search(&mut self) {
+        if self.search_query.trim().is_empty() {
+            self.search_results.clear();
+            self.current_match = None;
+            return;
+        }
+        let contents: Vec<String> = self.messages.iter().map(|m| m.content.clone()).collect();
+        self.search_results = lithe_proxy::proxy::search::find_matching_indices(
+            &contents,
+            &self.search_query,
+            self.search_regex,
+        );
+        if self.search_results.is_empty() {
+            self.current_match = None;
+        } else {
+            let idx = self
+                .current_match
+                .unwrap_or(0)
+                .min(self.search_results.len() - 1);
+            self.current_match = Some(idx);
+            self.need_scroll_to = Some(self.search_results[idx]);
+        }
+    }
+
+    /// Clear all search state.
+    fn clear_search(&mut self) {
+        self.search_results.clear();
+        self.current_match = None;
+        self.need_scroll_to = None;
+    }
+
+    /// Move the current match by `delta` (+1/-1), wrapping around.
+    fn step_search(&mut self, delta: isize) {
+        if self.search_results.is_empty() {
+            return;
+        }
+        let len = self.search_results.len() as isize;
+        let cur = self.current_match.unwrap_or(0) as isize;
+        let next = (cur + delta).rem_euclid(len) as usize;
+        self.current_match = Some(next);
+        self.need_scroll_to = Some(self.search_results[next]);
+    }
+
+    /// Recompute global (cross-session) search results on demand.
+    fn recompute_global_search(&mut self) {
+        if self.global_search_query.trim().is_empty() {
+            self.global_search_hits.clear();
+            return;
+        }
+        let metas = self.store.list();
+        let mut sessions: Vec<(String, String, Vec<String>)> = Vec::new();
+        for meta in metas {
+            let messages: Vec<String> = self
+                .store
+                .load(&meta.id)
+                .into_iter()
+                .map(|m| m.content)
+                .collect();
+            sessions.push((meta.id, meta.title, messages));
+        }
+        self.global_search_hits = lithe_proxy::proxy::search::find_global_hits(
+            &sessions,
+            &self.global_search_query,
+            self.global_search_regex,
+            50,
+        );
+    }
+
+    /// Open the session and scroll to the message of a global hit.
+    fn jump_to_global_hit(&mut self, hit: &lithe_proxy::proxy::search::GlobalHit) {
+        if self.current_session_id.as_deref() != Some(&hit.session_id) {
+            self.switch_session(&hit.session_id);
+        }
+        // Ensure the target message is within the visible window.
+        let needed = self.messages.len().min(self.visible_messages);
+        if hit.message_index >= needed {
+            self.visible = hit.message_index + 1;
+        }
+        self.need_scroll_to = Some(hit.message_index);
     }
 }
 
@@ -924,6 +1034,36 @@ fn load_history(path: &PathBuf) -> Vec<Message> {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
+}
+
+/// Render `content` with matched ranges highlighted. `is_current` uses a
+/// stronger background for the active match.
+fn render_search_highlighted(
+    ui: &mut egui::Ui,
+    content: &str,
+    ranges: &[(usize, usize)],
+    is_current: bool,
+) {
+    let bg = if is_current {
+        egui::Color32::from_rgb(190, 150, 40)
+    } else {
+        egui::Color32::from_rgb(110, 95, 60)
+    };
+    ui.horizontal_wrapped(|ui| {
+        let mut cursor = 0;
+        for &(s, e) in ranges {
+            if s > cursor {
+                ui.label(&content[cursor..s]);
+            }
+            if e > s {
+                ui.label(egui::RichText::new(&content[s..e]).background_color(bg));
+            }
+            cursor = e;
+        }
+        if cursor < content.len() {
+            ui.label(&content[cursor..]);
+        }
+    });
 }
 
 impl eframe::App for LitheApp {
@@ -1097,6 +1237,44 @@ impl eframe::App for LitheApp {
                             .clicked()
                     {
                         self.session_list_page += self.session_list_page_size;
+                    }
+                });
+                ui.separator();
+
+                // Global search across all conversations (on-demand, no
+                // preload). Results open the owning session at the hit.
+                ui.collapsing("Search all sessions", |ui| {
+                    ui.horizontal(|ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut self.global_search_query)
+                                .hint_text("search all conversations")
+                                .desired_width(140.0),
+                        );
+                        if resp.changed() {
+                            self.recompute_global_search();
+                        }
+                        if ui
+                            .checkbox(&mut self.global_search_regex, "Regex")
+                            .changed()
+                        {
+                            self.recompute_global_search();
+                        }
+                    });
+                    if !self.global_search_query.trim().is_empty() {
+                        if self.global_search_hits.is_empty() {
+                            ui.weak("no matches");
+                        } else {
+                            ui.weak(format!("{} hit(s)", self.global_search_hits.len()));
+                            for hit in self.global_search_hits.clone() {
+                                let label = format!(
+                                    "{} · msg {} · {}",
+                                    hit.session_title, hit.message_index, hit.snippet
+                                );
+                                if ui.selectable_label(false, label).clicked() {
+                                    self.jump_to_global_hit(&hit);
+                                }
+                            }
+                        }
                     }
                 });
                 ui.separator();
@@ -1503,8 +1681,43 @@ impl eframe::App for LitheApp {
                 ui.separator();
             }
 
+            // In-conversation search bar.
+            ui.horizontal(|ui| {
+                ui.label("Search:");
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.search_query)
+                        .hint_text("find in this conversation")
+                        .desired_width(180.0),
+                );
+                if resp.changed() {
+                    self.recompute_search();
+                }
+                if ui.checkbox(&mut self.search_regex, "Regex").changed() {
+                    self.recompute_search();
+                }
+                if !self.search_results.is_empty() {
+                    let cur = self.current_match.unwrap_or(0);
+                    ui.label(format!("{}/{}", cur + 1, self.search_results.len()));
+                    if ui.small_button("↑").clicked() {
+                        self.step_search(-1);
+                    }
+                    if ui.small_button("↓").clicked() {
+                        self.step_search(1);
+                    }
+                } else if !self.search_query.trim().is_empty() {
+                    ui.weak("no matches");
+                }
+                if !self.search_query.trim().is_empty() && ui.small_button("✕").clicked() {
+                    self.search_query.clear();
+                    self.clear_search();
+                }
+            });
+
             // Message list.
             let mut retry_requested = false;
+            let scroll_target = self.need_scroll_to.take();
+            let search_active =
+                !self.search_query.trim().is_empty() && !self.search_results.is_empty();
             egui::ScrollArea::vertical()
                 .max_height(ui.available_height() - 70.0)
                 .stick_to_bottom(true)
@@ -1531,7 +1744,12 @@ impl eframe::App for LitheApp {
                     );
                     for (i, msg) in self.messages[start..].iter().enumerate() {
                         let index = start + i;
-                        ui.group(|ui| {
+                        let is_match = search_active && self.search_results.contains(&index);
+                        let is_current = self
+                            .current_match
+                            .map(|c| self.search_results.get(c) == Some(&index))
+                            .unwrap_or(false);
+                        let group_resp = ui.group(|ui| {
                             ui.horizontal(|ui| {
                                 ui.strong(&msg.role);
                                 if ui.small_button("Copy").clicked() {
@@ -1552,54 +1770,69 @@ impl eframe::App for LitheApp {
                                     ui.label(reasoning);
                                 });
                             }
-                            // Render content as markdown.
-                            for block in markdown::parse(&msg.content) {
-                                match block {
-                                    markdown::Block::Paragraph(spans) => {
-                                        ui.horizontal_wrapped(|ui| {
-                                            for span in spans {
-                                                match span {
-                                                    markdown::Span::Text(t) => {
-                                                        ui.label(t);
-                                                    },
-                                                    markdown::Span::InlineCode(c) => {
-                                                        ui.code(c);
-                                                    },
-                                                    markdown::Span::Bold(b) => {
-                                                        ui.strong(b);
-                                                    },
-                                                }
-                                            }
-                                        });
-                                    },
-                                    markdown::Block::CodeBlock { lang, code } => {
-                                        ui.add_space(4.0);
-                                        ui.group(|ui| {
-                                            ui.horizontal(|ui| {
-                                                let label =
-                                                    if lang.is_empty() { "text" } else { &lang };
-                                                ui.weak(format!("lang: {label}"));
-                                                if ui.button("Copy").clicked() {
-                                                    ui.ctx().copy_text(code.clone());
+                            if is_match {
+                                let ranges = lithe_proxy::proxy::search::match_ranges(
+                                    &msg.content,
+                                    &self.search_query,
+                                    self.search_regex,
+                                );
+                                render_search_highlighted(ui, &msg.content, &ranges, is_current);
+                            } else {
+                                // Render content as markdown.
+                                for block in markdown::parse(&msg.content) {
+                                    match block {
+                                        markdown::Block::Paragraph(spans) => {
+                                            ui.horizontal_wrapped(|ui| {
+                                                for span in spans {
+                                                    match span {
+                                                        markdown::Span::Text(t) => {
+                                                            ui.label(t);
+                                                        },
+                                                        markdown::Span::InlineCode(c) => {
+                                                            ui.code(c);
+                                                        },
+                                                        markdown::Span::Bold(b) => {
+                                                            ui.strong(b);
+                                                        },
+                                                    }
                                                 }
                                             });
-                                            ui.add(
-                                                egui::TextEdit::multiline(&mut code.as_str())
-                                                    .code_editor()
-                                                    .desired_width(f32::INFINITY),
-                                            );
-                                        });
-                                        ui.add_space(4.0);
-                                    },
-                                    markdown::Block::ListItem(item) => {
-                                        ui.horizontal(|ui| {
-                                            ui.label("•");
-                                            ui.label(item);
-                                        });
-                                    },
+                                        },
+                                        markdown::Block::CodeBlock { lang, code } => {
+                                            ui.add_space(4.0);
+                                            ui.group(|ui| {
+                                                ui.horizontal(|ui| {
+                                                    let label = if lang.is_empty() {
+                                                        "text"
+                                                    } else {
+                                                        &lang
+                                                    };
+                                                    ui.weak(format!("lang: {label}"));
+                                                    if ui.button("Copy").clicked() {
+                                                        ui.ctx().copy_text(code.clone());
+                                                    }
+                                                });
+                                                ui.add(
+                                                    egui::TextEdit::multiline(&mut code.as_str())
+                                                        .code_editor()
+                                                        .desired_width(f32::INFINITY),
+                                                );
+                                            });
+                                            ui.add_space(4.0);
+                                        },
+                                        markdown::Block::ListItem(item) => {
+                                            ui.horizontal(|ui| {
+                                                ui.label("•");
+                                                ui.label(item);
+                                            });
+                                        },
+                                    }
                                 }
                             }
                         });
+                        if scroll_target == Some(index) {
+                            ui.scroll_to_rect(group_resp.response.rect, Some(egui::Align::Center));
+                        }
                         ui.add_space(4.0);
                     }
                     if self.loading {
