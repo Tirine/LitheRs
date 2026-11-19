@@ -29,7 +29,6 @@ use {
 
 const DEFAULT_MODEL: &str = "mix (default)";
 const HISTORY_FILE: &str = ".lithe_ui_history.json";
-const INITIAL_VISIBLE: usize = 30;
 const HISTORY_CAP: usize = 200;
 
 fn main() -> eframe::Result<()> {
@@ -67,6 +66,8 @@ fn main() -> eframe::Result<()> {
                 boot,
                 runtime,
                 config.max_agent_iterations,
+                config.visible_messages,
+                config.show_more_increment,
             )))
         }),
     )
@@ -168,6 +169,8 @@ struct LitheApp {
     open_file:            Option<String>,
     edited_content:       String,
     max_agent_iterations: usize,
+    visible_messages:     usize,
+    show_more_increment:  usize,
     /// Structured agent events from the most recent agent run (inspector).
     agent_events:         std::collections::VecDeque<AgentEvent>,
     agent_events_rx:      Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
@@ -179,13 +182,15 @@ impl LitheApp {
         boot: bootstrap::Bootstrapped,
         runtime: tokio::runtime::Runtime,
         max_agent_iterations: usize,
+        visible_messages: usize,
+        show_more_increment: usize,
     ) -> Self {
         let mut models = boot.state.0.router().chat_model_ids();
         models.insert(0, DEFAULT_MODEL.to_string());
 
         let history_path = PathBuf::from(HISTORY_FILE);
         let messages = load_history(&history_path);
-        let visible = messages.len().min(INITIAL_VISIBLE);
+        let visible = messages.len().min(visible_messages);
 
         let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut agent_state = AgentState::new(workspace_root.clone());
@@ -233,6 +238,8 @@ impl LitheApp {
             open_file: None,
             edited_content: String::new(),
             max_agent_iterations,
+            visible_messages,
+            show_more_increment,
             agent_events: VecDeque::new(),
             agent_events_rx: None,
             show_agent_events: false,
@@ -605,11 +612,18 @@ impl eframe::App for LitheApp {
                             ))
                             .clicked()
                         {
-                            self.visible = self.messages.len();
+                            self.visible = lithe_proxy::proxy::paging::page_more(
+                                self.visible,
+                                self.show_more_increment,
+                                self.messages.len(),
+                            );
                         }
                         ui.add_space(4.0);
                     }
-                    let start = self.messages.len().saturating_sub(self.visible);
+                    let start = lithe_proxy::proxy::paging::visible_start(
+                        self.visible,
+                        self.messages.len(),
+                    );
                     for msg in &self.messages[start..] {
                         ui.group(|ui| {
                             ui.strong(&msg.role);

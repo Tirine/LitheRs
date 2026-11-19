@@ -114,6 +114,13 @@ pub struct Config {
     /// reached. Default 10.
     #[serde(default = "default_max_agent_iterations")]
     pub max_agent_iterations:         usize,
+    /// How many conversation messages are visible in `lithe-ui` before the
+    /// "Show more" button is clicked. Default 30.
+    #[serde(default = "default_visible_messages")]
+    pub visible_messages:             usize,
+    /// How many additional messages each "Show more" click reveals. Default 30.
+    #[serde(default = "default_show_more_increment")]
+    pub show_more_increment:          usize,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
@@ -249,6 +256,10 @@ fn default_shutdown_grace_secs() -> u64 { 5 }
 pub const DEFAULT_CAPTURE_STREAM_CAP_BYTES: usize = 1 << 23;
 
 fn default_max_agent_iterations() -> usize { 10 }
+
+fn default_visible_messages() -> usize { 30 }
+
+fn default_show_more_increment() -> usize { 30 }
 fn default_capture_stream_cap_bytes() -> usize { DEFAULT_CAPTURE_STREAM_CAP_BYTES }
 
 impl ModelConfig {

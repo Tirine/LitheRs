@@ -6,6 +6,7 @@ pub mod forward;
 pub mod limits;
 pub mod reserve;
 pub mod sample;
+pub mod paging;
 pub mod session_store;
 pub mod sse;
 pub mod tools;
