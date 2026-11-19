@@ -230,11 +230,23 @@ fn search_recursive(
 /// The command is executed with the workspace root as its current directory.
 /// `timeout_secs` bounds how long the command may run (default 30s).
 pub struct RunCommandTool {
-    workspace_root: PathBuf,
+    workspace_root:       PathBuf,
+    /// Optional allowed command prefixes; `None` means unrestricted.
+    allowed_run_commands: Option<Vec<String>>,
 }
 
 impl RunCommandTool {
-    pub fn new(workspace_root: PathBuf) -> Self { Self { workspace_root } }
+    pub fn new(workspace_root: PathBuf) -> Self { Self::with_allowlist(workspace_root, None) }
+
+    pub fn with_allowlist(
+        workspace_root: PathBuf,
+        allowed_run_commands: Option<Vec<String>>,
+    ) -> Self {
+        Self {
+            workspace_root,
+            allowed_run_commands,
+        }
+    }
 }
 
 impl Tool for RunCommandTool {
@@ -271,6 +283,16 @@ impl Tool for RunCommandTool {
             .get("timeout_secs")
             .and_then(|v| v.as_u64())
             .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS);
+
+        if let Some(allowed) = &self.allowed_run_commands {
+            let first = command.split_whitespace().next().unwrap_or("");
+            if !allowed.iter().any(|prefix| prefix == first) {
+                return Err(format!(
+                    "command '{}' not allowed by allowed_run_commands allowlist",
+                    first
+                ));
+            }
+        }
 
         run_command_with_timeout(command, &self.workspace_root, timeout_secs)
     }
@@ -391,5 +413,49 @@ mod tests {
         let res = tool.execute(&json!({"command": "sleep 5", "timeout_secs": 1}));
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("timed out"));
+    }
+
+    #[test]
+    fn run_command_allowlist_permits_matching_prefix() {
+        let tmp = TempDir::new().unwrap();
+        let tool = RunCommandTool::with_allowlist(
+            tmp.path().to_path_buf(),
+            Some(vec!["printf".to_string()]),
+        );
+        let res = tool.execute(&json!({"command": "printf 'ok'"})).unwrap();
+        assert!(res.contains("stdout:\nok"));
+    }
+
+    #[test]
+    fn run_command_allowlist_rejects_other_commands() {
+        let tmp = TempDir::new().unwrap();
+        let tool = RunCommandTool::with_allowlist(
+            tmp.path().to_path_buf(),
+            Some(vec!["cargo".to_string()]),
+        );
+        let err = tool
+            .execute(&json!({"command": "printf 'nope'"}))
+            .unwrap_err();
+        assert!(err.contains("not allowed"), "{err}");
+    }
+
+    #[test]
+    fn run_command_empty_allowlist_denies_everything() {
+        let tmp = TempDir::new().unwrap();
+        let tool = RunCommandTool::with_allowlist(tmp.path().to_path_buf(), Some(vec![]));
+        let err = tool
+            .execute(&json!({"command": "printf 'hi'"}))
+            .unwrap_err();
+        assert!(err.contains("not allowed"), "{err}");
+    }
+
+    #[test]
+    fn run_command_allowlist_matches_only_first_token() {
+        let tmp = TempDir::new().unwrap();
+        let tool =
+            RunCommandTool::with_allowlist(tmp.path().to_path_buf(), Some(vec!["git".to_string()]));
+        // `git` is allowed; the trailing command is not checked.
+        let res = tool.execute(&json!({"command": "git --version"})).unwrap();
+        assert!(res.contains("exit code: 0"));
     }
 }

@@ -74,6 +74,11 @@
       "max_tokens": 4000
     }
   },
+  // Optional allowlist for the agent's `run_command` tool. Omit (or null) to
+  // leave the tool unrestricted (trusted agent may run arbitrary shell). When
+  // set, a command runs only if its first token matches one of these prefixes;
+  // an empty list denies every command.
+  "allowed_run_commands": ["cargo", "git", "ls", "cat"],
   // Shared provider quotas: models with `quota_group` set to one of these keys
   // draw from the same windows across deployments, so e.g. several models
   // behind one provider API key collectively respect the provider's real

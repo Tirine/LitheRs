@@ -129,6 +129,13 @@ pub struct Config {
     /// skill is active, keyed by skill name.
     #[serde(default)]
     pub skill_overrides:              HashMap<String, SkillOverride>,
+    /// Optional allowlist for the agent's `run_command` tool. When `None`,
+    /// the tool is unrestricted (current behavior; the agent can run
+    /// arbitrary shell). When `Some(prefixes)`, a command is only executed if
+    /// its first token matches one of the listed prefixes; an empty list
+    /// denies every command.
+    #[serde(default)]
+    pub allowed_run_commands:         Option<Vec<String>>,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).

@@ -433,6 +433,7 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         show_more_increment: 30,
         session_list_page_size: 10,
         skill_overrides: HashMap::new(),
+        allowed_run_commands: None,
         models,
         extra: HashMap::new(),
     }
@@ -1317,6 +1318,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         show_more_increment:          30,
         session_list_page_size:       10,
         skill_overrides:              HashMap::new(),
+        allowed_run_commands:         None,
         models:                       vec![model(
             "m",
             &format!("http://127.0.0.1:{p1}/v1"),

@@ -387,7 +387,15 @@ impl LitheApp {
 
         let (store, current_session_id, messages, visible) =
             Self::bootstrap_session_store(&PathBuf::from(HISTORY_FILE), visible_messages);
-        let (agent_state, skills) = Self::setup_agent_state();
+        let allowed_run_commands = boot
+            .state
+            .0
+            .config
+            .read()
+            .unwrap()
+            .allowed_run_commands
+            .clone();
+        let (agent_state, skills) = Self::setup_agent_state(allowed_run_commands);
 
         // Seed per-skill override editor drafts from config, covering both
         // loaded skills and any configured overrides for unloaded skills.
@@ -512,14 +520,19 @@ impl LitheApp {
     }
 
     /// Register the built-in tools and load skills from `.agents/skills/`.
-    fn setup_agent_state() -> (AgentState, Vec<Arc<dyn Skill>>) {
+    fn setup_agent_state(
+        allowed_run_commands: Option<Vec<String>>,
+    ) -> (AgentState, Vec<Arc<dyn Skill>>) {
         let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut agent_state = AgentState::new(workspace_root.clone());
         agent_state.register(Arc::new(ReadFileTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(WriteFileTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(ListDirTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(SearchTool::new(workspace_root.clone())));
-        agent_state.register(Arc::new(RunCommandTool::new(workspace_root)));
+        agent_state.register(Arc::new(RunCommandTool::with_allowlist(
+            workspace_root,
+            allowed_run_commands,
+        )));
 
         let mut skills = Vec::new();
         if let Ok(entries) = std::fs::read_dir(".agents/skills/") {
