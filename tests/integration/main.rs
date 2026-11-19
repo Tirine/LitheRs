@@ -3528,6 +3528,90 @@ async fn native_tool_chat(State(mock): State<NativeToolUpstream>, _body: Json<Va
     (StatusCode::OK, Json(payload)).into_response()
 }
 
+/// Minimal skill for override-propagation tests.
+struct TestSkill(&'static str);
+
+impl lithe_proxy::proxy::agent::Skill for TestSkill {
+    fn name(&self) -> &str { self.0 }
+
+    fn description(&self) -> &str { "integration test skill" }
+
+    fn instructions(&self) -> Option<&str> { None }
+}
+
+#[tokio::test]
+async fn agent_loop_applies_active_skill_overrides_to_request_body() {
+    let (port, bodies) = start_recording_upstream().await;
+    let mut cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    cfg.skill_overrides.insert(
+        "skill-x".to_string(),
+        lithe_proxy::config::SkillOverride {
+            model:       Some("m".to_string()),
+            temperature: Some(0.5),
+            max_tokens:  Some(77),
+        },
+    );
+    let state = make_state(cfg);
+
+    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(PathBuf::from("/ws"));
+    agent_state.register_skill(Arc::new(TestSkill("skill-x")));
+    agent_state.activate_skill("skill-x");
+
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "default-model".to_string(),
+        3,
+    );
+    let mut messages = vec![json!({"role": "user", "content": "hello"})];
+    agent.run(&mut messages, None).await.unwrap();
+
+    let captured = bodies.lock().await.clone();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0]["model"], "m");
+    assert_eq!(captured[0]["temperature"], 0.5);
+    assert_eq!(captured[0]["max_tokens"], 77);
+}
+
+#[tokio::test]
+async fn agent_loop_no_override_without_active_skill() {
+    let (port, bodies) = start_recording_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+    let agent_state = lithe_proxy::proxy::agent::AgentState::new(PathBuf::from("/ws"));
+
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "m".to_string(),
+        3,
+    );
+    let mut messages = vec![json!({"role": "user", "content": "hello"})];
+    agent.run(&mut messages, None).await.unwrap();
+
+    let captured = bodies.lock().await.clone();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0]["model"], "m");
+    assert!(captured[0].get("temperature").is_none());
+    assert!(captured[0].get("max_tokens").is_none());
+}
+
 #[tokio::test]
 async fn agent_loop_uses_native_tools() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
