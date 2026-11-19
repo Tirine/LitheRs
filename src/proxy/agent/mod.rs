@@ -1,5 +1,6 @@
 pub mod agent_loop;
 pub mod file_tools;
+pub mod form;
 pub mod mcp;
 pub mod native_tools;
 pub mod registry;
@@ -10,6 +11,7 @@ pub mod workspace_tree;
 pub use {
     agent_loop::AgentLoop,
     file_tools::{ReadFileTool, WriteFileTool},
+    form::{FieldKind, FormField, FormModel},
     mcp::{McpClient, McpTool, McpToolSpec},
     native_tools::{ListDirTool, RunCommandTool, SearchTool},
     registry::{AgentState, ToolRegistry},
