@@ -14,6 +14,37 @@ use {
 /// Default agent-loop iteration cap when none is configured.
 pub const DEFAULT_MAX_AGENT_ITERATIONS: usize = 10;
 
+/// Typed outcome of an agent loop run, distinguishing the two ways a run can
+/// end without a final answer: the iteration cap was reached vs a genuine
+/// error (or cancellation). Callers use this to decide whether resuming from
+/// the preserved message history is meaningful.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentRunError {
+    /// The loop used its whole iteration budget without reaching a final
+    /// answer. The accumulated `messages` history is intact and can be
+    /// resumed with a fresh budget.
+    CapReached { iterations: usize },
+    /// A genuine error (or user cancellation). Re-running the original turn
+    /// from scratch is the safe recovery.
+    Other(String),
+}
+
+impl std::fmt::Display for AgentRunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AgentRunError::CapReached { iterations } => {
+                write!(
+                    f,
+                    "Agent stopped: reached maximum iterations cap ({iterations})"
+                )
+            },
+            AgentRunError::Other(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for AgentRunError {}
+
 /// Manages the autonomous agent loop (Observe -> Think -> Act -> Observe).
 pub struct AgentLoop {
     state:          Arc<AppState>,
@@ -57,12 +88,15 @@ impl AgentLoop {
     }
 
     /// Run the agent loop with a conversation history (`messages` array),
-    /// returning the final response text or error.
+    /// returning the final response text or a typed error. `messages` is
+    /// always kept intact: every assistant message and tool result produced
+    /// during the run stays in the array, so callers can resume from it after
+    /// [`AgentRunError::CapReached`].
     pub async fn run(
         &self,
         messages: &mut Vec<Value>,
         cancel: Option<CancellationToken>,
-    ) -> Result<String, String> {
+    ) -> Result<String, AgentRunError> {
         // Build the tools JSON array
         let tools_json: Vec<Value> = self
             .agent_state
@@ -89,7 +123,7 @@ impl AgentLoop {
 
         for _iteration in 0..self.max_iterations {
             if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
-                return Err("Agent cancelled by user".to_string());
+                return Err(AgentRunError::Other("Agent cancelled by user".to_string()));
             }
 
             // Construct request body for complete_chat
@@ -106,24 +140,27 @@ impl AgentLoop {
             let json_resp = match outcome {
                 ChatOutcome::Json(v) => v,
                 ChatOutcome::Sse(_) => {
+                    let message = "unexpected sse outcome in agent loop".to_string();
                     self.emit(AgentEvent::AgentError {
-                        message: "unexpected sse outcome in agent loop".to_string(),
+                        message: message.clone(),
                     });
-                    return Err("unexpected sse outcome in agent loop".to_string());
+                    return Err(AgentRunError::Other(message));
                 },
             };
 
             let Some(choice) = json_resp.get("choices").and_then(|c| c.get(0)) else {
+                let message = "malformed LLM response: missing choices".to_string();
                 self.emit(AgentEvent::AgentError {
-                    message: "malformed LLM response: missing choices".to_string(),
+                    message: message.clone(),
                 });
-                return Err("malformed LLM response: missing choices".to_string());
+                return Err(AgentRunError::Other(message));
             };
             let Some(msg) = choice.get("message") else {
+                let message = "malformed LLM response: missing message".to_string();
                 self.emit(AgentEvent::AgentError {
-                    message: "malformed LLM response: missing message".to_string(),
+                    message: message.clone(),
                 });
-                return Err("malformed LLM response: missing message".to_string());
+                return Err(AgentRunError::Other(message));
             };
 
             // Push assistant message to history
@@ -147,10 +184,11 @@ impl AgentLoop {
             // Act step: execute each tool call
             for call in tool_calls {
                 if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                    let message = "Agent cancelled by user".to_string();
                     self.emit(AgentEvent::AgentError {
-                        message: "Agent cancelled by user".to_string(),
+                        message: message.clone(),
                     });
-                    return Err("Agent cancelled by user".to_string());
+                    return Err(AgentRunError::Other(message));
                 }
 
                 self.emit(AgentEvent::ToolCallStarted {
@@ -183,9 +221,8 @@ impl AgentLoop {
         self.emit(AgentEvent::AgentCapReached {
             iterations: self.max_iterations,
         });
-        Err(format!(
-            "Agent stopped: reached maximum iterations cap ({})",
-            self.max_iterations
-        ))
+        Err(AgentRunError::CapReached {
+            iterations: self.max_iterations,
+        })
     }
 }

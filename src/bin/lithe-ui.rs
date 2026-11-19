@@ -193,6 +193,12 @@ struct LitheApp {
     config_path:            PathBuf,
     /// Result of the most recent UI-triggered config reload.
     reload_status:          String,
+    /// Outcome of the most recent agent run ("ok" | "cap" | "error"), from
+    /// the `_lithe_agent` meta field. Drives Continue / Try again buttons.
+    last_agent_outcome:     Option<String>,
+    /// Preserved agent message history (assistant + tool results) from the
+    /// most recent run, used to resume after the iteration cap.
+    last_agent_history:     Option<Vec<serde_json::Value>>,
 }
 
 impl LitheApp {
@@ -310,6 +316,8 @@ impl LitheApp {
             show_agent_events: false,
             config_path,
             reload_status: String::new(),
+            last_agent_outcome: None,
+            last_agent_history: None,
         }
     }
 
@@ -375,6 +383,8 @@ impl LitheApp {
     }
 
     fn run_turn(&mut self, prompt: String) {
+        // A fresh turn invalidates the previous agent run's outcome.
+        self.last_agent_outcome = None;
         self.messages.push(Message {
             role:      "user".to_string(),
             content:   prompt.clone(),
@@ -448,6 +458,42 @@ impl LitheApp {
         self.messages.truncate(prefix);
         self.save_history();
         self.run_turn(prompt);
+    }
+
+    /// Resume the agent run from the preserved history of the last capped run,
+    /// with a fresh iteration budget. The history (assistant messages and tool
+    /// results) came from the `_lithe_agent` meta field of the previous run.
+    fn continue_agent(&mut self) {
+        if self.loading {
+            return;
+        }
+        let Some(history) = self.last_agent_history.take() else {
+            return;
+        };
+        self.messages.push(Message {
+            role:      "assistant".to_string(),
+            content:   String::new(),
+            reasoning: None,
+        });
+        self.loading = true;
+
+        let model = if self.model == DEFAULT_MODEL {
+            "any".to_string()
+        } else {
+            self.model.clone()
+        };
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.agent_events.clear();
+        self.agent_events_rx = Some(rx);
+        let abort = self.session.continue_agent_on_with_events(
+            &self.runtime.handle().clone(),
+            Arc::new(self.agent_state.lock().unwrap().clone()),
+            history,
+            model,
+            self.max_agent_iterations,
+            Some(tx),
+        );
+        self.active_abort = Some(abort);
     }
 
     fn drain_queue(&mut self) {
@@ -563,6 +609,16 @@ impl eframe::App for LitheApp {
                 let Ok(val) = serde_json::from_str::<serde_json::Value>(data) else {
                     continue;
                 };
+                // Capture agent-run outcome metadata (cap vs error vs ok) plus
+                // the preserved message history for Continue / Try again.
+                if let Some(meta) = val.get("_lithe_agent") {
+                    if let Some(outcome) = meta.get("outcome").and_then(|o| o.as_str()) {
+                        self.last_agent_outcome = Some(outcome.to_string());
+                    }
+                    if let Some(msgs) = meta.get("messages").and_then(|m| m.as_array()) {
+                        self.last_agent_history = Some(msgs.clone());
+                    }
+                }
                 // Accumulate content and reasoning into the trailing assistant
                 // placeholder (created in `submit`).
                 let mut acc = lithe_proxy::proxy::delta::AssistantDeltas::default();
@@ -946,6 +1002,31 @@ impl eframe::App for LitheApp {
 
             if retry_requested {
                 self.retry();
+            }
+
+            // Agent run control: Continue after iteration cap, Try again after
+            // error. Shown only when no run is active.
+            if !self.loading {
+                let outcome = self.last_agent_outcome.clone();
+                match outcome.as_deref() {
+                    Some("cap") => {
+                        ui.horizontal(|ui| {
+                            ui.label("Agent hit its iteration cap.");
+                            if ui.button("Continue").clicked() {
+                                self.continue_agent();
+                            }
+                        });
+                    },
+                    Some("error") => {
+                        ui.horizontal(|ui| {
+                            ui.label("Agent run errored.");
+                            if ui.button("Try again").clicked() {
+                                self.retry();
+                            }
+                        });
+                    },
+                    _ => {},
+                }
             }
 
             // File editor (shown when a file is open).

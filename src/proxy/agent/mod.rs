@@ -10,7 +10,7 @@ pub mod tool;
 pub mod workspace_tree;
 
 pub use {
-    agent_loop::AgentLoop,
+    agent_loop::{AgentLoop, AgentRunError},
     events::AgentEvent,
     file_tools::{ReadFileTool, WriteFileTool},
     form::{FieldKind, FormField, FormModel},

@@ -3193,8 +3193,155 @@ async fn agent_loop_stops_at_max_iterations() {
 
     let mut messages = vec![json!({"role": "user", "content": "loop forever"})];
     let result = agent.run(&mut messages, None).await;
-    assert!(result.is_err());
-    assert!(result.unwrap_err().contains("maximum iterations"));
+    assert!(matches!(
+        result,
+        Err(lithe_proxy::proxy::agent::AgentRunError::CapReached { iterations: 3 })
+    ));
+    // History is preserved even though the run capped: the user message plus
+    // one assistant tool-call message per iteration (with tool results).
+    assert!(messages.len() >= 4);
+}
+
+#[tokio::test]
+async fn agent_loop_resumes_from_preserved_history_after_cap() {
+    let port = start_never_finishing_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(EchoTool));
+
+    // First run caps at 2 iterations.
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state.clone()),
+        "m".to_string(),
+        2,
+    );
+    let mut messages = vec![json!({"role": "user", "content": "loop forever"})];
+    let result = agent.run(&mut messages, None).await;
+    assert!(matches!(
+        result,
+        Err(lithe_proxy::proxy::agent::AgentRunError::CapReached { .. })
+    ));
+    let history_len = messages.len();
+    assert!(history_len > 1);
+
+    // Resume the SAME history with a fresh budget; the mock still never
+    // finishes, so it caps again — proving the resume begins from preserved
+    // history rather than a fresh conversation.
+    let resumed = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "m".to_string(),
+        2,
+    );
+    let result = resumed.run(&mut messages, None).await;
+    assert!(matches!(
+        result,
+        Err(lithe_proxy::proxy::agent::AgentRunError::CapReached { .. })
+    ));
+    // The history grew from the resume, and the skill marker was not
+    // re-prepended (still just the original user message at index 0).
+    assert!(messages.len() > history_len);
+    assert_eq!(messages[0]["role"], "user");
+}
+
+/// Mock upstream that errors (200 with an OpenAI error body) on the first
+/// call, then answers normally. The error flows straight back to the agent
+/// loop without triggering router cooldown/fallback paths.
+#[derive(Clone)]
+struct AgentFlakyUpstream {
+    calls: Arc<AtomicUsize>,
+}
+
+async fn agent_flaky_chat(State(mock): State<AgentFlakyUpstream>, _body: Json<Value>) -> Response {
+    if mock.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+        // Invalid JSON with a 200 status: the router passes the body through
+        // untouched, so the agent loop (not the router) sees a malformed
+        // response and reports a genuine `Other` error.
+        return (StatusCode::OK, "not-json".to_string()).into_response();
+    }
+    let payload = json!({
+        "id": "cmpl-flaky",
+        "object": "chat.completion",
+        "model": "up",
+        "choices": [{"index": 0, "message": {
+            "role": "assistant",
+            "content": "recovered",
+            "tool_calls": null
+        }, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+    });
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+async fn start_agent_flaky_upstream() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(agent_flaky_chat))
+        .with_state(AgentFlakyUpstream {
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    port
+}
+
+#[tokio::test]
+async fn agent_loop_reports_genuine_error_and_recovers_on_rerun() {
+    let port = start_agent_flaky_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+
+    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state.clone()),
+        "m".to_string(),
+        5,
+    );
+
+    // First attempt hits the upstream error -> typed Other error (not cap).
+    let mut messages = vec![json!({"role": "user", "content": "hello"})];
+    let result = agent.run(&mut messages, None).await;
+    assert!(matches!(
+        result,
+        Err(lithe_proxy::proxy::agent::AgentRunError::Other(_))
+    ));
+
+    // Try again: re-run with a distinct prompt so dedup doesn't hit the cache;
+    // upstream has recovered, so it succeeds.
+    let retry = lithe_proxy::proxy::agent::AgentLoop::new(
+        state.0.clone(),
+        Arc::new(agent_state),
+        "m".to_string(),
+        5,
+    );
+    let mut retry_messages = vec![json!({"role": "user", "content": "hello again"})];
+    let answer = retry.run(&mut retry_messages, None).await.unwrap();
+    assert_eq!(answer, "recovered");
 }
 
 /// Minimal tool for agent-loop tests: echoes its `text` argument.

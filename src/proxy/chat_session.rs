@@ -2,7 +2,7 @@ use {
     crate::proxy::{
         AppState,
         ChatOutcome,
-        agent::{AgentLoop, AgentState},
+        agent::{AgentLoop, AgentRunError, AgentState},
         complete_chat,
     },
     serde_json::Value,
@@ -101,18 +101,56 @@ impl ChatSession {
                     serde_json::json!({
                         "choices": [{
                             "message": {"role": "assistant", "content": answer}
-                        }]
+                        }],
+                        "_lithe_agent": {
+                            "outcome": "ok",
+                            "iterations": max_iterations,
+                            "messages": messages,
+                        }
                     })
                 },
                 Err(err) => {
+                    let (outcome, text) = match err {
+                        AgentRunError::CapReached { iterations } => {
+                            (
+                                "cap",
+                                format!(
+                                    "Agent stopped: reached maximum iterations cap ({iterations})"
+                                ),
+                            )
+                        },
+                        AgentRunError::Other(msg) => ("error", msg),
+                    };
                     serde_json::json!({
-                        "error": {"message": err}
+                        "error": {"message": text},
+                        "_lithe_agent": {
+                            "outcome": outcome,
+                            "iterations": max_iterations,
+                            "messages": messages,
+                        }
                     })
                 },
             };
             ChatSession::pump(&tx, ChatOutcome::Json(outcome)).await;
         })
         .abort_handle()
+    }
+
+    /// Resume an agent run from a previously preserved message history (e.g.
+    /// after [`AgentRunError::CapReached`]) with a fresh iteration budget.
+    /// The history is the `messages` array reported in the previous run's
+    /// `_lithe_agent` meta field, which already includes the assistant and
+    /// tool-result messages produced so far.
+    pub fn continue_agent_on_with_events(
+        &self,
+        rt: &tokio::runtime::Handle,
+        agent_state: Arc<AgentState>,
+        messages: Vec<Value>,
+        model: String,
+        max_iterations: usize,
+        events: Option<tokio::sync::mpsc::UnboundedSender<super::agent::AgentEvent>>,
+    ) -> tokio::task::AbortHandle {
+        self.run_agent_on_with_events(rt, agent_state, messages, model, max_iterations, events)
     }
 }
 
