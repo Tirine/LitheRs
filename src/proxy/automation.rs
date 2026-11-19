@@ -36,8 +36,6 @@ pub struct Automation {
     pub prompt:            String,
     /// Chat vs agent mode for the run.
     pub mode:              AutomationMode,
-    /// `false` = send immediately; `true` = push to the user's send queue.
-    pub queue:             bool,
 }
 
 /// A concrete run instruction produced when an automation is due.
@@ -48,7 +46,6 @@ pub struct AutomationRun {
     pub mode:              AutomationMode,
     pub target_session_id: Option<String>,
     pub target_new:        bool,
-    pub queue:             bool,
 }
 
 /// Full path of the automation store inside `session_dir`.
@@ -109,7 +106,6 @@ pub fn advance(automations: &mut [Automation], now_secs: u64) -> Vec<AutomationR
                 mode:              automation.mode,
                 target_session_id: automation.target_session_id.clone(),
                 target_new:        automation.target_new,
-                queue:             automation.queue,
             });
         }
     }
@@ -169,7 +165,6 @@ mod tests {
             target_new:        false,
             prompt:            "hello".to_string(),
             mode:              AutomationMode::Chat,
-            queue:             false,
         }
     }
 

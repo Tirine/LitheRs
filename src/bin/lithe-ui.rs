@@ -152,6 +152,26 @@ struct Message {
     reasoning: Option<String>,
 }
 
+impl From<SessionMessage> for Message {
+    fn from(m: SessionMessage) -> Self {
+        Self {
+            role:      m.role,
+            content:   m.content,
+            reasoning: m.reasoning,
+        }
+    }
+}
+
+impl From<&Message> for SessionMessage {
+    fn from(m: &Message) -> Self {
+        Self {
+            role:      m.role.clone(),
+            content:   m.content.clone(),
+            reasoning: m.reasoning.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Chat,
@@ -211,7 +231,7 @@ struct LitheApp {
     /// Delay amount for "Send later" quick scheduling.
     send_later_delay:       u64,
     /// Delay unit for "Send later" quick scheduling.
-    send_later_unit:        DelayUnit,
+    send_later_unit:        lithe_proxy::proxy::delay::DelayUnit,
     /// Optional absolute UTC datetime text for "Send later".
     send_later_datetime:    String,
     /// Whether the schedule form is shown.
@@ -247,13 +267,6 @@ struct LitheApp {
     global_search_hits:     Vec<lithe_proxy::proxy::search::GlobalHit>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum DelayUnit {
-    Minutes,
-    Hours,
-    Days,
-}
-
 /// Draft for the automation editor; built into an `Automation` on save.
 #[derive(Clone)]
 struct AutomationDraft {
@@ -262,13 +275,12 @@ struct AutomationDraft {
     enabled:           bool,
     use_interval:      bool,
     interval_value:    u64,
-    interval_unit:     DelayUnit,
+    interval_unit:     lithe_proxy::proxy::delay::DelayUnit,
     use_datetime:      bool,
     datetime:          String,
     target_new:        bool,
     target_session_id: Option<String>,
     mode:              lithe_proxy::proxy::automation::AutomationMode,
-    queue:             bool,
 }
 
 impl AutomationDraft {
@@ -279,13 +291,12 @@ impl AutomationDraft {
             enabled:           true,
             use_interval:      true,
             interval_value:    1,
-            interval_unit:     DelayUnit::Hours,
+            interval_unit:     lithe_proxy::proxy::delay::DelayUnit::Hours,
             use_datetime:      false,
             datetime:          String::new(),
             target_new:        false,
             target_session_id: None,
             mode:              lithe_proxy::proxy::automation::AutomationMode::Chat,
-            queue:             false,
         }
     }
 }
@@ -311,16 +322,8 @@ impl LitheApp {
             let old_msgs = load_history(&history_path);
             let id = store.create("Default Session");
             if !old_msgs.is_empty() {
-                let session_msgs: Vec<SessionMessage> = old_msgs
-                    .iter()
-                    .map(|m| {
-                        SessionMessage {
-                            role:      m.role.clone(),
-                            content:   m.content.clone(),
-                            reasoning: None,
-                        }
-                    })
-                    .collect();
+                let session_msgs: Vec<SessionMessage> =
+                    old_msgs.iter().map(SessionMessage::from).collect();
                 store.save(&id, &session_msgs);
             }
             Some(id)
@@ -329,17 +332,7 @@ impl LitheApp {
         };
 
         let messages = if let Some(id) = &current_session_id {
-            store
-                .load(id)
-                .into_iter()
-                .map(|m| {
-                    Message {
-                        role:      m.role,
-                        content:   m.content,
-                        reasoning: m.reasoning,
-                    }
-                })
-                .collect()
+            store.load(id).into_iter().map(Message::from).collect()
         } else {
             Vec::new()
         };
@@ -419,7 +412,7 @@ impl LitheApp {
             pending_fire: VecDeque::new(),
             pending_send_rx: None,
             send_later_delay: 1,
-            send_later_unit: DelayUnit::Minutes,
+            send_later_unit: lithe_proxy::proxy::delay::DelayUnit::Minutes,
             send_later_datetime: String::new(),
             show_schedule_form: false,
             pending_sends: Vec::new(),
@@ -681,11 +674,8 @@ impl LitheApp {
         if prompt.trim().is_empty() {
             return "nothing to schedule — input is empty".to_string();
         }
-        let delay_secs = match self.send_later_unit {
-            DelayUnit::Minutes => self.send_later_delay.saturating_mul(60),
-            DelayUnit::Hours => self.send_later_delay.saturating_mul(3600),
-            DelayUnit::Days => self.send_later_delay.saturating_mul(86_400),
-        };
+        let delay_secs =
+            lithe_proxy::proxy::delay::delay_secs(self.send_later_delay, self.send_later_unit);
         let due_at_secs = if !self.send_later_datetime.trim().is_empty() {
             match lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime) {
                 Some(secs) => secs,
@@ -786,11 +776,10 @@ impl LitheApp {
         }
 
         let interval_secs = if draft.use_interval {
-            Some(match draft.interval_unit {
-                DelayUnit::Minutes => draft.interval_value.saturating_mul(60),
-                DelayUnit::Hours => draft.interval_value.saturating_mul(3600),
-                DelayUnit::Days => draft.interval_value.saturating_mul(86_400),
-            })
+            Some(lithe_proxy::proxy::delay::delay_secs(
+                draft.interval_value,
+                draft.interval_unit,
+            ))
         } else {
             None
         };
@@ -826,7 +815,6 @@ impl LitheApp {
                 target_new: draft.target_new,
                 prompt: draft.prompt.trim().to_string(),
                 mode: draft.mode,
-                queue: draft.queue,
             });
         self.save_automations_now();
         self.automation_editor = None;
@@ -908,17 +896,7 @@ impl LitheApp {
         let Some(id) = self.current_session_id.clone() else {
             return;
         };
-        let msgs: Vec<SessionMessage> = self
-            .messages
-            .iter()
-            .map(|m| {
-                SessionMessage {
-                    role:      m.role.clone(),
-                    content:   m.content.clone(),
-                    reasoning: m.reasoning.clone(),
-                }
-            })
-            .collect();
+        let msgs: Vec<SessionMessage> = self.messages.iter().map(SessionMessage::from).collect();
         self.store.save(&id, &msgs);
     }
 
@@ -929,18 +907,7 @@ impl LitheApp {
             return;
         }
         self.save_history();
-        self.messages = self
-            .store
-            .load(id)
-            .into_iter()
-            .map(|m| {
-                Message {
-                    role:      m.role,
-                    content:   m.content,
-                    reasoning: m.reasoning,
-                }
-            })
-            .collect();
+        self.messages = self.store.load(id).into_iter().map(Message::from).collect();
         self.visible = self.messages.len().min(self.visible_messages);
         self.current_session_id = Some(id.to_string());
         self.clear_search();
@@ -1413,30 +1380,24 @@ impl eframe::App for LitheApp {
                         if draft.use_interval {
                             ui.add(
                                 egui::DragValue::new(&mut draft.interval_value)
-                                    .range(1..=365 * 24 * 60),
+                                    .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
                             );
                             egui::ComboBox::from_id_salt("automation_interval_unit")
-                                .selected_text(match draft.interval_unit {
-                                    DelayUnit::Minutes => "minutes",
-                                    DelayUnit::Hours => "hours",
-                                    DelayUnit::Days => "days",
-                                })
+                                .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
+                                    draft.interval_unit,
+                                ))
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut draft.interval_unit,
-                                        DelayUnit::Minutes,
-                                        "minutes",
-                                    );
-                                    ui.selectable_value(
-                                        &mut draft.interval_unit,
-                                        DelayUnit::Hours,
-                                        "hours",
-                                    );
-                                    ui.selectable_value(
-                                        &mut draft.interval_unit,
-                                        DelayUnit::Days,
-                                        "days",
-                                    );
+                                    for unit in [
+                                        lithe_proxy::proxy::delay::DelayUnit::Minutes,
+                                        lithe_proxy::proxy::delay::DelayUnit::Hours,
+                                        lithe_proxy::proxy::delay::DelayUnit::Days,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut draft.interval_unit,
+                                            unit,
+                                            lithe_proxy::proxy::delay::delay_unit_label(unit),
+                                        );
+                                    }
                                 });
                         }
                     });
@@ -1504,7 +1465,6 @@ impl eframe::App for LitheApp {
                                     "Agent",
                                 );
                             });
-                        ui.checkbox(&mut draft.queue, "Queue instead of sending now");
                     });
                     ui.horizontal(|ui| {
                         if ui.button("Save").clicked()
@@ -1543,13 +1503,7 @@ impl eframe::App for LitheApp {
                                     (Some(secs), _) => {
                                         format!(
                                             "every {}",
-                                            if secs % 86_400 == 0 {
-                                                format!("{} day(s)", secs / 86_400)
-                                            } else if secs % 3600 == 0 {
-                                                format!("{} hour(s)", secs / 3600)
-                                            } else {
-                                                format!("{secs} s")
-                                            }
+                                            lithe_proxy::proxy::delay::format_interval_secs(secs)
                                         )
                                     },
                                     (None, false) => {
@@ -1563,17 +1517,12 @@ impl eframe::App for LitheApp {
                                     (None, true) => "no schedule".to_string(),
                                 };
                             ui.weak(format!(
-                                "{schedule} · {} · {}",
+                                "{schedule} · {}",
                                 match automation.mode {
                                     lithe_proxy::proxy::automation::AutomationMode::Chat => "chat",
                                     lithe_proxy::proxy::automation::AutomationMode::Agent => {
                                         "agent"
                                     },
-                                },
-                                if automation.queue {
-                                    "queue"
-                                } else {
-                                    "send now"
                                 }
                             ));
                             ui.label(&automation.prompt);
@@ -1993,26 +1942,25 @@ impl eframe::App for LitheApp {
                 ui.horizontal(|ui| {
                     ui.label("Delay:");
                     ui.add(
-                        egui::DragValue::new(&mut self.send_later_delay).range(1..=365 * 24 * 60),
+                        egui::DragValue::new(&mut self.send_later_delay)
+                            .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
                     );
                     egui::ComboBox::from_id_salt("send_later_unit")
-                        .selected_text(match self.send_later_unit {
-                            DelayUnit::Minutes => "minutes",
-                            DelayUnit::Hours => "hours",
-                            DelayUnit::Days => "days",
-                        })
+                        .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
+                            self.send_later_unit,
+                        ))
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut self.send_later_unit,
-                                DelayUnit::Minutes,
-                                "minutes",
-                            );
-                            ui.selectable_value(
-                                &mut self.send_later_unit,
-                                DelayUnit::Hours,
-                                "hours",
-                            );
-                            ui.selectable_value(&mut self.send_later_unit, DelayUnit::Days, "days");
+                            for unit in [
+                                lithe_proxy::proxy::delay::DelayUnit::Minutes,
+                                lithe_proxy::proxy::delay::DelayUnit::Hours,
+                                lithe_proxy::proxy::delay::DelayUnit::Days,
+                            ] {
+                                ui.selectable_value(
+                                    &mut self.send_later_unit,
+                                    unit,
+                                    lithe_proxy::proxy::delay::delay_unit_label(unit),
+                                );
+                            }
                         });
                     ui.label("or absolute UTC:");
                     ui.add(

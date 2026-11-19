@@ -4,6 +4,7 @@ pub mod automation;
 pub mod chat_session;
 pub mod compaction;
 pub mod config_view;
+pub mod delay;
 pub mod delta;
 pub mod forward;
 pub mod limits;
