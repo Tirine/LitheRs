@@ -211,7 +211,7 @@ struct LitheApp {
     /// Delay amount for "Send later" quick scheduling.
     send_later_delay:       u64,
     /// Delay unit for "Send later" quick scheduling.
-    send_later_unit:        SendLaterUnit,
+    send_later_unit:        DelayUnit,
     /// Optional absolute UTC datetime text for "Send later".
     send_later_datetime:    String,
     /// Whether the schedule form is shown.
@@ -220,13 +220,58 @@ struct LitheApp {
     pending_sends:          Vec<lithe_proxy::proxy::scheduler::PendingSend>,
     /// Last time the pending list was reloaded from disk.
     last_pending_refresh:   std::time::Instant,
+    /// Automations received from the background scheduler.
+    automation_fire:        VecDeque<lithe_proxy::proxy::automation::AutomationRun>,
+    /// Receiver for due automations.
+    automation_rx:
+        Option<tokio::sync::mpsc::UnboundedReceiver<lithe_proxy::proxy::automation::AutomationRun>>,
+    /// Cached automations for the Automations list/editor.
+    automations:            Vec<lithe_proxy::proxy::automation::Automation>,
+    /// Editor draft state for a new automation.
+    automation_editor:      Option<AutomationDraft>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum SendLaterUnit {
+enum DelayUnit {
     Minutes,
     Hours,
     Days,
+}
+
+/// Draft for the automation editor; built into an `Automation` on save.
+#[derive(Clone)]
+struct AutomationDraft {
+    name:              String,
+    prompt:            String,
+    enabled:           bool,
+    use_interval:      bool,
+    interval_value:    u64,
+    interval_unit:     DelayUnit,
+    use_datetime:      bool,
+    datetime:          String,
+    target_new:        bool,
+    target_session_id: Option<String>,
+    mode:              lithe_proxy::proxy::automation::AutomationMode,
+    queue:             bool,
+}
+
+impl AutomationDraft {
+    fn new() -> Self {
+        Self {
+            name:              String::new(),
+            prompt:            String::new(),
+            enabled:           true,
+            use_interval:      true,
+            interval_value:    1,
+            interval_unit:     DelayUnit::Hours,
+            use_datetime:      false,
+            datetime:          String::new(),
+            target_new:        false,
+            target_session_id: None,
+            mode:              lithe_proxy::proxy::automation::AutomationMode::Chat,
+            queue:             false,
+        }
+    }
 }
 
 impl LitheApp {
@@ -358,17 +403,23 @@ impl LitheApp {
             pending_fire: VecDeque::new(),
             pending_send_rx: None,
             send_later_delay: 1,
-            send_later_unit: SendLaterUnit::Minutes,
+            send_later_unit: DelayUnit::Minutes,
             send_later_datetime: String::new(),
             show_schedule_form: false,
             pending_sends: Vec::new(),
             last_pending_refresh: std::time::Instant::now(),
+            automation_fire: VecDeque::new(),
+            automation_rx: None,
+            automations: Vec::new(),
+            automation_editor: None,
         };
 
         // Spawn background scheduler ticker.
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let session_dir = PathBuf::from(SESSION_DIR);
         app.pending_send_rx = Some(rx);
+        let (auto_tx, auto_rx) = tokio::sync::mpsc::unbounded_channel();
+        app.automation_rx = Some(auto_rx);
         let runtime_handle = app.runtime.handle().clone();
         runtime_handle.spawn(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
@@ -383,6 +434,19 @@ impl LitheApp {
                         let _ = tx.send(item);
                     }
                     let _ = lithe_proxy::proxy::scheduler::save_pending(&path, &rest);
+                }
+
+                // Automations: advance, persist the mutated state, and ship due
+                // runs to the UI.
+                let auto_path = lithe_proxy::proxy::automation::automations_path(&session_dir);
+                let mut automations = lithe_proxy::proxy::automation::load_automations(&auto_path);
+                let due_runs = lithe_proxy::proxy::automation::advance(&mut automations, now);
+                if !due_runs.is_empty() {
+                    for run in due_runs {
+                        let _ = auto_tx.send(run);
+                    }
+                    let _ =
+                        lithe_proxy::proxy::automation::save_automations(&auto_path, &automations);
                 }
             }
         });
@@ -594,9 +658,9 @@ impl LitheApp {
             return "nothing to schedule — input is empty".to_string();
         }
         let delay_secs = match self.send_later_unit {
-            SendLaterUnit::Minutes => self.send_later_delay.saturating_mul(60),
-            SendLaterUnit::Hours => self.send_later_delay.saturating_mul(3600),
-            SendLaterUnit::Days => self.send_later_delay.saturating_mul(86_400),
+            DelayUnit::Minutes => self.send_later_delay.saturating_mul(60),
+            DelayUnit::Hours => self.send_later_delay.saturating_mul(3600),
+            DelayUnit::Days => self.send_later_delay.saturating_mul(86_400),
         };
         let due_at_secs = if !self.send_later_datetime.trim().is_empty() {
             match lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime) {
@@ -654,6 +718,128 @@ impl LitheApp {
             let _ = lithe_proxy::proxy::scheduler::save_pending(&path, &pending);
         }
         self.refresh_pending_sends();
+    }
+
+    /// Reload automations from disk.
+    fn refresh_automations(&mut self) {
+        let path =
+            lithe_proxy::proxy::automation::automations_path(std::path::Path::new(SESSION_DIR));
+        self.automations = lithe_proxy::proxy::automation::load_automations(&path);
+        // Keep the editor's target dropdown in sync with live session ids.
+        if let Some(draft) = &mut self.automation_editor {
+            let ids: Vec<String> = self.store.list().into_iter().map(|m| m.id).collect();
+            if let Some(id) = &draft.target_session_id
+                && !ids.iter().any(|i| i == id)
+            {
+                draft.target_session_id = None;
+            }
+        }
+    }
+
+    /// Persist the current automation list to disk.
+    fn save_automations_now(&mut self) {
+        let path =
+            lithe_proxy::proxy::automation::automations_path(std::path::Path::new(SESSION_DIR));
+        let _ = lithe_proxy::proxy::automation::save_automations(&path, &self.automations);
+    }
+
+    /// Delete an automation by id and persist.
+    fn delete_automation(&mut self, id: &str) {
+        self.automations.retain(|a| a.id != id);
+        self.save_automations_now();
+    }
+
+    /// Build an `Automation` from the editor draft and persist it.
+    fn save_automation_draft(&mut self) -> Result<(), String> {
+        let Some(draft) = self.automation_editor.clone() else {
+            return Ok(());
+        };
+        if draft.name.trim().is_empty() {
+            return Err("name required".to_string());
+        }
+        if draft.prompt.trim().is_empty() {
+            return Err("prompt required".to_string());
+        }
+
+        let interval_secs = if draft.use_interval {
+            Some(match draft.interval_unit {
+                DelayUnit::Minutes => draft.interval_value.saturating_mul(60),
+                DelayUnit::Hours => draft.interval_value.saturating_mul(3600),
+                DelayUnit::Days => draft.interval_value.saturating_mul(86_400),
+            })
+        } else {
+            None
+        };
+        let times = if draft.use_datetime {
+            let text = draft.datetime.trim();
+            if text.is_empty() {
+                return Err("absolute datetime empty but enabled".to_string());
+            }
+            match lithe_proxy::proxy::scheduler::parse_utc_datetime(text) {
+                Some(secs) => vec![secs],
+                None => return Err(format!("invalid datetime {text:?}")),
+            }
+        } else {
+            Vec::new()
+        };
+
+        let id = format!(
+            "auto-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        self.automations
+            .push(lithe_proxy::proxy::automation::Automation {
+                id,
+                name: draft.name.trim().to_string(),
+                enabled: draft.enabled,
+                interval_secs,
+                times,
+                last_fired_at: None,
+                target_session_id: draft.target_session_id.clone(),
+                target_new: draft.target_new,
+                prompt: draft.prompt.trim().to_string(),
+                mode: draft.mode,
+                queue: draft.queue,
+            });
+        self.save_automations_now();
+        self.automation_editor = None;
+        Ok(())
+    }
+
+    /// Execute a due automation run: resolve the target conversation, apply the
+    /// run mode, then either send immediately or push to the send queue.
+    fn fire_automation(&mut self, run: lithe_proxy::proxy::automation::AutomationRun) {
+        let existing_ids: Vec<String> = self.store.list().into_iter().map(|m| m.id).collect();
+        match lithe_proxy::proxy::automation::resolve_target(
+            &existing_ids,
+            &run.target_session_id,
+            run.target_new,
+        ) {
+            lithe_proxy::proxy::automation::TargetResolution::Existing(id) => {
+                self.switch_session(&id);
+            },
+            lithe_proxy::proxy::automation::TargetResolution::New => {
+                let id = self.store.create("Untitled");
+                self.switch_session(&id);
+            },
+        }
+        if run.mode == lithe_proxy::proxy::automation::AutomationMode::Agent {
+            self.mode = Mode::Agent;
+        } else {
+            self.mode = Mode::Chat;
+        }
+        if run.queue {
+            if self.loading {
+                self.queue.push_back(run.prompt);
+            } else {
+                self.run_turn(run.prompt);
+            }
+        } else {
+            self.run_turn(run.prompt);
+        }
     }
 
     /// Bump the config file's mtime so the watcher hot-reloads it. Returns a
@@ -815,9 +1001,22 @@ impl eframe::App for LitheApp {
             self.drain_queue();
         }
 
+        // Drain due automation runs from the background scheduler. These run
+        // the full turn immediately (or queue) and are not gated on loading,
+        // matching "automation fires at its scheduled time".
+        if let Some(rx) = &mut self.automation_rx {
+            while let Ok(run) = rx.try_recv() {
+                self.automation_fire.push_back(run);
+            }
+        }
+        while let Some(run) = self.automation_fire.pop_front() {
+            self.fire_automation(run);
+        }
+
         // Refresh the pending-send list at most once per second.
         if self.last_pending_refresh.elapsed() >= std::time::Duration::from_secs(1) {
             self.refresh_pending_sends();
+            self.refresh_automations();
             self.last_pending_refresh = std::time::Instant::now();
         }
 
@@ -994,6 +1193,228 @@ impl eframe::App for LitheApp {
             });
         }
 
+        if self.panel_visibility.is_visible(panels::Panel::Automations) {
+            egui::SidePanel::left("automations_panel").show(ctx, |ui| {
+                ui.heading("Automations");
+                ui.separator();
+
+                ui.horizontal(|ui| {
+                    if ui.button("New").clicked() {
+                        self.automation_editor = Some(AutomationDraft::new());
+                    }
+                    if ui.button("Refresh").clicked() {
+                        self.refresh_automations();
+                    }
+                });
+
+                // Editor form for a new automation.
+                if let Some(draft) = &mut self.automation_editor {
+                    ui.separator();
+                    ui.strong("New automation");
+                    ui.horizontal(|ui| {
+                        ui.label("Name:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.name)
+                                .hint_text("e.g. Morning summary")
+                                .desired_width(160.0),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Prompt:");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut draft.prompt)
+                                .hint_text("prompt to send")
+                                .desired_rows(2)
+                                .desired_width(220.0),
+                        );
+                    });
+                    ui.checkbox(&mut draft.enabled, "Enabled");
+
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut draft.use_interval, "Interval:");
+                        if draft.use_interval {
+                            ui.add(
+                                egui::DragValue::new(&mut draft.interval_value)
+                                    .range(1..=365 * 24 * 60),
+                            );
+                            egui::ComboBox::from_id_salt("automation_interval_unit")
+                                .selected_text(match draft.interval_unit {
+                                    DelayUnit::Minutes => "minutes",
+                                    DelayUnit::Hours => "hours",
+                                    DelayUnit::Days => "days",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut draft.interval_unit,
+                                        DelayUnit::Minutes,
+                                        "minutes",
+                                    );
+                                    ui.selectable_value(
+                                        &mut draft.interval_unit,
+                                        DelayUnit::Hours,
+                                        "hours",
+                                    );
+                                    ui.selectable_value(
+                                        &mut draft.interval_unit,
+                                        DelayUnit::Days,
+                                        "days",
+                                    );
+                                });
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut draft.use_datetime, "At UTC datetime:");
+                        if draft.use_datetime {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut draft.datetime)
+                                    .hint_text("YYYY-MM-DDTHH:MM[:SS]Z"),
+                            );
+                        }
+                    });
+                    ui.checkbox(&mut draft.target_new, "Create a new conversation each run");
+                    if !draft.target_new {
+                        ui.horizontal(|ui| {
+                            ui.label("Target conversation:");
+                            let ids: Vec<String> =
+                                self.store.list().into_iter().map(|m| m.id).collect();
+                            let current = draft.target_session_id.clone().unwrap_or_default();
+                            egui::ComboBox::from_id_salt("automation_target_session")
+                                .selected_text(if current.is_empty() {
+                                    "(oldest)".to_string()
+                                } else {
+                                    current
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut draft.target_session_id,
+                                        None,
+                                        "(oldest)",
+                                    );
+                                    for id in ids {
+                                        let label = self
+                                            .store
+                                            .list()
+                                            .into_iter()
+                                            .find(|m| m.id == id)
+                                            .map(|m| m.title)
+                                            .unwrap_or_default();
+                                        ui.selectable_value(
+                                            &mut draft.target_session_id,
+                                            Some(id.clone()),
+                                            label,
+                                        );
+                                    }
+                                });
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("Mode:");
+                        egui::ComboBox::from_id_salt("automation_mode")
+                            .selected_text(match draft.mode {
+                                lithe_proxy::proxy::automation::AutomationMode::Chat => "Chat",
+                                lithe_proxy::proxy::automation::AutomationMode::Agent => "Agent",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut draft.mode,
+                                    lithe_proxy::proxy::automation::AutomationMode::Chat,
+                                    "Chat",
+                                );
+                                ui.selectable_value(
+                                    &mut draft.mode,
+                                    lithe_proxy::proxy::automation::AutomationMode::Agent,
+                                    "Agent",
+                                );
+                            });
+                        ui.checkbox(&mut draft.queue, "Queue instead of sending now");
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Save").clicked()
+                            && let Err(e) = self.save_automation_draft()
+                        {
+                            ui.label(format!("Error: {e}"));
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.automation_editor = None;
+                        }
+                    });
+                    ui.separator();
+                }
+
+                let mut to_delete: Option<String> = None;
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for automation in self.automations.clone() {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                let mut enabled = automation.enabled;
+                                if ui.checkbox(&mut enabled, "").changed() {
+                                    if let Some(a) =
+                                        self.automations.iter_mut().find(|a| a.id == automation.id)
+                                    {
+                                        a.enabled = enabled;
+                                    }
+                                    self.save_automations_now();
+                                }
+                                ui.strong(&automation.name);
+                                if ui.small_button("Delete").clicked() {
+                                    to_delete = Some(automation.id.clone());
+                                }
+                            });
+                            let schedule =
+                                match (automation.interval_secs, automation.times.is_empty()) {
+                                    (Some(secs), _) => {
+                                        format!(
+                                            "every {}",
+                                            if secs % 86_400 == 0 {
+                                                format!("{} day(s)", secs / 86_400)
+                                            } else if secs % 3600 == 0 {
+                                                format!("{} hour(s)", secs / 3600)
+                                            } else {
+                                                format!("{secs} s")
+                                            }
+                                        )
+                                    },
+                                    (None, false) => {
+                                        let t = automation.times[0];
+                                        format!(
+                                            "at {} UTC ({} more)",
+                                            lithe_proxy::proxy::scheduler::format_utc(t),
+                                            automation.times.len()
+                                        )
+                                    },
+                                    (None, true) => "no schedule".to_string(),
+                                };
+                            ui.weak(format!(
+                                "{schedule} · {} · {}",
+                                match automation.mode {
+                                    lithe_proxy::proxy::automation::AutomationMode::Chat => "chat",
+                                    lithe_proxy::proxy::automation::AutomationMode::Agent => {
+                                        "agent"
+                                    },
+                                },
+                                if automation.queue {
+                                    "queue"
+                                } else {
+                                    "send now"
+                                }
+                            ));
+                            ui.label(&automation.prompt);
+                            if !automation.enabled {
+                                ui.weak("(disabled)");
+                            }
+                        });
+                        ui.add_space(4.0);
+                    }
+                    if self.automations.is_empty() && self.automation_editor.is_none() {
+                        ui.weak("No automations yet — create one with New.");
+                    }
+                });
+                if let Some(id) = to_delete {
+                    self.delete_automation(&id);
+                }
+            });
+        }
+
         egui::CentralPanel::default().show(ctx, |ui| {
             // Top toolbar.
             ui.horizontal(|ui| {
@@ -1002,6 +1423,7 @@ impl eframe::App for LitheApp {
                 ui.checkbox(&mut self.panel_visibility.sessions, "Sessions");
                 ui.checkbox(&mut self.panel_visibility.workspace, "Workspace");
                 ui.checkbox(&mut self.panel_visibility.skills, "Skills");
+                ui.checkbox(&mut self.panel_visibility.automations, "Automations");
                 ui.separator();
                 ui.label("Model:");
                 egui::ComboBox::from_id_salt("model_picker")
@@ -1342,26 +1764,22 @@ impl eframe::App for LitheApp {
                     );
                     egui::ComboBox::from_id_salt("send_later_unit")
                         .selected_text(match self.send_later_unit {
-                            SendLaterUnit::Minutes => "minutes",
-                            SendLaterUnit::Hours => "hours",
-                            SendLaterUnit::Days => "days",
+                            DelayUnit::Minutes => "minutes",
+                            DelayUnit::Hours => "hours",
+                            DelayUnit::Days => "days",
                         })
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
                                 &mut self.send_later_unit,
-                                SendLaterUnit::Minutes,
+                                DelayUnit::Minutes,
                                 "minutes",
                             );
                             ui.selectable_value(
                                 &mut self.send_later_unit,
-                                SendLaterUnit::Hours,
+                                DelayUnit::Hours,
                                 "hours",
                             );
-                            ui.selectable_value(
-                                &mut self.send_later_unit,
-                                SendLaterUnit::Days,
-                                "days",
-                            );
+                            ui.selectable_value(&mut self.send_later_unit, DelayUnit::Days, "days");
                         });
                     ui.label("or absolute UTC:");
                     ui.add(

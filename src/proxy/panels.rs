@@ -10,22 +10,25 @@ pub enum Panel {
     Sessions,
     Workspace,
     Skills,
+    Automations,
 }
 
 /// Which side panels are currently visible. All start visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PanelVisibility {
-    pub sessions:  bool,
-    pub workspace: bool,
-    pub skills:    bool,
+    pub sessions:    bool,
+    pub workspace:   bool,
+    pub skills:      bool,
+    pub automations: bool,
 }
 
 impl Default for PanelVisibility {
     fn default() -> Self {
         Self {
-            sessions:  true,
-            workspace: true,
-            skills:    true,
+            sessions:    true,
+            workspace:   true,
+            skills:      true,
+            automations: true,
         }
     }
 }
@@ -37,6 +40,7 @@ impl PanelVisibility {
             Panel::Sessions => self.sessions,
             Panel::Workspace => self.workspace,
             Panel::Skills => self.skills,
+            Panel::Automations => self.automations,
         }
     }
 
@@ -46,6 +50,7 @@ impl PanelVisibility {
             Panel::Sessions => self.sessions = !self.sessions,
             Panel::Workspace => self.workspace = !self.workspace,
             Panel::Skills => self.skills = !self.skills,
+            Panel::Automations => self.automations = !self.automations,
         }
     }
 }
@@ -60,11 +65,17 @@ mod tests {
         assert!(v.is_visible(Panel::Sessions));
         assert!(v.is_visible(Panel::Workspace));
         assert!(v.is_visible(Panel::Skills));
+        assert!(v.is_visible(Panel::Automations));
     }
 
     #[test]
     fn toggle_hides_and_restores_each_panel() {
-        for panel in [Panel::Sessions, Panel::Workspace, Panel::Skills] {
+        for panel in [
+            Panel::Sessions,
+            Panel::Workspace,
+            Panel::Skills,
+            Panel::Automations,
+        ] {
             let mut v = PanelVisibility::default();
             v.toggle(panel);
             assert!(!v.is_visible(panel));
