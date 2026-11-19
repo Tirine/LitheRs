@@ -121,6 +121,10 @@ pub struct Config {
     /// How many additional messages each "Show more" click reveals. Default 30.
     #[serde(default = "default_show_more_increment")]
     pub show_more_increment:          usize,
+    /// How many sessions are listed in the `lithe-ui` switcher before the
+    /// "Show more" button is clicked. Default 10.
+    #[serde(default = "default_session_list_page_size")]
+    pub session_list_page_size:       usize,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                       Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
@@ -260,6 +264,8 @@ fn default_max_agent_iterations() -> usize { 10 }
 fn default_visible_messages() -> usize { 30 }
 
 fn default_show_more_increment() -> usize { 30 }
+
+fn default_session_list_page_size() -> usize { 10 }
 fn default_capture_stream_cap_bytes() -> usize { DEFAULT_CAPTURE_STREAM_CAP_BYTES }
 
 impl ModelConfig {

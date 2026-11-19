@@ -13,14 +13,10 @@ pub fn page_more(visible: usize, increment: usize, total: usize) -> usize {
 /// Return the start index (inclusive) of the visible window in a `total`-length
 /// vector, given `visible` (how many are shown). The window is the newest
 /// `visible` messages, so the start is `total - visible`.
-pub fn visible_start(visible: usize, total: usize) -> usize {
-    total.saturating_sub(visible)
-}
+pub fn visible_start(visible: usize, total: usize) -> usize { total.saturating_sub(visible) }
 
 /// True when there are more messages hidden above the visible window.
-pub fn has_more(visible: usize, total: usize) -> bool {
-    visible < total
-}
+pub fn has_more(visible: usize, total: usize) -> bool { visible < total }
 
 #[cfg(test)]
 mod tests {

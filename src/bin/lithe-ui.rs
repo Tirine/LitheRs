@@ -16,6 +16,7 @@ use {
                 WriteFileTool,
             },
             chat_session::ChatSession,
+            session_store::{SessionMessage, SessionStore},
         },
     },
     serde::{Deserialize, Serialize},
@@ -29,7 +30,7 @@ use {
 
 const DEFAULT_MODEL: &str = "mix (default)";
 const HISTORY_FILE: &str = ".lithe_ui_history.json";
-const HISTORY_CAP: usize = 200;
+const SESSION_DIR: &str = ".lithe_sessions";
 
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
@@ -68,6 +69,7 @@ fn main() -> eframe::Result<()> {
                 config.max_agent_iterations,
                 config.visible_messages,
                 config.show_more_increment,
+                config.session_list_page_size,
             )))
         }),
     )
@@ -151,30 +153,36 @@ enum Mode {
 }
 
 struct LitheApp {
-    session:              ChatSession,
-    runtime:              tokio::runtime::Runtime,
-    messages:             Vec<Message>,
-    models:               Vec<String>,
-    model:                String,
-    input:                String,
-    loading:              bool,
-    queue:                VecDeque<String>,
-    history_path:         PathBuf,
-    visible:              usize,
-    active_abort:         Option<tokio::task::AbortHandle>,
-    mode:                 Mode,
-    agent_state:          Arc<Mutex<AgentState>>,
-    skills:               Vec<Arc<dyn Skill>>,
-    expanded_dirs:        HashSet<String>,
-    open_file:            Option<String>,
-    edited_content:       String,
-    max_agent_iterations: usize,
-    visible_messages:     usize,
-    show_more_increment:  usize,
+    session:                ChatSession,
+    runtime:                tokio::runtime::Runtime,
+    messages:               Vec<Message>,
+    models:                 Vec<String>,
+    model:                  String,
+    input:                  String,
+    loading:                bool,
+    queue:                  VecDeque<String>,
+    visible:                usize,
+    active_abort:           Option<tokio::task::AbortHandle>,
+    mode:                   Mode,
+    agent_state:            Arc<Mutex<AgentState>>,
+    skills:                 Vec<Arc<dyn Skill>>,
+    expanded_dirs:          HashSet<String>,
+    open_file:              Option<String>,
+    edited_content:         String,
+    max_agent_iterations:   usize,
+    visible_messages:       usize,
+    show_more_increment:    usize,
+    /// Session store and current session ID.
+    store:                  SessionStore,
+    current_session_id:     Option<String>,
+    session_list_page:      usize,
+    session_list_page_size: usize,
+    renaming_session:       bool,
+    rename_buffer:          String,
     /// Structured agent events from the most recent agent run (inspector).
-    agent_events:         std::collections::VecDeque<AgentEvent>,
-    agent_events_rx:      Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
-    show_agent_events:    bool,
+    agent_events:           std::collections::VecDeque<AgentEvent>,
+    agent_events_rx:        Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
+    show_agent_events:      bool,
 }
 
 impl LitheApp {
@@ -184,12 +192,49 @@ impl LitheApp {
         max_agent_iterations: usize,
         visible_messages: usize,
         show_more_increment: usize,
+        session_list_page_size: usize,
     ) -> Self {
         let mut models = boot.state.0.router().chat_model_ids();
         models.insert(0, DEFAULT_MODEL.to_string());
 
         let history_path = PathBuf::from(HISTORY_FILE);
-        let messages = load_history(&history_path);
+        let store = SessionStore::new(SESSION_DIR);
+        let metas = store.list();
+        let current_session_id = if metas.is_empty() {
+            // Migrate old single history file if present
+            let old_msgs = load_history(&history_path);
+            let id = store.create("Default Session");
+            if !old_msgs.is_empty() {
+                let session_msgs: Vec<SessionMessage> = old_msgs
+                    .iter()
+                    .map(|m| {
+                        SessionMessage {
+                            role:    m.role.clone(),
+                            content: m.content.clone(),
+                        }
+                    })
+                    .collect();
+                store.save(&id, &session_msgs);
+            }
+            Some(id)
+        } else {
+            Some(metas[0].id.clone())
+        };
+
+        let messages = if let Some(id) = &current_session_id {
+            store
+                .load(id)
+                .into_iter()
+                .map(|m| {
+                    Message {
+                        role:    m.role,
+                        content: m.content,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let visible = messages.len().min(visible_messages);
 
         let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -228,7 +273,6 @@ impl LitheApp {
             input: String::new(),
             loading: false,
             queue: VecDeque::new(),
-            history_path,
             visible,
             active_abort: None,
             mode: Mode::Chat,
@@ -240,6 +284,12 @@ impl LitheApp {
             max_agent_iterations,
             visible_messages,
             show_more_increment,
+            store,
+            current_session_id,
+            session_list_page: session_list_page_size,
+            session_list_page_size,
+            renaming_session: false,
+            rename_buffer: String::new(),
             agent_events: VecDeque::new(),
             agent_events_rx: None,
             show_agent_events: false,
@@ -382,26 +432,43 @@ impl LitheApp {
         self.drain_queue();
     }
 
-    fn save_history(&self) {
-        let tail = self
+    fn save_history(&mut self) {
+        let Some(id) = self.current_session_id.clone() else {
+            return;
+        };
+        let msgs: Vec<SessionMessage> = self
             .messages
             .iter()
-            .rev()
-            .take(HISTORY_CAP)
-            .collect::<Vec<_>>();
-        let msgs = tail
-            .iter()
-            .rev()
             .map(|m| {
-                Message {
+                SessionMessage {
                     role:    m.role.clone(),
                     content: m.content.clone(),
                 }
             })
-            .collect::<Vec<_>>();
-        if let Ok(text) = serde_json::to_string_pretty(&msgs) {
-            let _ = std::fs::write(&self.history_path, text);
+            .collect();
+        self.store.save(&id, &msgs);
+    }
+
+    /// Persist current session and load another one (lazily: only the selected
+    /// session's messages are loaded).
+    fn switch_session(&mut self, id: &str) {
+        if self.current_session_id.as_deref() == Some(id) {
+            return;
         }
+        self.save_history();
+        self.messages = self
+            .store
+            .load(id)
+            .into_iter()
+            .map(|m| {
+                Message {
+                    role:    m.role,
+                    content: m.content,
+                }
+            })
+            .collect();
+        self.visible = self.messages.len().min(self.visible_messages);
+        self.current_session_id = Some(id.to_string());
     }
 }
 
@@ -471,6 +538,86 @@ impl eframe::App for LitheApp {
                 }
             }
         }
+
+        egui::SidePanel::left("sessions_panel").show(ctx, |ui| {
+            ui.heading("Sessions");
+            ui.separator();
+
+            // New + delete buttons. Rename is inline below when active.
+            ui.horizontal(|ui| {
+                if ui.button("New").clicked() {
+                    let id = self.store.create("Untitled");
+                    self.switch_session(&id);
+                }
+                if ui.button("Delete").clicked()
+                    && let Some(id) = self.current_session_id.clone()
+                {
+                    self.store.delete(&id);
+                    self.current_session_id = None;
+                    if let Some(next) = self.store.list().first().map(|m| m.id.clone()) {
+                        self.switch_session(&next);
+                    } else {
+                        let id = self.store.create("Untitled");
+                        self.messages.clear();
+                        self.current_session_id = Some(id);
+                    }
+                }
+            });
+
+            // Inline rename editor.
+            if self.renaming_session {
+                let mut new_title = self.rename_buffer.clone();
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut new_title)
+                        .hint_text("New session name")
+                        .desired_width(120.0),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if let Some(id) = self.current_session_id.clone() {
+                        self.store.rename(&id, new_title.trim());
+                    }
+                    self.renaming_session = false;
+                }
+            }
+            if ui.button("Rename").clicked() {
+                self.renaming_session = !self.renaming_session;
+                if self.renaming_session {
+                    self.rename_buffer = self
+                        .current_session_id
+                        .clone()
+                        .and_then(|id| {
+                            self.store
+                                .list()
+                                .into_iter()
+                                .find(|m| m.id == id)
+                                .map(|m| m.title)
+                        })
+                        .unwrap_or_default();
+                }
+            }
+            ui.separator();
+
+            // Lazy conversation list: metadata only. Show `session_list_page`
+            // newest sessions; "Show more" reveals `session_list_page_size`
+            // more.
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let metas = self.store.list();
+                let visible_count = metas.len().min(self.session_list_page);
+                for meta in metas.iter().take(visible_count) {
+                    let is_current = self.current_session_id.as_deref() == Some(&meta.id);
+                    if ui.selectable_label(is_current, &meta.title).clicked() {
+                        self.switch_session(&meta.id);
+                    }
+                }
+                if metas.len() > visible_count
+                    && ui
+                        .button(format!("Show more… ({} more)", metas.len() - visible_count))
+                        .clicked()
+                {
+                    self.session_list_page += self.session_list_page_size;
+                }
+            });
+        });
 
         egui::SidePanel::left("workspace_panel").show(ctx, |ui| {
             ui.heading("Workspace");
