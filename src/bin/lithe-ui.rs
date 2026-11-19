@@ -153,6 +153,7 @@ enum Mode {
 }
 
 struct LitheApp {
+    state:                  lithe_proxy::proxy::SharedState,
     session:                ChatSession,
     runtime:                tokio::runtime::Runtime,
     messages:               Vec<Message>,
@@ -179,6 +180,8 @@ struct LitheApp {
     session_list_page_size: usize,
     renaming_session:       bool,
     rename_buffer:          String,
+    /// deployment key that served the most recent completed turn (if any).
+    last_served:            Option<String>,
     /// Structured agent events from the most recent agent run (inspector).
     agent_events:           std::collections::VecDeque<AgentEvent>,
     agent_events_rx:        Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
@@ -265,6 +268,7 @@ impl LitheApp {
         }
 
         Self {
+            state: boot.state.clone(),
             session: ChatSession::new(boot.state.0.clone()),
             runtime,
             messages,
@@ -290,6 +294,7 @@ impl LitheApp {
             session_list_page_size,
             renaming_session: false,
             rename_buffer: String::new(),
+            last_served: None,
             agent_events: VecDeque::new(),
             agent_events_rx: None,
             show_agent_events: false,
@@ -428,6 +433,13 @@ impl LitheApp {
     fn finish_turn(&mut self) {
         self.loading = false;
         self.active_abort = None;
+        // Surface which deployment served this turn (routing visibility).
+        let route_model = if self.model == DEFAULT_MODEL {
+            "any"
+        } else {
+            &self.model
+        };
+        self.last_served = self.state.0.router().last_served(route_model);
         self.save_history();
         self.drain_queue();
     }
@@ -864,6 +876,54 @@ impl eframe::App for LitheApp {
                 }
                 if ui.button("Send").clicked() {
                     self.submit();
+                }
+            });
+
+            // Status footer: live proxy snapshot (model, tokens, headroom).
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                let snapshot = self
+                    .state
+                    .0
+                    .router()
+                    .status_snapshot(std::time::Instant::now());
+                let total_requests: u64 =
+                    snapshot.deployments.iter().map(|d| d.requests_served).sum();
+                let total_tokens: u64 = snapshot.deployments.iter().map(|d| d.tokens_served).sum();
+                ui.label(format!(
+                    "Model: {} | requests: {} | tokens: {} | deployments: {}",
+                    self.model,
+                    total_requests,
+                    total_tokens,
+                    snapshot.deployments.len()
+                ));
+                ui.separator();
+                match self.last_served.as_deref() {
+                    Some(key) => {
+                        ui.label(format!("last turn served by: {key}"));
+                    },
+                    None => {
+                        ui.label("last turn: not routed yet");
+                    },
+                }
+                ui.separator();
+                // Headroom: first window of the most-recently-updated limited
+                // deployment.
+                let mut limited = snapshot
+                    .deployments
+                    .iter()
+                    .filter(|d| !d.unlimited)
+                    .collect::<Vec<_>>();
+                limited.sort_by_key(|d| std::cmp::Reverse(d.requests_served));
+                if let Some(d) = limited.first() {
+                    let windows: Vec<String> = d
+                        .windows
+                        .iter()
+                        .map(|w| format!("{} {}/{}", w.kind, w.used, w.max))
+                        .collect();
+                    ui.label(format!("limiter ({}): {}", d.model, windows.join(", ")));
+                } else {
+                    ui.label("limiter: unlimited");
                 }
             });
         });

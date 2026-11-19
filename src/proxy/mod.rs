@@ -9,6 +9,7 @@ pub mod reserve;
 pub mod sample;
 pub mod session_store;
 pub mod sse;
+pub mod status;
 pub mod tools;
 pub mod validate;
 

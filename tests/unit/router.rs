@@ -1015,3 +1015,17 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
         let wait = until.saturating_duration_since(now).as_secs_f64();
         assert!((wait - 10.0).abs() < f64::EPSILON, "expected no jitter, got {wait}");
     }
+
+    #[test]
+    fn last_served_records_deployment_per_model() {
+        let router = Router::new(&[
+            test_model("m", "m", Some(10), None),
+            test_model("n", "n", None, None),
+        ]);
+        assert!(router.last_served("m").is_none());
+
+        let pool = router.pools.get("m").unwrap();
+        router.record_served("m", &pool[0]);
+        let key = router.last_served("m").unwrap();
+        assert_eq!(key, pool[0].key);
+    }

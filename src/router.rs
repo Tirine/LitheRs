@@ -220,6 +220,8 @@ pub struct Router {
     retry_jitter_secs:           f64,
     /// Shared provider quotas, keyed by group name.
     quota_groups:                HashMap<String, Arc<QuotaGroup>>,
+    /// Last served deployment key per client model (or $any).
+    last_served:                 Mutex<HashMap<String, String>>,
 }
 
 #[derive(Debug)]
@@ -275,6 +277,7 @@ impl Router {
             compaction_threshold_tokens: None,
             retry_jitter_secs: 0.0,
             quota_groups: HashMap::new(),
+            last_served: Mutex::new(HashMap::new()),
         }
     }
 
@@ -737,6 +740,7 @@ impl Router {
                 .expect("candidates non-empty");
             if self.reserve(&pick, now, estimated_tokens) {
                 pick.requests_served.fetch_add(1, Ordering::Relaxed);
+                self.record_served(model, &pick);
                 tracing::info!(
                     model = %model,
                     selected = %pick.id,
@@ -761,6 +765,7 @@ impl Router {
             let pick = (*unlimited[idx % unlimited.len()]).clone();
             pick.limiter.lock().unwrap().record_request(now);
             pick.requests_served.fetch_add(1, Ordering::Relaxed);
+            self.record_served(model, &pick);
             tracing::info!(
                 model = %model,
                 selected = %pick.id,
@@ -893,6 +898,7 @@ impl Router {
                 .expect("candidates non-empty");
             if self.reserve(&pick, now, estimated_tokens) {
                 pick.requests_served.fetch_add(1, Ordering::Relaxed);
+                self.record_served("any", &pick);
                 tracing::info!(
                     selected = %pick.id,
                     mode = "mix",
@@ -914,6 +920,7 @@ impl Router {
             let pick = unlimited[idx % unlimited.len()].clone();
             pick.limiter.lock().unwrap().record_request(now);
             pick.requests_served.fetch_add(1, Ordering::Relaxed);
+            self.record_served("any", &pick);
             tracing::info!(
                 selected = %pick.id,
                 mode = "mix",
@@ -1028,6 +1035,20 @@ impl Router {
     /// When a deployment's cooldown ends, if it is currently cooling down.
     pub fn cooldown_until(&self, key: &str) -> Option<Instant> {
         self.cooldowns.lock().unwrap().get(key).copied()
+    }
+
+    /// Record that `model` was last served by `d` (used for routing
+    /// visibility in the UI).
+    pub fn record_served(&self, model: &str, d: &Arc<Deployment>) {
+        self.last_served
+            .lock()
+            .unwrap()
+            .insert(model.to_string(), d.key.clone());
+    }
+
+    /// The deployment key that last served `model`, if any.
+    pub fn last_served(&self, model: &str) -> Option<String> {
+        self.last_served.lock().unwrap().get(model).cloned()
     }
 
     /// When a deployment's relay-failed exclusion ends, if it is currently

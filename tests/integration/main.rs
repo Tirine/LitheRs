@@ -2890,6 +2890,39 @@ async fn complete_chat_in_process_stream_relays_reasoning_and_content_deltas() {
 }
 
 #[tokio::test]
+async fn routing_info_records_last_served_deployment() {
+    let (port, _) = start_mock_upstream().await;
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let state = make_state(cfg);
+    assert!(
+        state.0.router().last_served("m").is_none(),
+        "route should start empty"
+    );
+
+    let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
+    match lithe_proxy::proxy::complete_chat(&state.0, body).await {
+        lithe_proxy::proxy::ChatOutcome::Json(value) => {
+            assert_eq!(value["choices"][0]["message"]["content"], "hi");
+        },
+        other => panic!("expected Json outcome, got {other:?}"),
+    }
+
+    let served = state.0.router().last_served("m").expect("route recorded");
+    assert!(
+        served.contains("::m"),
+        "expected deployment key containing ::m, got {served}"
+    );
+}
+
+#[tokio::test]
 async fn build_state_creates_routable_state() {
     let (port, _) = start_mock_upstream().await;
     let cfg = config_with(
@@ -2927,7 +2960,6 @@ async fn build_state_creates_routable_state() {
 struct ToolCallingUpstream {
     calls: Arc<AtomicUsize>,
 }
-
 async fn tool_calling_chat(
     State(mock): State<ToolCallingUpstream>,
     _body: Json<Value>,
