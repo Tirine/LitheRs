@@ -12,6 +12,7 @@ pub mod panels;
 pub mod reserve;
 pub mod retry;
 pub mod sample;
+pub mod scheduler;
 pub mod session_store;
 pub mod sse;
 pub mod status;
