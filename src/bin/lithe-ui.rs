@@ -25,7 +25,7 @@ use {
     serde::{Deserialize, Serialize},
     serde_json::json,
     std::{
-        collections::{HashSet, VecDeque},
+        collections::{HashMap, HashSet, VecDeque},
         path::PathBuf,
         sync::{Arc, Mutex},
     },
@@ -212,6 +212,32 @@ impl AgentOutcome {
     }
 }
 
+/// Editable per-skill override draft. Empty strings mean "unset".
+#[derive(Clone, Default)]
+struct SkillOverrideDraft {
+    model:       String,
+    temperature: String,
+    max_tokens:  String,
+}
+
+impl SkillOverrideDraft {
+    fn from_override(spec: &lithe_proxy::config::SkillOverride) -> Self {
+        Self {
+            model:       spec.model.clone().unwrap_or_default(),
+            temperature: spec.temperature.map(|t| t.to_string()).unwrap_or_default(),
+            max_tokens:  spec.max_tokens.map(|t| t.to_string()).unwrap_or_default(),
+        }
+    }
+
+    fn to_override(&self) -> lithe_proxy::config::SkillOverride {
+        lithe_proxy::config::SkillOverride {
+            model:       (!self.model.trim().is_empty()).then(|| self.model.trim().to_string()),
+            temperature: self.temperature.trim().parse::<f64>().ok(),
+            max_tokens:  self.max_tokens.trim().parse::<u64>().ok(),
+        }
+    }
+}
+
 struct LitheApp {
     state:                  lithe_proxy::proxy::SharedState,
     session:                ChatSession,
@@ -299,6 +325,10 @@ struct LitheApp {
     global_search_regex:    bool,
     /// Cached global search results.
     global_search_hits:     Vec<lithe_proxy::proxy::search::GlobalHit>,
+    /// Per-skill override editor drafts (keyed by skill name).
+    skill_override_drafts:  HashMap<String, SkillOverrideDraft>,
+    /// Status message from the last skill-override save.
+    skill_override_status:  String,
 }
 
 /// Draft for the automation editor; built into an `Automation` on save.
@@ -351,6 +381,24 @@ impl LitheApp {
         let (store, current_session_id, messages, visible) =
             Self::bootstrap_session_store(&PathBuf::from(HISTORY_FILE), visible_messages);
         let (agent_state, skills) = Self::setup_agent_state();
+
+        // Seed per-skill override editor drafts from config, covering both
+        // loaded skills and any configured overrides for unloaded skills.
+        let configured_overrides = boot.state.0.config.read().unwrap().skill_overrides.clone();
+        let mut skill_override_drafts = HashMap::new();
+        for skill in &skills {
+            let name = skill.name().to_string();
+            let draft = configured_overrides
+                .get(&name)
+                .map(SkillOverrideDraft::from_override)
+                .unwrap_or_default();
+            skill_override_drafts.insert(name, draft);
+        }
+        for (name, spec) in &configured_overrides {
+            skill_override_drafts
+                .entry(name.clone())
+                .or_insert_with(|| SkillOverrideDraft::from_override(spec));
+        }
 
         // Restore the persisted Chat/Agent mode (falls back to Chat).
         let mode = match ui_state::load_mode(&ui_state::ui_state_path(std::path::Path::new(
@@ -416,6 +464,8 @@ impl LitheApp {
             global_search_query: String::new(),
             global_search_regex: false,
             global_search_hits: Vec::new(),
+            skill_override_drafts,
+            skill_override_status: String::new(),
         };
 
         app.spawn_background_tickers();
@@ -930,6 +980,34 @@ impl LitheApp {
             .unwrap_or_else(|e| format!("reload failed: {e}"))
     }
 
+    /// Persist the per-skill override drafts into the config file and hot-
+    /// reload it. Drafts with every field empty are dropped, removing the
+    /// override for that skill.
+    fn save_skill_overrides(&mut self) -> String {
+        let mut overrides = HashMap::new();
+        for (name, draft) in &self.skill_override_drafts {
+            let empty = draft.model.trim().is_empty()
+                && draft.temperature.trim().is_empty()
+                && draft.max_tokens.trim().is_empty();
+            if !empty {
+                overrides.insert(name.clone(), draft.to_override());
+            }
+        }
+        let text = match std::fs::read_to_string(&self.config_path) {
+            Ok(text) => text,
+            Err(e) => return format!("cannot read config: {e}"),
+        };
+        let new_text =
+            match lithe_proxy::proxy::config_edit::upsert_skill_overrides(&text, &overrides) {
+                Ok(new_text) => new_text,
+                Err(e) => return format!("skill overrides update failed: {e}"),
+            };
+        if let Err(e) = std::fs::write(&self.config_path, &new_text) {
+            return format!("write config failed: {e}");
+        }
+        self.trigger_reload()
+    }
+
     fn stop(&mut self) {
         if let Some(abort) = self.active_abort.take() {
             abort.abort();
@@ -1334,6 +1412,44 @@ impl LitheApp {
                     }
                 }
             }
+        });
+        ui.separator();
+        ui.collapsing("Skill overrides", |ui| {
+            for (name, draft) in &mut self.skill_override_drafts {
+                ui.push_id(name, |ui| {
+                    ui.strong(name);
+                    ui.horizontal(|ui| {
+                        ui.label("Model:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.model)
+                                .hint_text("default")
+                                .desired_width(160.0),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Temp:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.temperature)
+                                .hint_text("unset")
+                                .desired_width(60.0),
+                        );
+                        ui.label("Max tokens:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.max_tokens)
+                                .hint_text("unset")
+                                .desired_width(80.0),
+                        );
+                    });
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Apply skill overrides").clicked() {
+                    self.skill_override_status = self.save_skill_overrides();
+                }
+                if !self.skill_override_status.is_empty() {
+                    ui.label(&self.skill_override_status);
+                }
+            });
         });
         ui.separator();
         ui.collapsing("Agent context", |ui| {

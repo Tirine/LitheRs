@@ -141,7 +141,7 @@ pub struct Config {
 /// request. `max_tokens` caps the *per-request* output token count; it does
 /// not grant extra budget against the proxy's TPM limiter, which still
 /// governs aggregate usage across requests.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, serde::Serialize)]
 pub struct SkillOverride {
     /// Override the model used for this skill's requests.
     #[serde(default)]

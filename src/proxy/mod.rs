@@ -3,6 +3,7 @@ pub mod agent;
 pub mod automation;
 pub mod chat_session;
 pub mod compaction;
+pub mod config_edit;
 pub mod config_view;
 pub mod delay;
 pub mod delta;
