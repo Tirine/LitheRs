@@ -346,6 +346,8 @@ struct LitheApp {
     tool_test_texts:        HashMap<String, String>,
     tool_test_bools:        HashMap<String, bool>,
     tool_test_result:       String,
+    /// Last time the workspace tree/git status auto-refreshed.
+    last_workspace_refresh: std::time::Instant,
 }
 
 /// Draft for the automation editor; built into an `Automation` on save.
@@ -498,6 +500,7 @@ impl LitheApp {
             tool_test_texts: HashMap::new(),
             tool_test_bools: HashMap::new(),
             tool_test_result: String::new(),
+            last_workspace_refresh: std::time::Instant::now(),
         };
 
         app.spawn_background_tickers();
@@ -1292,6 +1295,23 @@ impl LitheApp {
             self.refresh_pending_list();
             self.refresh_automations();
             self.last_pending_refresh = std::time::Instant::now();
+        }
+
+        // Periodic workspace refresh if the workspace panel is visible.
+        if self.panel_visibility.is_visible(panels::Panel::Workspace) {
+            let interval = self
+                .state
+                .0
+                .config
+                .read()
+                .unwrap()
+                .workspace_refresh_interval_secs;
+            if self.last_workspace_refresh.elapsed() >= std::time::Duration::from_secs(interval) {
+                let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
+                self.git_status =
+                    lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
+                self.last_workspace_refresh = std::time::Instant::now();
+            }
         }
     }
 

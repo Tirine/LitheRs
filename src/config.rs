@@ -10,138 +10,144 @@ pub struct Config {
     /// When set to a positive value, a random jitter in [0, value] seconds
     /// is added to the calculated cooldown. Default 0 (deterministic).
     #[serde(default)]
-    pub retry_jitter_secs:            f64,
+    pub retry_jitter_secs:               f64,
     #[serde(default = "default_listen")]
-    pub listen_addr:                  String,
+    pub listen_addr:                     String,
     /// Upper bound on how long a request may wait for a model slot.
     #[serde(default = "default_max_wait_secs")]
-    pub max_wait_secs:                u64,
+    pub max_wait_secs:                   u64,
     /// Maximum number of chat completions that may be active at once.
     #[serde(default = "default_max_concurrent_requests")]
-    pub max_concurrent_requests:      usize,
+    pub max_concurrent_requests:         usize,
     /// When true, blocked requests return 429 immediately instead of waiting.
     #[serde(default)]
-    pub non_blocking_429:             bool,
+    pub non_blocking_429:                bool,
     /// Timeout for a single upstream HTTP call.
     #[serde(default = "default_upstream_timeout_secs")]
-    pub upstream_timeout_secs:        u64,
+    pub upstream_timeout_secs:           u64,
     /// How long to avoid a deployment after an upstream error (429/404/5xx/
     /// connection failure) before considering it again.
     #[serde(default = "default_upstream_cooldown_secs")]
-    pub upstream_cooldown_secs:       u64,
+    pub upstream_cooldown_secs:          u64,
     /// Multiplier applied to the cooldown for each consecutive failure of the
     /// same deployment (30 → 60 → 120 → capped at `max_wait_secs`), reset on
     /// success. Values ≤ 1.0 disable escalation (fixed cooldown).
     #[serde(default = "default_upstream_backoff_factor")]
-    pub upstream_backoff_factor:      f64,
+    pub upstream_backoff_factor:         f64,
     /// How long a deployment that failed a tool request with 400 (relay-
     /// failed) stays excluded from tool-capable steering before it is tried
     /// again.
     #[serde(default = "default_relay_failed_ttl_secs")]
-    pub relay_failed_ttl_secs:        u64,
+    pub relay_failed_ttl_secs:           u64,
     /// Optional path to a state file where rate-limit windows are persisted on
     /// an interval and restored at startup, so a restart does not reset
     /// limits (e.g. a daily RPD budget). Unset disables persistence.
     #[serde(default)]
-    pub limits_state_path:            Option<String>,
+    pub limits_state_path:               Option<String>,
     /// How often (seconds) to persist limiter state when `limits_state_path`
     /// is set.
     #[serde(default = "default_limits_persist_interval_secs")]
-    pub limits_persist_interval_secs: u64,
+    pub limits_persist_interval_secs:    u64,
     /// Optional path to a state file where the thought-signature cache is
     /// persisted on an interval and restored at startup, so Gemini tool
     /// echoes are repaired immediately after a restart instead of 400ing
     /// until signatures are re-captured. Unset disables persistence.
     #[serde(default)]
-    pub signatures_state_path:        Option<String>,
+    pub signatures_state_path:           Option<String>,
     /// A `RateLimit` whose `time` (seconds) exceeds this value is "long"
     /// (e.g. RPD/day, monthly). When a deployment is blocked by a long
     /// window, the wait is probe-capped (see `probe_interval_secs`) instead
     /// of sleeping to the projected clear.
     #[serde(default = "default_long_limit_min_secs")]
-    pub long_limit_min_secs:          u64,
+    pub long_limit_min_secs:             u64,
     /// Cap (seconds) applied to a single wait caused by a long-window block.
     /// The deployment is re-evaluated after each probe interval instead of
     /// trusting a far-future projected clear.
     #[serde(default = "default_probe_interval_secs")]
-    pub probe_interval_secs:          u64,
+    pub probe_interval_secs:             u64,
     /// Mix-mode requests whose estimated token count exceeds this value are
     /// compacted before routing, even when they fit every response model's
     /// context window. Unset disables the threshold (compaction then only
     /// triggers when a request exceeds a response model's context cap).
     #[serde(default)]
-    pub compaction_threshold_tokens:  Option<u64>,
+    pub compaction_threshold_tokens:     Option<u64>,
     /// Grace period (seconds) between the first shutdown signal and aborting
     /// in-flight SSE upstream streams, so a single Ctrl+C drains within a
     /// bounded time. A second signal still forces an immediate exit.
     #[serde(default = "default_shutdown_grace_secs")]
-    pub shutdown_grace_secs:          u64,
+    pub shutdown_grace_secs:             u64,
     /// Optional bearer token required for `/v1/admin/*` endpoints. When unset,
     /// the admin endpoints are disabled (404).
     #[serde(default)]
-    pub admin_token:                  Option<String>,
+    pub admin_token:                     Option<String>,
     /// When true, tee the entire upstream SSE stream into memory (bounded by
     /// `capture_stream_cap_bytes`) for debugging; when false, only the capped
     /// tail is kept for usage/signature recovery.
     #[serde(default)]
-    pub capture_full_stream:          bool,
+    pub capture_full_stream:             bool,
     /// Cap (bytes) on the full-stream capture buffer when
     /// `capture_full_stream` is on; further bytes are dropped and the capture
     /// is flagged truncated.
     #[serde(default = "default_capture_stream_cap_bytes")]
-    pub capture_stream_cap_bytes:     usize,
+    pub capture_stream_cap_bytes:        usize,
     /// Optional: sample every Nth request for detailed logging. 0 disables.
     #[serde(default)]
-    pub sample_every_n:               u32,
+    pub sample_every_n:                  u32,
     /// Optional: sample requests with this probability (0.0–1.0). 0.0 disables.
     #[serde(default)]
-    pub sample_rate:                  f64,
+    pub sample_rate:                     f64,
     /// Shared provider quotas. Models whose `quota_group` names one of these
     /// keys draw from the same windows across deployments, so e.g. several
     /// models behind one provider API key collectively respect the
     /// provider's real budget.
     #[serde(default)]
-    pub quota_groups:                 HashMap<String, Limits>,
+    pub quota_groups:                    HashMap<String, Limits>,
     /// Extra font files (absolute or relative paths) for the `lithe-ui`
     /// chat window. They are loaded as fallback fonts after the built-in
     /// system Noto fonts, so non-Latin scripts (CJK, Arabic, Cyrillic, …)
     /// render with glyphs instead of placeholder boxes. Missing files are
     /// skipped.
     #[serde(default)]
-    pub extra_fonts:                  Vec<String>,
+    pub extra_fonts:                     Vec<String>,
     /// Maximum agent-loop iterations per user turn in `lithe-ui` agent mode.
     /// A turn ends when the model stops requesting tool calls or this cap is
     /// reached. Default 10.
     #[serde(default = "default_max_agent_iterations")]
-    pub max_agent_iterations:         usize,
+    pub max_agent_iterations:            usize,
     /// How many conversation messages are visible in `lithe-ui` before the
     /// "Show more" button is clicked. Default 30.
     #[serde(default = "default_visible_messages")]
-    pub visible_messages:             usize,
+    pub visible_messages:                usize,
     /// How many additional messages each "Show more" click reveals. Default 30.
     #[serde(default = "default_show_more_increment")]
-    pub show_more_increment:          usize,
+    pub show_more_increment:             usize,
     /// How many sessions are listed in the `lithe-ui` switcher before the
     /// "Show more" button is clicked. Default 10.
     #[serde(default = "default_session_list_page_size")]
-    pub session_list_page_size:       usize,
+    pub session_list_page_size:          usize,
     /// Per-skill request overrides applied by the agent loop while the named
     /// skill is active, keyed by skill name.
     #[serde(default)]
-    pub skill_overrides:              HashMap<String, SkillOverride>,
+    pub skill_overrides:                 HashMap<String, SkillOverride>,
     /// Optional allowlist for the agent's `run_command` tool. When `None`,
     /// the tool is unrestricted (current behavior; the agent can run
     /// arbitrary shell). When `Some(prefixes)`, a command is only executed if
     /// its first token matches one of the listed prefixes; an empty list
     /// denies every command.
     #[serde(default)]
-    pub allowed_run_commands:         Option<Vec<String>>,
+    pub allowed_run_commands:            Option<Vec<String>>,
+    /// Interval in seconds to automatically refresh the workspace tree.
+    /// Default 30s.
+    #[serde(default = "default_workspace_refresh_interval")]
+    pub workspace_refresh_interval_secs: u64,
     /// Endpoint list. Each endpoint serves one or more upstream models.
-    pub models:                       Vec<ModelConfig>,
+    pub models:                          Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
     #[serde(flatten)]
-    pub extra:                        HashMap<String, serde_json::Value>,
+    pub extra:                           HashMap<String, serde_json::Value>,
 }
+
+fn default_workspace_refresh_interval() -> u64 { 30 }
 
 /// Per-skill overrides applied to agent-loop request bodies while the skill
 /// is active. Any field set here supersedes the loop's defaults for that
