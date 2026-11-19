@@ -5,6 +5,7 @@ pub mod compaction;
 pub mod delta;
 pub mod forward;
 pub mod limits;
+pub mod markdown;
 pub mod paging;
 pub mod reserve;
 pub mod sample;

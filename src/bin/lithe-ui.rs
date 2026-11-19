@@ -16,6 +16,7 @@ use {
                 WriteFileTool,
             },
             chat_session::ChatSession,
+            markdown,
             session_store::{SessionMessage, SessionStore},
         },
     },
@@ -794,7 +795,53 @@ impl eframe::App for LitheApp {
                                     ui.label(reasoning);
                                 });
                             }
-                            ui.label(&msg.content);
+                            // Render content as markdown.
+                            for block in markdown::parse(&msg.content) {
+                                match block {
+                                    markdown::Block::Paragraph(spans) => {
+                                        ui.horizontal_wrapped(|ui| {
+                                            for span in spans {
+                                                match span {
+                                                    markdown::Span::Text(t) => {
+                                                        ui.label(t);
+                                                    },
+                                                    markdown::Span::InlineCode(c) => {
+                                                        ui.code(c);
+                                                    },
+                                                    markdown::Span::Bold(b) => {
+                                                        ui.strong(b);
+                                                    },
+                                                }
+                                            }
+                                        });
+                                    },
+                                    markdown::Block::CodeBlock { lang, code } => {
+                                        ui.add_space(4.0);
+                                        ui.group(|ui| {
+                                            ui.horizontal(|ui| {
+                                                let label =
+                                                    if lang.is_empty() { "text" } else { &lang };
+                                                ui.weak(format!("lang: {label}"));
+                                                if ui.button("Copy").clicked() {
+                                                    ui.ctx().copy_text(code.clone());
+                                                }
+                                            });
+                                            ui.add(
+                                                egui::TextEdit::multiline(&mut code.as_str())
+                                                    .code_editor()
+                                                    .desired_width(f32::INFINITY),
+                                            );
+                                        });
+                                        ui.add_space(4.0);
+                                    },
+                                    markdown::Block::ListItem(item) => {
+                                        ui.horizontal(|ui| {
+                                            ui.label("•");
+                                            ui.label(item);
+                                        });
+                                    },
+                                }
+                            }
                         });
                         ui.add_space(4.0);
                     }
