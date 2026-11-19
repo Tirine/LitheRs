@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod agent;
+pub mod automation;
 pub mod chat_session;
 pub mod compaction;
 pub mod config_view;
