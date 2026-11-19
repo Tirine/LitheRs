@@ -855,12 +855,12 @@ impl LitheApp {
         } else {
             self.mode = Mode::Chat;
         }
-        if run.queue {
-            if self.loading {
-                self.queue.push_back(run.prompt);
-            } else {
-                self.run_turn(run.prompt);
-            }
+        // Never start a turn while one is already streaming — the new
+        // user/assistant pair would interleave with the active stream. If
+        // busy, defer to the send queue (drained when the current turn
+        // finishes). When idle, an automation always sends immediately.
+        if self.loading {
+            self.queue.push_back(run.prompt);
         } else {
             self.run_turn(run.prompt);
         }
