@@ -1276,6 +1276,7 @@ impl LitheApp {
         // Drain any pending agent events into the inspector log.
         if let Some(rx) = &mut self.agent_events_rx {
             while let Ok(ev) = rx.try_recv() {
+                tracing::debug!(event = ?ev, "agent event");
                 self.agent_events.push_back(ev);
                 if self.agent_events.len() > MAX_EVENT_LOG_LEN {
                     self.agent_events.pop_front();

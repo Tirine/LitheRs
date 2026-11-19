@@ -193,6 +193,7 @@ impl AgentLoop {
                     .and_then(|c| c.as_str())
                     .unwrap_or_default()
                     .to_string();
+                tracing::debug!(content_len = content.len(), "agent finished");
                 self.emit(AgentEvent::AgentFinished {
                     content: content.clone(),
                 });
@@ -239,6 +240,7 @@ impl AgentLoop {
         self.emit(AgentEvent::AgentCapReached {
             iterations: self.max_iterations,
         });
+        tracing::debug!(iterations = self.max_iterations, "agent cap reached");
         Err(AgentRunError::CapReached {
             iterations: self.max_iterations,
         })

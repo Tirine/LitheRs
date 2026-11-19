@@ -53,13 +53,25 @@ pub(super) fn stream_response(
         let mut client_gone = false;
         let mut full_capture: Vec<u8> = Vec::new();
         let mut capture_truncated = false;
+        let mut first_chunk: Option<axum::body::Bytes> = None;
         loop {
             tokio::select! {
                 biased;
                 // Client disconnect (body stream dropped) cancels upstream even
                 // while it is idle between chunks.
                 _ = gone.changed() => {
-                    tracing::debug!("client dropped stream; cancelling upstream");
+                    let first_chunk_len = first_chunk.as_ref().map(|b| b.len());
+                    let first_chunk_text = first_chunk
+                        .as_ref()
+                        .map(|b| String::from_utf8_lossy(&b[..b.len().min(1024)]).into_owned())
+                        .unwrap_or_else(|| "none".to_string());
+                    tracing::debug!(
+                        request_id,
+                        upstream = %deployment.id,
+                        first_chunk_len,
+                        first_chunk = %first_chunk_text,
+                        "client dropped stream; cancelling upstream"
+                    );
                     // Drop the upstream stream now, not at scope end, so the
                     // provider sees the connection close promptly even while
                     // local token/log work below still runs.
@@ -76,6 +88,9 @@ pub(super) fn stream_response(
                                 drop(stream);
                                 client_gone = true;
                                 break;
+                            }
+                            if first_chunk.is_none() {
+                                first_chunk = Some(bytes.clone());
                             }
                             {
                                 let mut buf = buffer.lock().await;
