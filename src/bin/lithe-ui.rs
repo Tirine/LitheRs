@@ -574,30 +574,32 @@ impl eframe::App for LitheApp {
 
             // Input area.
             ui.separator();
-            ui.horizontal(|ui| {
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.input)
-                        .hint_text("Type a message… (Enter send, Alt+Enter queue)"),
-                );
-                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let shift = ui.input(|i| i.modifiers.shift);
-                let alt = ui.input(|i| i.modifiers.alt);
+            let input_id = ui.id().with("chat_input");
+            let input_focused = ui.memory(|m| m.focused() == Some(input_id));
 
-                if enter && (response.has_focus() || shift || alt) {
-                    // Shift+Enter: newline only
-                    if shift && !alt {
-                        // Insert newline at cursor position
-                        let state = egui::TextEdit::load_state(ctx, response.id);
-                        let cursor = state
-                            .and_then(|s| s.cursor.char_range())
-                            .map(|r| r.primary.index)
-                            .unwrap_or_default();
-                        self.input.insert(cursor, '\n');
-                        response.request_focus();
-                        return;
-                    }
-                    // Alt+Enter: queue (same as Enter in Chat mode)
-                    // Enter: send (or queue in Agent mode)
+            // Intercept Enter before the MultiEdit sees it. Shift+Enter passes
+            // through to the editor, which inserts a newline; plain Enter and
+            // Alt+Enter are consumed and submit the message.
+            let mut submit_after = false;
+            if input_focused
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                && !ui.input(|i| i.modifiers.shift)
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+            {
+                submit_after = true;
+            }
+
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.input)
+                        .id(input_id)
+                        .hint_text(
+                            "Type a message… (Enter send, Shift+Enter newline, Alt+Enter queue)",
+                        )
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                );
+                if submit_after {
                     self.submit();
                 }
                 if ui.button("Send").clicked() {
