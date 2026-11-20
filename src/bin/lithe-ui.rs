@@ -46,6 +46,10 @@ const MAX_EVENT_LOG_LEN: usize = 500;
 const MESSAGE_LIST_BOTTOM_RESERVE: f32 = 70.0;
 /// Height of the file editor scroll area.
 const FILE_EDITOR_HEIGHT: f32 = 160.0;
+/// Max characters of a tool-result snippet shown inline in the conversation.
+const TOOL_RESULT_SNIPPET_LEN: usize = 160;
+/// Max characters of a tool result persisted into session history.
+const MAX_STORED_TOOL_RESULT_LEN: usize = 4096;
 
 /// Background for non-current search matches.
 const SEARCH_MATCH_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(110, 95, 60);
@@ -55,6 +59,16 @@ const SEARCH_CURRENT_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(190, 15
 const GIT_MODIFIED_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 180, 60);
 const GIT_STAGED_COLOR: egui::Color32 = egui::Color32::from_rgb(100, 200, 120);
 const GIT_UNTRACKED_COLOR: egui::Color32 = egui::Color32::from_rgb(150, 150, 160);
+
+/// Truncate `s` to at most `max` characters without splitting a UTF-8 scalar.
+fn truncate_chars(s: &str, max: usize) -> String { s.chars().take(max).collect() }
+
+/// Build the conversation-visible JSON for a completed tool step, capping the
+/// stored result length so large tool outputs cannot bloat persisted sessions.
+fn build_tool_step(name: &str, arguments: &serde_json::Value, result: &str) -> serde_json::Value {
+    let result = truncate_chars(result, MAX_STORED_TOOL_RESULT_LEN);
+    lithe_proxy::proxy::agent::tool_call_step_value(name, arguments, &result)
+}
 
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
@@ -769,6 +783,7 @@ impl LitheApp {
                 };
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 self.agent_events.clear();
+                self.pending_tool_calls.clear();
                 self.agent_events_rx = Some(rx);
                 self.session.run_agent_on_with_events(
                     &self.runtime.handle().clone(),
@@ -828,6 +843,7 @@ impl LitheApp {
         };
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.agent_events.clear();
+        self.pending_tool_calls.clear();
         self.agent_events_rx = Some(rx);
         let abort = self.session.continue_agent_on_with_events(
             &self.runtime.handle().clone(),
@@ -1392,8 +1408,7 @@ impl LitheApp {
                     .pending_tool_calls
                     .remove(call_id)
                     .unwrap_or_else(|| (name.clone(), serde_json::Value::Null));
-                let step =
-                    lithe_proxy::proxy::agent::tool_call_step_value(name, &arguments, result);
+                let step = build_tool_step(name, &arguments, result);
                 if let Some(last) = self.messages.last_mut()
                     && last.role == "assistant"
                 {
@@ -2108,12 +2123,12 @@ impl LitheApp {
                     ui.selectable_value(&mut self.mode, Mode::Agent, "Agent");
                 });
             let ui_state_path = ui_state::ui_state_path(std::path::Path::new(SESSION_DIR));
+            let mode_name = if self.mode == Mode::Agent {
+                "agent"
+            } else {
+                "chat"
+            };
             if self.mode != mode_before {
-                let mode_name = if self.mode == Mode::Agent {
-                    "agent"
-                } else {
-                    "chat"
-                };
                 let state = ui_state::UiState {
                     mode:            Some(mode_name.to_string()),
                     show_tool_calls: Some(self.show_tool_calls),
@@ -2128,11 +2143,6 @@ impl LitheApp {
                 .checkbox(&mut self.show_tool_calls, "Tool calls")
                 .changed()
             {
-                let mode_name = if self.mode == Mode::Agent {
-                    "agent"
-                } else {
-                    "chat"
-                };
                 let state = ui_state::UiState {
                     mode:            Some(mode_name.to_string()),
                     show_tool_calls: Some(self.show_tool_calls),
@@ -2301,7 +2311,8 @@ impl LitheApp {
                                         call["function"]["arguments"].as_str().unwrap_or("");
                                     ui.monospace(format!("{name}({arguments})"));
                                     if let Some(result) = call["result"].as_str() {
-                                        let snippet: String = result.chars().take(160).collect();
+                                        let snippet =
+                                            truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
                                         ui.weak(format!("→ {snippet}"));
                                     }
                                 }
@@ -2723,4 +2734,9 @@ impl eframe::App for LitheApp {
             self.send_later_form(ui);
         });
     }
+}
+
+#[cfg(test)]
+mod tests {
+    include!("../../tests/unit/ui.rs");
 }
