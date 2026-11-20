@@ -10,6 +10,7 @@ build OK.
 flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
 
 ## Phase 1 — Scaffolding & config
+
 - [x] `cargo init` at repo root; `.gitignore` for `target/`
 - [x] Add dependencies (tokio, axum, reqwest, serde, serde_json, futures,
       tokio-stream, tracing, tracing-subscriber, anyhow)
@@ -17,15 +18,18 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
 - [x] Logging setup + `GET /healthz` skeleton
 
 ## Phase 2 — Rate limiter core
+
 - [x] Sliding-window RPM/TPM limiter per model
 - [x] Unit tests: window sliding, pruning, capacity checks, blocked-until
 
 ## Phase 3 — Selection/cycling
+
 - [x] Model registry + select least-loaded among limited; unlimited fallback tier
 - [x] Earliest-reset computation when no capacity
 - [x] Unit tests: priority, fallback, tie-break, blocked result
 
 ## Phase 4 — Non-streaming forwarding
+
 - [x] `POST /v1/chat/completions` (non-streaming): select, forward, map response,
       charge usage
 - [x] Dynamic sleep + retry loop when all models blocked (bounded by
@@ -34,12 +38,14 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
 - [x] Live smoke test against mock upstreams (cycling + fallback + dynamic sleep)
 
 ## Phase 5 — Streaming (SSE)
+
 - [x] `stream: true` passthrough, chunked forwarding
 - [x] Usage recovery from final SSE chunk for TPM accounting
 - [x] Error mapping; client-disconnect cancels upstream stream
 - [x] Integration test for SSE passthrough
 
 ## Phase 6 — Endpoints & hardening
+
 - [x] `GET /v1/models`
 - [x] OpenAI-compatible error JSON; graceful shutdown (ctrl-C / SIGTERM)
 - [x] README
@@ -47,6 +53,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
 - [x] rustfmt (nightly) clean; clippy clean; full test suite green
 
 ## Phase 7 — Configurable per-period rate limits (RPT/TPT)
+
 - [x] Refactor RPM/TPM into generic `{value, time}` rate limits (RPT = requests
       per time, TPT = tokens per time)
 - [x] Each limit gets its own sliding window; availability requires all limits to
@@ -60,6 +67,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       (per-model id + limits); routing pools form on the inner model id
 
 ## Phase 8 — Mix mode (`model: "any"`)
+
 - [x] `Router::select_any`: cycle across all deployments of all models using the
       same least-loaded + round-robin selection, unlimited fallback, and
       blocked/retry logic
@@ -71,6 +79,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
 - [x] README documents mix mode; config unchanged (client sends `"any"`)
 
 ## Phase 9 — Tool-calling routing & thought_signature relay
+
 - [x] Per-model `tool_calling` flag (default true); Gemini flagged false
 - [x] Relay: capture Gemini `thought_signature`s (streaming + non-streaming)
       keyed by tool-call id; re-inject into echoed function calls
@@ -89,17 +98,19 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       no signature-related 400s)
 
 ## Phase 10 — Failure logging
+
 - [x] Warn logs: upstream connection failure, non-success upstream status
       (streaming and non-streaming, with status + error message), and the
       all-models-blocked wait deadline (429)
 
 ## Phase 11 — Observability logs
+
 - [x] Per-request correlation id attached to every log line via a `request`
       tracing span
 - [x] Routing decision logs: selected deployment + reason
       (`headroom` / `unlimited_fallback`) and mode (`pool` / `mix`)
 - [x] Rate-limit hit detail: per-deployment `used/max over window (clears in
-      Ns)` at the moment a limit is hit
+Ns)` at the moment a limit is hit
 - [x] Sleep path: `all models blocked; sleeping` duration, wake + re-select,
       and deadline expiry (429)
 - [x] Upstream round-trip: status, TTFB, total latency, body size, tokens, and
@@ -112,6 +123,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       and sleep→429 paths log correctly
 
 ## Phase 12 — Relay-failure exclusion decay
+
 - [x] Currently a relay-failed deployment is excluded from tool-capable steering
       for the process lifetime; make the exclusion decay after a configurable
       `relay_failed_ttl_secs` (default e.g. 300s) so a Gemini that recovers
@@ -124,6 +136,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       then after TTL it is selected again
 
 ## Phase 13 — Per-model thought levels
+
 - [x] Add a per-model `reasoning_effort` config field
       (`upstream_models[*].reasoning_effort`: `minimal` | `low` | `medium` |
       `high` | `xhigh` | unset) with validation
@@ -156,6 +169,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       retry)
 
 ## Phase 14 — Upstream-error fallback
+
 - [x] On upstream `429` / `404` / `5xx` / connection failure (and `400` when
       the request carries tool calls), cooldown the deployment
       (`upstream_cooldown_secs`, default 30) and re-select another deployment
@@ -169,6 +183,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       → 200; second request skips the cooled-down deployment
 
 ## Phase 15 — Sticky relay-failure exclusion
+
 - [x] A `400` on a tool request marks that deployment relay-failed
       (`Router::mark_relay_failed`); it is then excluded from tool-capable
       steering for the process lifetime, so unrepairable echoes stop being
@@ -181,6 +196,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       echoes skip it entirely (`capable=1`)
 
 ## Phase 16 — Inter-call spacing (load balancing)
+
 - [x] Add per-model `spacing_ratio` config: sleep between calls as a fraction of
       the model's tightest request-limit period (e.g. rpm 10 → 6s period; ratio
       0.5 → 3s per call); unset/0 disables; validated finite and non-negative
@@ -194,6 +210,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
 - [x] config.example.json + README updated
 
 ## Phase 17 — Tool-calling repair (function-name match + fallback signature)
+
 - [x] Research Google's thought-signature contract: Gemini 3/4 requires a
       `thought_signature` on the first functionCall part of each step in the
       current turn; validation walks back to the most recent User text message,
@@ -216,33 +233,26 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       existing signatures, no-fallback leaves unknown calls untouched
 - [x] Integration test: a Gemini-like upstream that 400s without a signature
       accepts an echo after fallback injection
-- [x] **Fixes from 2026-11-12 live log analysis (first round):**
-      - `call_has_usable_signature` no longer trusts client-supplied inline
-        `thought_signature` values (minted by the client's own tool, not
-        Gemini) — only signatures the relay itself captured count as usable
-      - `inject_thought_signatures` now always overwrites any existing inline
-        signature with the stored (id or function-name match) or fallback
-        value, instead of skipping calls that already carry a signature
-      - This explains the remaining live 400s: requests like `6af6119c-8`
-        showed `missing_echo_signatures=true` yet `fallback_injected=0` because
-        the client's junk inline signatures were being trusted; Gemini then
-        rejected the first such call (e.g. position 5 / position 104)
-- [x] **Fixes from 2026-11-12 live log analysis (second round):**
-      - A stored-signature replay still 400'd ("missing at position 3 / 104")
-        even after the overwrite-always change
-      - Added a debug dump of the full upstream tool-request body
-        (`upstream tool request body`) so the exact request shape is visible
-        on the next debug run
-      - **Hypothesis:** the client also expresses tool calls as `content`
-        array parts typed `function_call`, which the old code never patched or
-        detected (position 3 / 104 counts those parts). Injection and
-        `missing_echo_signatures` / `has_tool_calls` now cover both the legacy
-        `tool_calls` array and `content` function_call parts
-      - Signatures are now written in three places to cover whichever mapping
-        the OpenAI-compat gateway reads: `tool_calls[i].thought_signature`,
-        `tool_calls[i].function.thought_signature`, and
-        `tool_calls[i].extra_content.google.thought_signature` (the nesting
-        Gemini itself uses in responses)
+- [x] **Fixes from 2026-11-12 live log analysis (first round):** - `call_has_usable_signature` no longer trusts client-supplied inline
+      `thought_signature` values (minted by the client's own tool, not
+      Gemini) — only signatures the relay itself captured count as usable - `inject_thought_signatures` now always overwrites any existing inline
+      signature with the stored (id or function-name match) or fallback
+      value, instead of skipping calls that already carry a signature - This explains the remaining live 400s: requests like `6af6119c-8`
+      showed `missing_echo_signatures=true` yet `fallback_injected=0` because
+      the client's junk inline signatures were being trusted; Gemini then
+      rejected the first such call (e.g. position 5 / position 104)
+- [x] **Fixes from 2026-11-12 live log analysis (second round):** - A stored-signature replay still 400'd ("missing at position 3 / 104")
+      even after the overwrite-always change - Added a debug dump of the full upstream tool-request body
+      (`upstream tool request body`) so the exact request shape is visible
+      on the next debug run - **Hypothesis:** the client also expresses tool calls as `content`
+      array parts typed `function_call`, which the old code never patched or
+      detected (position 3 / 104 counts those parts). Injection and
+      `missing_echo_signatures` / `has_tool_calls` now cover both the legacy
+      `tool_calls` array and `content` function_call parts - Signatures are now written in three places to cover whichever mapping
+      the OpenAI-compat gateway reads: `tool_calls[i].thought_signature`,
+      `tool_calls[i].function.thought_signature`, and
+      `tool_calls[i].extra_content.google.thought_signature` (the nesting
+      Gemini itself uses in responses)
 - [x] Live re-verification against real Gemini once free-tier quota resets
       (user-run): echo flow, rewritten-id calls, content-part function calls,
       and parallel calls (the second-round changes above should be verified as
@@ -255,6 +265,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       No signature-related 400s. Verified.)
 
 ## Phase 18 — Response logging (full at DEBUG, summary at INFO)
+
 - [x] Non-streaming: INFO `upstream response summary` (status, total_ms, tokens,
       finish_reason, tool_calls); DEBUG `upstream full response` (entire JSON
       body)
@@ -265,6 +276,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       `RUST_LOG` includes `lithe_proxy=debug`
 
 ## Phase 19 — Fixed inter-call sleep (per-model)
+
 - [x] Add per-model `sleep_between_calls_secs` config: a constant sleep between
       calls to that model, independent of any rate limit. Unlike
       `spacing_ratio` it applies even when the model has no RPM/TPM limits
@@ -281,6 +293,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
 - [x] config.example.json + README updated
 
 ## Phase 20 — Rate-limit state persistence across restarts
+
 - [x] Today a restart resets all sliding windows, so the proxy can exceed an
       upstream limit immediately after restart. Persist per-deployment window
       state (start + tokens/requests consumed) on a short interval
@@ -290,6 +303,7 @@ flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
       until the original clear time
 
 Notes on the implementation:
+
 - Events now carry epoch-millis timestamps internally (the public limiter API
   still speaks `Instant`); a single process clock frame anchors conversions, so
   windows persist exactly across restarts regardless of uptime — including
@@ -300,6 +314,7 @@ Notes on the implementation:
   (older than the window) are discarded by the limiter's restore logic.
 
 ## Phase 21 — Thought-signature cache persistence
+
 - [x] Currently signatures live only in memory, so a restart loses them and
       Gemini tool echoes 400 until re-captured. Persist the cache (e.g. append
       to `signature_cache.json` after capture, load at startup, bounded
@@ -311,6 +326,7 @@ Notes on the implementation:
       echo without a live Gemini call
 
 Notes on the implementation:
+
 - New `src/sigcache.rs`: bounded LRU `SignatureCache` (default 4096 entries),
   `Deref`/`DerefMut` to the underlying map so read call sites stayed
   unchanged; re-inserting a key refreshes recency; the oldest entry is evicted
@@ -325,6 +341,7 @@ Notes on the implementation:
   roundtrips a cache through disk.
 
 ## Phase 22 — OpenAI-compat request validation
+
 - [x] Validate inbound `/v1/chat/completions` bodies before proxying: `model`
       string, `messages` array non-empty, per-message `role` allowed, `stream`
       bool, `tools` array shapes
@@ -333,6 +350,7 @@ Notes on the implementation:
 - [x] Tests for each rejected shape; existing happy-path tests unchanged
 
 Notes on the implementation:
+
 - `validate_chat_request` in `src/proxy/validate.rs` runs before routing. It checks:
   `model` non-empty string; `messages` non-empty array with allowed roles
   (`system`/`user`/`assistant`/`tool`/`developer`) and string/array/null
@@ -350,6 +368,7 @@ Notes on the implementation:
   valid bodies still route.
 
 ## Phase 23 — Hot-reload config (no restart)
+
 - [x] Watch the config file by mtime (poll every 2s; no new crate) and
       re-parse on change
 - [x] `Router::from_config` rebuilds pools/limiters from the new config
@@ -368,6 +387,7 @@ Notes on the implementation:
       the new model, invalid JSON kept the previous set
 
 ### Completed (Phase 23 verification)
+
 - 67 lib tests + 24 integration tests pass; `cargo fmt` + clippy clean;
   release build OK
 - Live smoke: started release binary on a temp config, rewrote the file to add
@@ -379,6 +399,7 @@ Notes on the implementation:
   them hot-reloaded (see its Completed block).
 
 ## Phase 24 — Admin/status endpoint
+
 - [x] `GET /v1/admin/status`: per-deployment current window usage
       (used/max per limit, seconds until clear), cooldown-until, relay-failed
       status, spacing config, latest request count / tokens
@@ -389,6 +410,7 @@ Notes on the implementation:
       token
 
 ### Completed (Phase 24 verification)
+
 - New config field `admin_token` (`Option<String>`); when unset the admin
   endpoints return 404 (disabled). Auth checks `Authorization: Bearer <token>`
 - `Deployment` gains cumulative `requests_served` / `tokens_served` atomic
@@ -406,6 +428,7 @@ Notes on the implementation:
   `-D warnings` clean; release build OK
 
 ## Phase 25 — Exponential backoff for repeated upstream failures
+
 - [x] Track consecutive failures per deployment (`router::failures`) and scale
       the cooldown by `upstream_backoff_factor` (default 2.0, configurable;
       ≤ 1.0 disables escalation), capped at `max_wait_secs`; `record_success`
@@ -422,12 +445,14 @@ Notes on the implementation:
       attempts land at ~0s/1s/3s, then success)
 
 ### Completed (Phase 25 verification)
+
 - 67 lib tests + 23 integration tests pass; `cargo fmt` and clippy clean;
   release build OK
 - `config.example.json` / `config.json` / `README.md` document
   `upstream_cooldown_secs` + `upstream_backoff_factor`
 
 ## Phase 26 — Optional full-stream capture (beyond the capped tail)
+
 - [x] Add a per-model or global `capture_full_stream: bool` config that tees
       the entire upstream SSE into memory (or to a file) for debugging; when
       off, keep the current capped tail
@@ -437,6 +462,7 @@ Notes on the implementation:
       with it off, only the tail
 
 ### Completed (Phase 26 verification)
+
 - Global `capture_full_stream: bool` + `capture_stream_cap_bytes: usize`
   (default 8 MiB) config fields; at the time startup-only (not hot-reloaded;
   Phase 33 later made them hot-reloaded)
@@ -448,6 +474,7 @@ Notes on the implementation:
 - `config.example.json` / `README.md` document the two new fields
 
 ## Phase 27 — Honor upstream rate-limit durations (parse "how long the limit lasts" and act on it)
+
 - [x] Parse the upstream's stated limit duration from 429/503 responses:
       the `Retry-After` header (integer/fractional seconds or HTTP-date) and
       provider reset fields (`x-ratelimit-reset`, `ratelimit-reset`,
@@ -457,7 +484,7 @@ Notes on the implementation:
 - [x] Use the parsed duration as that deployment's cooldown instead of the
       fixed `upstream_cooldown_secs`: floor at the configured base, cap at
       `max_wait_secs`; the warn log emits `source = retry-after | header-reset
-      | body-reset | fallback`
+| body-reset | fallback`
 - [x] Fall back to `upstream_cooldown_secs` when nothing parseable is present.
       Composing with Phase 25 exponential backoff is pending Phase 25 (use the
       larger of the two, never exceeding the cap)
@@ -468,6 +495,7 @@ Notes on the implementation:
       max_wait window)
 
 ## Phase 28 — Probe-cap long-window blocks (re-check every N minutes instead of trusting a far-future clear)
+
 - [x] Add configurable fields: `long_limit_min_secs` (default 600: a
       `RateLimit` with `time` above this is "long"; e.g. RPD/day, monthly) and
       `probe_interval_secs` (default 300): the cap applied to a single wait
@@ -493,6 +521,7 @@ Notes on the implementation:
       the probe succeeds, and an immediate follow-up request no longer blocks
 
 ### Completed (Phase 27 + 28 verification)
+
 - 65 lib tests + 22 integration tests pass; `cargo fmt` and
   `cargo clippy --all-targets -- -D warnings` clean; release build OK
 - Smoke-run the release binary against the live `config.json` (JSONC): config
@@ -501,6 +530,7 @@ Notes on the implementation:
   updated
 
 ## Phase 29 — Optional non-blocking 429 + Retry-After mode
+
 - [x] Add optional config `non_blocking_429: bool` (default false). When
       false, current behavior unchanged: blocked requests wait (dynamically
       slept) until the earliest projected clear or `max_wait_secs`
@@ -519,12 +549,14 @@ Notes on the implementation:
       no wait
 
 ### Completed (Phase 29 verification)
+
 - 71 lib tests (incl. 5 new unit tests) + 28 integration tests pass; `cargo
-  fmt` and clippy (-D warnings) clean; release build OK
+fmt` and clippy (-D warnings) clean; release build OK
 - `config.example.json` / `README.md` document `non_blocking_429` (top-level
   settings + Dynamic sleep bullet) with `Retry-After` semantics
 
 ## Phase 30 — SSE client-disconnect cancellation (prompt upstream abort)
+
 - [x] Detect client-gone in `stream_response` and drop the upstream
       `bytes_stream` future immediately (not at scope end), closing the
       upstream connection promptly. The forwarder selects on a watch that the
@@ -546,6 +578,7 @@ Notes on the implementation:
       grace → abort), not via an in-process signal test.
 
 ### Completed (Phase 30)
+
 - Rewrote the `stream_response` forwarder loop with `tokio::select!` on the
   client-gone watch and the upstream stream; dropped stream closed on either
   the watch firing or a failed `tx.send` (idle-upstream case covered).
@@ -558,6 +591,7 @@ Notes on the implementation:
   tests pass, release build OK.
 
 ## Phase 31 — Request/response sampling hook
+
 - [x] Add optional config `sample_every_n: u32` (default 0 = off) or
       `sample_rate: f64`; deterministic counter-based sampling (no entropy)
 - [x] When a request is sampled, log a truncated transcript (reuse
@@ -568,6 +602,7 @@ Notes on the implementation:
       hash present; cap/truncation honored
 
 ### Completed — Phase 31 (request/response sampling hook)
+
 - Deterministic, entropy-free sampling: `should_sample` uses
   `sample_every_n` (counter modulo, takes precedence) or a `DefaultHasher`
   draw over the request counter compared to `sample_rate`; no `rand`
@@ -591,6 +626,7 @@ Notes on the implementation:
   tests pass; release build OK
 
 ## Phase 32 — Admin dashboard (minimal static HTML behind admin_token)
+
 - [x] Serve a single static HTML page (embedded in the binary) at
       `GET /v1/admin/` behind `admin_token`, fetching `/v1/admin/status` +
       `/v1/admin/signatures` via fetch and rendering deployments, window
@@ -598,12 +634,14 @@ Notes on the implementation:
 - [x] No new data plumbing; document route in README
 
 ### Completed — Phase 32 (admin dashboard)
+
 `admin.html` is embedded via `include_str!` and served by `admin_dashboard` at
 `/v1/admin/` (404 when `admin_token` is unset); the page fetches
 `/v1/admin/status` and `/v1/admin/signatures` with the user-entered token.
 README endpoint table documents the route.
 
 ## Phase 33 — Hot-reload extended to top-level config fields
+
 - [x] On reload, swap the full `state.config` (currently only the active
       router is swapped; `listen_addr`, timeouts, cooldowns, `admin_token`,
       capture_* stay startup-only)
@@ -614,6 +652,7 @@ README endpoint table documents the route.
       assert new behavior without restart
 
 ### Completed — Phase 33 (hot-reload of top-level config)
+
 `AppState.config` moved behind an `RwLock<Config>` with a `cfg()` snapshot
 accessor; `reload::spawn_config_watcher` now writes the re-parsed config into
 it on success (alongside the router swap). Per-request reads
@@ -628,6 +667,7 @@ Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
 `hot_reload_adds_model_and_rejects_invalid_config`.
 
 ## Phase 34 — Optional retry jitter flag
+
 - [x] Add optional config `retry_jitter_secs: f64` (default 0 = deterministic
       backoff unchanged); when set, add bounded jitter in [0, value] to the
       computed cooldown
@@ -635,6 +675,7 @@ Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
       bounds and deterministic default
 
 ## Phase 35 — Thinking/reasoning content forwarding
+
 - [x] Verify the proxy forwards reasoning deltas unchanged (it already passes
       the SSE stream through byte-for-byte; add a test that pins a
       `reasoning_content` / `reasoning` delta surviving the relay)
@@ -656,6 +697,7 @@ Tests: `hot_reload_swaps_admin_token`, `hot_reload_applies_max_wait_secs`,
       expose thinking and under which params
 
 ### Completed — Phase 35 (thinking/reasoning content forwarding)
+
 `Deployment::request_thinking` added to `UpstreamModel`/`Deployment`; when true
 and no `reasoning_effort` is configured, `apply_effort_level` injects a default
 `medium` effort so the backend includes thinking tokens. The client's own
@@ -664,6 +706,7 @@ integration test pins a `reasoning` delta surviving the SSE relay byte-for-byte.
 Documented `request_thinking` in README.md.
 
 ## Phase 36 — Prefer low token-limit models when the request fits
+
 - [x] In `select()` (pool) and `select_any()` (mix), once a deployment is
       available (request fits every window), order candidates so the smallest
       token-limit deployment that can still hold the estimated tokens is tried
@@ -676,10 +719,11 @@ Documented `request_thinking` in README.md.
       (pool + mix); a large request picks the large-TPM member; when the
       small member is exhausted, selection spills to the next fit; unlimited
       fallback unchanged
-- [x] Document the behavior in `README.md`; note it changes *which* model
+- [x] Document the behavior in `README.md`; note it changes _which_ model
       serves a small request, not the limits themselves
 
 ### Completed — Phase 36 (prefer low token-limit models)
+
 `Deployment::min_token_limit()` returns the smallest token-window value, or
 `u64::MAX` when a deployment has no token limit. `pick_least_loaded` now sorts
 candidates by `min_token_limit` ascending, then `load_score`; the round-robin
@@ -691,6 +735,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 `tpm_limits_contribute_to_selection` to pin the new preference semantics.
 
 ## Phase 37 — Shared provider quotas and duplicate-request coalescing
+
 - [x] Define a provider quota group that can be shared by several deployments
       (for example, all Mistral models using one API key); support shared
       request and token windows alongside each deployment's private windows
@@ -721,6 +766,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       be diagnosed without logging full request bodies
 
 ## Phase 38 — Context-window metadata and compaction-only models
+
 - [x] Add `context_window_tokens` as model context capacity, separate from
       `token_limits`, which remain sliding-window provider quotas
 - [x] Add `compaction_only` so a small-context model can summarize history but
@@ -735,6 +781,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 - [x] Document both settings and update `config.example.json`
 
 ## Phase 39 — Compact oversized chat histories with small models
+
 - [x] Leave requests that fit the smallest response context cap unchanged;
       trigger compaction for mix-mode requests only when the estimated input
       plus output reserve exceeds the smallest cap across all response models
@@ -758,13 +805,13 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
 - [x] Document that summaries can omit details and that token-fit checks use
       estimates; verify with a small-context model and inspect routing logs
 - **Done (2026-11-17):** Implemented `Router::needs_compaction_mix` /
-      `select_compactor_any` / `has_compactor_any` / `fits_any_mix_response`
-      / `min_response_context_any`, used `src/proxy/compaction.rs` (chunk
-      planner, tail/head preservation, summarize/merge calls), and wiring in
-      `chat_completions` (mix mode only; explicit model requests never
-      compact). 115 lib tests + 43 integration tests pass (incl. mix-mode
-      compaction flow and explicit-model-no-compaction); fmt/clippy clean;
-      release build ok.
+  `select_compactor_any` / `has_compactor_any` / `fits_any_mix_response`
+  / `min_response_context_any`, used `src/proxy/compaction.rs` (chunk
+  planner, tail/head preservation, summarize/merge calls), and wiring in
+  `chat_completions` (mix mode only; explicit model requests never
+  compact). 115 lib tests + 43 integration tests pass (incl. mix-mode
+  compaction flow and explicit-model-no-compaction); fmt/clippy clean;
+  release build ok.
 - [x] When compaction fails (compactor upstream error, quota/429, or the
       rebuilt request still exceeds every response context), fall back to the
       original request and route it exactly like a regular request instead of
@@ -774,13 +821,14 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       deployments are cooled; `select_compactor_any` then reports blocked
       until the cooldown ends and the request falls back to normal routing
 - **Done (2026-11-17, follow-up):** Compaction failures no longer fail the
-      client request: `chat_completions` logs a warning and forwards the
-      original body through normal mix routing (new integration test
-      `compaction_flow_mix_quota_failure_falls_back_to_regular_routing`
-      covers a 429 quota compactor followed by a cooled-down skip). 115 lib
-      tests + 44 integration tests pass; fmt/clippy clean; release build ok.
+  client request: `chat_completions` logs a warning and forwards the
+  original body through normal mix routing (new integration test
+  `compaction_flow_mix_quota_failure_falls_back_to_regular_routing`
+  covers a 429 quota compactor followed by a cooled-down skip). 115 lib
+  tests + 44 integration tests pass; fmt/clippy clean; release build ok.
 
 ## Review follow-ups (2026-11-12 code review verdict)
+
 - [x] Secrets: `config.json` and `output.log` gitignored; `config.example.json`
       has placeholders; stray `examples_cfgcheck.rs` removed
 - [x] Unknown config keys: `Config`/`ModelConfig`/`UpstreamModel` flatten unknown
@@ -795,6 +843,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       (`only_capable`) + `mark_relay_failed`.
 
 ## Architectural review follow-ups (2026-11-12, second review)
+
 - [x] `SlidingWindow::prune` clock-edge fix: when a limit period exceeds uptime
       (e.g. RPD right after boot), `checked_sub` is None and prune now keeps all
       events instead of cutting at a fresh `now` (which could silently drop the
@@ -812,6 +861,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       if profiling shows lock contention (YAGNI).
 
 ## Phase 40 — Compaction threshold & compactor chunk-budget selection
+
 - [x] Add top-level `compaction_threshold_tokens` (optional): mix-mode requests
       whose estimated token count exceeds it are compacted even when they fit
       every response model's context window. This is what makes the
@@ -838,7 +888,7 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       the head is always preserved verbatim and never summarized (new
       `estimate_conversation_tokens`).
 - [x] `compact_history` now logs `compaction skipped: conversation fits the
-      preserved tail` with `head_tokens`/`history_tokens`/`tail_tokens`/
+preserved tail` with `head_tokens`/`history_tokens`/`tail_tokens`/
       `tail_budget` so a skipped compaction is explainable in the log.
 - [x] `chat_completions` logs a DEBUG `mix compaction decision` line with
       `estimated_tokens`, `conversation_tokens`, `threshold`, and
@@ -850,12 +900,12 @@ deployments remain fallback-only. Tests: `pool_prefers_smaller_token_limit_when_
       `estimate_conversation_tokens_excludes_system_and_developer`; integration
       `compaction_flow_mix_threshold_triggers_before_context_cap` and
       `compaction_flow_mix_large_cap_still_summarizes`.
-- [x] config-test.json sets `compaction_threshold_tokens: 16000`; config.example.json
-      + README document the field.
+- [x] config-test.json sets `compaction_threshold_tokens: 16000`; config.example.json + README document the field.
 - [x] Verified: `cargo fmt`, clippy `-D warnings`, `cargo test`
       (119 lib + 46 integration tests), release build.
 
 ## Phase 41 — Compactor cascade (rotate through models smallest-first)
+
 - [x] Replace single-compactor selection with `Router::compactor_candidates`:
       all `compaction_only` deployments sorted by chunk budget ascending
       (ties by id), excluding cooled-down ones; `compactor_available_chunk`
@@ -908,51 +958,62 @@ runs the proxy code in-process (no HTTP hop), reuses all existing config
 is lightweight. **No HTML/CSS/JS.**
 
 ### 42.0 — Pre-task: clean up the earlier HTML-based WIP
+
 - [x] 42.0.1 Deleted `chat_ui.html` / `src/proxy/chat_ui.rs`; reverted
       the `/chat/` route + `chat_ui` import in `src/main.rs` and the module
       decl/export in `src/proxy/mod.rs`; removed the broken
       `chat_ui_serves_html` integration test; `cargo test` green again
 
 ### 42.1 — Extract `complete_chat` core
+
 - [x] 42.1.1 Refactor `chat_completions` into `complete_chat(state, body)`
       returning `Json | Sse`; the axum handler becomes a thin adapter
 - [x] 42.1.2 Behavior preserved; existing suite stays green
 
 ### 42.2 — Unit tests for extraction parity
+
 - [x] 42.2.1 JSON outcome identical to the HTTP path
 - [x] 42.2.2 SSE deltas incl. reasoning deltas match the HTTP path
 
 ### 42.3 — Add shared `build_state` bootstrap
+
 - [x] 42.3.1 Extract from `main.rs` into the lib (state restore + persist
       writers)
 - [x] 42.3.2 Used by both `lithe-proxy` and `lithe-ui`
 
 ### 42.4 — `lithe-ui` launcher binary (eframe)
+
 - [x] 42.4.1 Config load + validate; `build_state`; tokio wiring
 - [x] 42.4.2 egui app embedding the proxy in-process
 
 ### 42.5 — egui-free `ChatSession` module
+
 - [x] 42.5.1 Conversation, queue, streaming via channel, stop
 - [x] 42.5.2 Unit tests (no egui types)
 
 ### 42.6 — egui views over `ChatSession`
+
 - [x] 42.6.1 Message list, input, model picker (default mix), streaming
       append, Stop
 - [x] 42.6.2 File-backed history with "See older…"; shortcuts (Enter /
       Shift+Enter / Alt+Enter queue)
 
 ### 42.7 — Verification
+
 - [x] 42.7.1 `complete_chat` vs mock upstream (stream + non-stream)
 - [x] 42.7.2 `build_state` parity test; manual GUI smoke on Linux
 
 ### 42.8 — Docs & deps
+
 - [x] 42.8.1 README (run, deps, in-process note)
 - [x] 42.8.2 Cargo.toml bin target + eframe dependency
 
 ### 42.9 — Full gates
+
 - [x] 42.9.1 fmt, clippy `-D warnings`, `cargo test`, release build
 
 ### 42.10 — UTF-8/Unicode support (full glyph coverage)
+
 - [x] 42.10.1 Load a font with broad Unicode support (CJK, Cyrillic, Arabic, etc.) in `egui`
 - [x] 42.10.2 Verify rendering of diverse non-Latin characters in chat UI
 
@@ -961,10 +1022,11 @@ pasting, multi-session management, remote/HTTPS serving, Windows/macOS polish,
 per-key auth.
 
 ## Review follow-ups (2026-11-17 code review verdict)
+
 - [x] Stale `now` in `compact_history`: refreshed at the top of each chunk
       loop so availability/cooldown checks judge against the current instant,
       not the pre-loop capture.
-- [x] Merge step picks the smallest *available* candidate (falling back to any
+- [x] Merge step picks the smallest _available_ candidate (falling back to any
       available, then the largest) instead of blindly choosing by budget, so
       a rate-limited merge compactor no longer fails the whole compaction.
 - [x] Retry jitter clamped to `max_wait_secs` (`until.min(now + cap)`) so a
@@ -984,6 +1046,7 @@ per-key auth.
       53 integration), release build.
 
 ## Remaining / next ideas
+
 - [x] Move the Python adapter files out of this repo — done: no adapter `.py`
       remains under the repo root; README reference removed
 - [ ] Per-API-key rate limiting or auth layer
@@ -991,6 +1054,7 @@ per-key auth.
       upstream errors, 429s, per-deployment latency histograms — backlog
 
 ### Guidelines review additions (2026-11-13)
+
 - [ ] Boot-level gate test: start the real release binary (not a test-built
       axum app) and assert routes (`/healthz`, `/v1/models`, `/v1/admin/*`,
       chat) plus hot-reload work — closes the route-table duplication between
@@ -1002,35 +1066,39 @@ per-key auth.
       (root commit `07bad68` exists; keep phases as separate commits)
 
 ## Phase 43 — Agent Engine (Tool-calling & File Editing)
+
 Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
+
 - [x] 43.1 — Define `Tool` trait and `AgentState`
-    - [x] 43.1.1 Define `Tool` trait (name, description, parameters schema, `execute` function)
-    - [x] 43.1.2 Define `AgentState` (holds tool registry, current file context, conversation history)
-    - [x] 43.1.3 Serialize tool registry to the OpenAI-compatible `tools` array and parse `tool_calls` from the outcome
-    - [x] 43.1.4 Unit tests for tool registration and lookup
+  - [x] 43.1.1 Define `Tool` trait (name, description, parameters schema, `execute` function)
+  - [x] 43.1.2 Define `AgentState` (holds tool registry, current file context, conversation history)
+  - [x] 43.1.3 Serialize tool registry to the OpenAI-compatible `tools` array and parse `tool_calls` from the outcome
+  - [x] 43.1.4 Unit tests for tool registration and lookup
 - [x] 43.2 — Implement `read_file` and `write_file` tools
-    - [x] 43.2.1 Anchor paths to the workspace root; reject absolute paths and `..` escapes
-    - [x] 43.2.2 Implement `read_file` tool (path validation, safe read)
-    - [x] 43.2.3 Implement `write_file` tool (path validation, atomic write)
-    - [x] 43.2.4 Unit tests for tool execution (success/failure cases, path traversal protection)
+  - [x] 43.2.1 Anchor paths to the workspace root; reject absolute paths and `..` escapes
+  - [x] 43.2.2 Implement `read_file` tool (path validation, safe read)
+  - [x] 43.2.3 Implement `write_file` tool (path validation, atomic write)
+  - [x] 43.2.4 Unit tests for tool execution (success/failure cases, path traversal protection)
 - [x] 43.3 — Implement agent loop
-    - [x] 43.3.1 Implement `AgentLoop` struct (manages the Observe-Think-Act-Observe cycle)
-    - [x] 43.3.2 Implement `Think` step (call `complete_chat` with tool definitions)
-    - [x] 43.3.3 Implement `Act` step (parse tool call, execute tool, return result)
-    - [x] 43.3.4 Enforce a per-turn max-iteration cap and honor the Stop button to abort the loop
-    - [x] 43.3.5 Unit tests for the loop logic (mock LLM responses)
+  - [x] 43.3.1 Implement `AgentLoop` struct (manages the Observe-Think-Act-Observe cycle)
+  - [x] 43.3.2 Implement `Think` step (call `complete_chat` with tool definitions)
+  - [x] 43.3.3 Implement `Act` step (parse tool call, execute tool, return result)
+  - [x] 43.3.4 Enforce a per-turn max-iteration cap and honor the Stop button to abort the loop
+  - [x] 43.3.5 Unit tests for the loop logic (mock LLM responses)
 - [x] 43.4 — Add "Agent" mode toggle to `lithe-ui`
-    - [x] 43.4.1 Add `AgentMode` enum to `LitheApp`
-    - [x] 43.4.2 Add UI toggle in `lithe-ui` (e.g., checkbox or button)
-    - [x] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
-    - [x] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
+  - [x] 43.4.1 Add `AgentMode` enum to `LitheApp`
+  - [x] 43.4.2 Add UI toggle in `lithe-ui` (e.g., checkbox or button)
+  - [x] 43.4.3 Run `AgentLoop` on the tokio runtime; reuse `ChatSession` history (no parallel copy); Stop cancels
+  - [x] 43.4.4 Integrate `AgentLoop` into `LitheApp` when in Agent mode
 - [x] 43.5 — Verification
-    - [x] 43.5.1 Integration test: Agent reads a file, modifies it, and writes it back
-    - [x] 43.5.2 Manual verification in `lithe-ui`
+  - [x] 43.5.1 Integration test: Agent reads a file, modifies it, and writes it back
+  - [x] 43.5.2 Manual verification in `lithe-ui`
 - [x] 43.6 — Fix Enter/Shift+Enter behavior in chat input
-    - [x] 43.6.1 Enter sends; Shift+Enter inserts a newline; Alt+Enter queues
+  - [x] 43.6.1 Enter sends; Shift+Enter inserts a newline; Alt+Enter queues
+    - Note: the chat field is `TextEdit::multiline` (multi-row display). Enter and Alt+Enter are consumed via `InputState::consume_key` gated on input focus so plain Enter submits without inserting a newline; Shift+Enter is left to the editor, which inserts the newline.
 
 ## Phase 44 — Code Review Follow-ups (2026-11-18)
+
 - [x] 44.1 — Clean up orphaned doc comment in `src/proxy/mod.rs`
 - [x] 44.2 — Remove magic `"gpt-4"` literal in `src/proxy/tools.rs`
 - [x] 44.3 — Unify token estimation (extract `message_chars` helper)
@@ -1041,4 +1109,453 @@ Goal: Add autonomous agent capabilities to `lithe-ui` using the existing proxy.
 - [x] 44.8 — Document Agent mode + `read_file`/`write_file` tools in README (Native UI section)
 - [x] 44.9 — Gate DEBUG `sse_tail` full-body dump behind `sampled` (debug log flood)
 
+## Phase 45 — Agent UI Foundations: Skills & Workspace
 
+Goal: define the runtime "skill" model and add workspace/file browsing to `lithe-ui`.
+Sub-tasks are engine-first (egui-free modules with unit tests), then view layers.
+
+- [x] 45.1 — Runtime skill model
+  - [x] 45.1.1 Define `Skill` abstraction over the existing `Tool` trait (name, description, optional instruction text)
+  - [x] 45.1.2 Parse SKILL.md front matter (name/description) into skill metadata
+  - [x] 45.1.3 Register parsed skills into `AgentState.skills` (held separately from callable tools; activation feeds the system prompt)
+  - [x] 45.1.4 Unit tests: metadata parsing, duplicate-name handling, registry registration
+- [x] 45.2 — Skills panel UI
+  - [x] 45.2.1 Sidebar with toggleable skill cards (egui-free selection state over the 45.1 registry)
+  - [x] 45.2.2 Selected skills feed the agent's active tool set / system prompt
+  - [x] 45.2.3 Per-skill override plumbing: config schema change → ChatSession → AgentLoop (model/temperature/max_tokens); clarify max_tokens vs the proxy TPM limiter
+  - [x] 45.2.4 Override editor form (built on 45.2.3): per-skill model/temperature/max_tokens drafts in the Skills panel; Apply upserts `skill_overrides` in config via `config_edit` and hot-reloads
+  - [x] 45.2.5 Unit tests for selection state (activate/deactivate/instructions, registry) and override propagation (integration: active skill overrides reach request body; inactive leaves body unchanged)
+- [x] 45.3 — File tree view
+  - [x] 45.3.1 Recursive, lazy directory-walk module reusing `file_tools.rs` workspace-root path rules (bounded depth, symlink/traversal safety)
+  - [x] 45.3.2 Tree widget rendering + navigation (egui)
+  - [x] 45.3.3 Git status markers: shell out to `git status --porcelain=v1` (no new deps; git2 avoided); `git_status` module parses staged/modified/untracked; workspace panel Refresh button + per-entry `+`/`M`/`?` markers
+  - [x] 45.3.4 Unit tests for walk safety and path anchoring
+- [x] 45.4 — Basic file editor
+  - [x] 45.4.1 Open selected file contents via `read_file` path rules
+  - [x] 45.4.2 Edit buffer + save through `write_file` path rules (UI never bypasses the agent engine)
+  - [x] 45.4.3 Unit tests: save-path validation reuse
+- [x] 45.5 — Verification
+  - [x] 45.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test` (unit + integration)
+  - [ ] 45.5.2 Manual smoke: browse tree, open/edit/save file, toggle skills in `lithe-ui`
+
+## Phase 46 — Native Tool Expansion
+
+Goal: grow the agent's tool set beyond read/write, reusing the workspace-root path
+rules and `Tool` trait. Engine-first; done before MCP so the event/observer work in
+Phase 48 covers these tools too.
+
+- [x] 46.1 — `list_dir` tool
+  - [x] 46.1.1 Bounded-depth directory listing anchored to the workspace root (reuse path rules)
+  - [x] 46.1.2 Unit tests: depth bound, traversal rejection, root anchoring
+- [x] 46.2 — `search` tool
+  - [x] 46.2.1 Grep-style content search anchored to the workspace root, capped results
+  - [x] 46.2.2 Unit tests: match/report shape, cap enforcement, path safety
+- [x] 46.3 — `run_command` tool
+  - [x] 46.3.1 Workspace cwd, timeout, output capture; scope to safe commands or explicit allowlist
+  - [x] 46.3.2 Unit tests: timeout, exit status, output capture, allowlist enforcement
+- [x] 46.4 — Registration & integration
+  - [x] 46.4.1 Register `list_dir`/`search`/`run_command` in `lithe-ui` agent state
+  - [x] 46.4.2 Integration tests: read-modify-write + list/search/run round-trips
+- [x] 46.5 — Verification
+  - [x] 46.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
+  - [ ] 46.5.2 Manual smoke: agent uses the new tools in `lithe-ui`
+- [x] 46.6 — Security follow-up: `run_command` scoping
+  - [x] 46.6.1 Chose config allowlist over implicit "safe commands": `allowed_run_commands` (None = unrestricted/trusted agent; some prefixes = first-token match; empty = deny all); documented in config.example.json
+  - [x] 46.6.2 Unit tests for allowlist enforcement (permit, deny, empty list, first-token match)
+
+## Phase 47 — MCP Server Integration
+
+Goal: connect external MCP servers as tools in the agent engine; UI forms come after a working spike.
+
+- [x] 47.1 — MCP client core (one stdio server)
+  - [x] 47.1.1 Decide transport (stdio vs HTTP/sse) and crate; document the security/trust model (servers run arbitrary code)
+  - [x] 47.1.2 Connection + capabilities negotiation; list tools
+  - [x] 47.1.3 Adapter mapping MCP tool → existing `Tool` trait
+  - [x] 47.1.4 E2E spike against a trivial echo server (gate before UI work)
+  - [x] 47.1.5 Unit tests for the adapter mapping
+- [x] 47.2 — MCP tool execution
+  - [x] 47.2.1 Execute MCP tool; map results/errors into `tool_result_message`
+  - [x] 47.2.2 Unit tests
+- [x] 47.3 — Tool parameter form renderer (JSON Schema → form)
+  - [x] 47.3.1 Schema-to-form model (egui-free)
+  - [x] 47.3.2 Render form; collect values back into arguments JSON (Tool test runner in Agent context panel: select tool → FormModel fields → execute via registry)
+  - [x] 47.3.3 Unit tests
+- [ ] 47.4 — Verification (gates + manual smoke with one real server)
+
+## Phase 48 — Agent Observability & Coordination
+
+Goal: make the agent's work visible (structured tool events, identity) after the full
+tool set exists; multi-agent coordination only if the foundation lands.
+
+- [x] 48.1 — Structured tool-call events
+  - [x] 48.1.1 AgentLoop emits structured events (call started/finished, args, result) on a channel
+  - [x] 48.1.2 UI inspector panel consumes events
+  - [x] 48.1.3 Integration tests (extends the iteration-cap tests in `tests/integration/main.rs`; covers Phase 46 tools)
+- [ ] 48.2 — Agent identity & context panel
+  - [ ] 48.2.1 Distinguish messages by agent in the conversation view (depends on multi-agent in 48.3)
+  - [x] 48.2.2 Show agent state, active tools, and config per agent
+- [ ] 48.3 — Multi-agent coordination (YAGNI-gated: only if 48.1–48.2 land)
+  - [ ] 48.3.1 Define agent identity + message-routing data model
+  - [ ] 48.3.2 Handoff implementation
+- [ ] 48.4 — Verification
+  - [ ] 48.4.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
+  - [ ] 48.4.2 Manual smoke: inspector shows tool events for all tools; agent identity visible
+
+## Phase 49 — Session Store, Lazy Paging & Configurable Page Sizes
+
+Goal: replace the single flat history file with a multi-session store whose lists and
+messages load lazily, with page sizes configurable in `Config`. This is the foundation
+Phase 52's automations/send-later target.
+
+- [x] 49.1 — Multi-session store
+  - [x] 49.1.1 Store (list, create, rename, switch, delete) replacing the single flat history file
+  - [x] 49.1.2 Persist per-session history; keep the existing load/save file format as one session
+  - [x] 49.1.3 Unit tests for the store: CRUD, persistence round-trip, rename/delete semantics
+- [x] 49.2 — Session switcher UI
+  - [x] 49.2.1 Switcher (dropdown/sidebar) over the store
+  - [x] 49.2.2 Switching loads only the selected session's metadata + visible page (no preload)
+- [x] 49.3 — Lazy conversation list
+  - [x] 49.3.1 List loads metadata only (no full history) for all sessions
+  - [x] 49.3.2 Show the latest N conversations; "Show more" reveals the next N; nothing is preloaded
+  - [x] 49.3.3 The list page size N is configurable
+- [x] 49.4 — Configurable message paging (replaces hardcoded `INITIAL_VISIBLE`)
+  - [x] 49.4.1 Move the default visible-message count into `Config` (e.g. `visible_messages`, `show_more_increment`)
+  - [ ] 49.4.2 Older messages are loaded lazily only when "Show more" is clicked; each click reveals `show_more_increment` more
+    - Display paging is done: "See older…" now reveals `show_more_increment` per click via the `paging` module. Session histories are stored per-session in the store and only the selected session's messages are loaded into memory; within a session the full message list is in memory with the visible page rendered.
+  - [x] 49.4.3 Unit tests for paging index math and the lazy-load boundary
+- [ ] 49.5 — Verification
+  - [ ] 49.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
+  - [ ] 49.5.2 Manual smoke: create/switch/rename/delete sessions; expand lists lazily; page sizes take effect
+
+## Phase 50 — Proxy Status Snapshot, Footer & Routing Visibility
+
+Goal: surface the proxy's live state (usage, limiter headroom, cooldowns, and which
+deployment served each turn) in the UI. One shared snapshot path serves both the footer
+and per-turn routing info.
+
+- [x] 50.1 — Status snapshot helper
+  - [x] 50.1.1 Expose per-deployment usage snapshot (requests/tokens served, RPM/TPM windows, cooldowns) from the proxy state
+  - [x] 50.1.2 Unit tests for the status-snapshot helper
+- [x] 50.2 — Status footer
+  - [x] 50.2.1 Footer in `lithe-ui` showing active model, tokens, and limiter headroom
+  - [x] 50.2.2 Manual smoke: footer reflects live proxy state
+- [x] 50.3 — Routing visibility
+  - [x] 50.3.1 Surface routing info (which deployment served a turn, its limit/cooldown state) from the proxy outcome into the UI output channel
+  - [x] 50.3.2 Show the serving deployment for the last turn in the conversation
+  - [x] 50.3.3 Unit/integration tests for routing-info propagation
+- [x] 50.4 — Verification
+  - [x] 50.4.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
+
+## Phase 51 — UI Leaf Polish: Reasoning, Markdown, Retry/Copy, Config View
+
+Goal: independent UI polish items, small and shippable in any order.
+
+- [x] 51.1 — Reasoning/thinking display
+  - [x] 51.1.1 Parse `reasoning_content` deltas from `choices[0].delta` in the chat output poll
+  - [x] 51.1.2 Render thinking in a collapsible section per assistant message (separate from content)
+  - [x] 51.1.3 Unit tests for reasoning-delta parsing (stream + non-stream shapes)
+- [x] 51.2 — Markdown rendering
+  - [x] 51.2.1 Render assistant/user content as markdown (code fences, inline code, bold, lists)
+  - [x] 51.2.2 Code-block copy button; preserve plain-text fallback for non-markdown
+  - [x] 51.2.3 Unit tests for the renderer's code-fence handling
+- [x] 51.3 — Retry & copy actions
+  - [x] 51.3.1 Per-turn "Copy" button (clipboard copy of a message)
+  - [x] 51.3.2 "Retry" button that resends the last user prompt (re-runs the turn)
+  - [x] 51.3.3 Extract the run-one-turn logic so retry reuses the same submit path; unit tests
+- [x] 51.4 — Config view
+  - [x] 51.4.1 Read-only view of the effective config in `lithe-ui` (rendered from `Config`)
+  - [x] 51.4.2 Trigger hot-reload from the UI (touch/write the config file); show reload result
+  - [x] 51.4.3 Unit tests for the config snapshot formatter
+- [x] 51.5 — Verification
+  - [x] 51.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
+  - [ ] 51.5.2 Manual smoke: reasoning visible, markdown renders, retry/copy work, config view reloads
+- [x] 51.6 — Agent run control: Continue after iteration cap, Try again after error
+  - [x] 51.6.1 Engine: `AgentLoop` returns a typed outcome that distinguishes "iteration cap reached" from genuine errors and preserves the accumulated `messages` history (including tool results) in both cases
+  - [x] 51.6.2 Engine: continuation entry point that resumes from the preserved history with a fresh `max_iterations` budget
+  - [x] 51.6.3 UI: when an agent run stops at the iteration cap, show a "Continue" button near the assistant output; clicking starts a new `AgentLoop` over the preserved history
+  - [x] 51.6.4 UI: when an agent run errors, show a "Try again" button that re-runs the same turn (reuse the submit path extracted in 51.3.3)
+  - [x] 51.6.5 Unit tests: cap-vs-error outcome typing, resume-from-history; integration tests: continue-after-cap and try-again-on-error
+  - [x] 51.6.6 Full gates: fmt, clippy `-D warnings`, `cargo test`; manual smoke: hit the cap and continue, force an error and retry
+- [x] 51.7 — Collapsible side panels
+  - [x] 51.7.1 Skills and workspace panels can be minimized/collapsed (toggle button in the central toolbar or panel header); collapsed state hides the panel body
+  - [x] 51.7.2 The collapsed/expanded state for each panel persists for the app session (no config change needed)
+  - [x] 51.7.3 Unit tests for the panel-visibility state toggle (egui-free helper)
+- [x] 51.8 — Persist mode across restarts
+  - [x] 51.8.1 Persist the active mode (Chat/Agent) in the history/state file on change (e.g. alongside `HISTORY_FILE` or a small `ui_state.json`)
+  - [x] 51.8.2 On startup, restore the persisted mode instead of hardcoded `Mode::Chat`
+  - [x] 51.8.3 Unit tests: mode save/load round-trip and default fallback when absent
+
+## Phase 52 — Scheduling: Send Later, Automations & Search
+
+Goal: scheduled sends, scheduled automations (into new or existing conversations), and
+regex search (in-conversation + global). Depends on the session store (Phase 49).
+
+- [x] 52.1 — Send later
+  - [x] 52.1.1 Message input gains a "Send later" action with both a delay field (seconds/minutes) and a date-time picker (approximated with a strict UTC datetime text field `YYYY-MM-DDTHH:MM[:SS]Z`)
+  - [x] 52.1.2 Pending-send store (target time, message, target conversation) with a background timer task
+  - [x] 52.1.3 When due, the pending send goes through the existing submit path (same queue/drain logic)
+  - [x] 52.1.4 Pending list UI with cancel-before-send; unit tests for due-time firing and cancellation
+- [x] 52.2 — Automations (scheduled/interval runs)
+  - [x] 52.2.1 Automation definition: schedule (interval or specific times), target conversation (new or existing), prompt, chat/agent mode, and send-vs-queue choice
+  - [x] 52.2.2 Scheduler that runs due automations; definitions persisted in the session store
+  - [x] 52.2.3 Target resolution: create a new conversation when the target doesn't exist; reuse an existing one when specified
+  - [x] 52.2.4 Automation list + editor UI with enable/disable
+  - [x] 52.2.5 Unit tests: schedule math, send-vs-queue choice, target resolution, persistence round-trip
+- [x] 52.3 — Search
+  - [x] 52.3.1 In-conversation search (regex toggle, literal default) with result highlighting and navigation
+  - [x] 52.3.2 Global search across all conversations (on-demand index, no preload)
+  - [x] 52.3.3 Unit tests: literal vs regex matching, result ordering, empty/error handling
+- [ ] 52.4 — Verification
+  - [x] 52.4.1 Full gates: fmt, clippy `-D warnings`, `cargo test` (unit + integration)
+  - [ ] 52.4.2 Manual smoke: schedule a send, run an automation into a new and an existing conversation, expand lists lazily, search in-conversation and globally
+
+## Phase 53 — UI clean-code refactor
+
+Goal: pay down the technical debt found in the Phase 52 clean-code review of
+`src/bin/lithe-ui.rs` (2,086 lines). The egui-free support modules are clean;
+the debt is concentrated in the monolithic `LitheApp`. Order: small dedup
+first, then bug fixes, then structural decomposition, then gates.
+
+- [x] 53.1 — Dedup `DelayUnit` logic
+  - [x] 53.1.1 New egui-free `src/proxy/delay.rs`: `delay_secs(unit, value)`, `delay_unit_label(unit)`, `MAX_DELAY_VALUE`; unit tests
+  - [x] 53.1.2 Use it in `schedule_send_later`, `save_automation_draft`, both unit ComboBoxes, and the automation schedule label
+- [x] 53.2 — Dedup Message/SessionMessage conversion
+  - [x] 53.2.1 `impl From<SessionMessage> for Message` and `From<Message> for SessionMessage`
+  - [x] 53.2.2 Replace the hand-rolled conversions in `new`, `save_history`, `switch_session`, and the migration block
+- [x] 53.3 — Remove the dead "Queue" automation control
+  - [x] 53.3.1 Remove `queue` from `AutomationDraft`, `Automation`, `AutomationRun`, and `advance`; update engine tests
+  - [x] 53.3.2 Remove the "Queue instead of sending now" checkbox; update 52.2.1 wording to drop the queue choice
+- [x] 53.4 — Fix in-conversation search navigation to hidden messages
+  - [x] 53.4.1 `step_search` bumps the visible window so off-screen matches scroll into view (like `jump_to_global_hit`)
+- [x] 53.5 — Fix N+1 session scans
+  - [x] 53.5.1 `refresh_automations` and the automation editor target ComboBox capture `store.list()` once
+- [x] 53.6 — Named constants & theme-friendly highlight color
+  - [x] 53.6.1 Constants: `MAX_GLOBAL_SEARCH_HITS`, `MAX_EVENT_LOG_LEN`, `MESSAGE_LIST_BOTTOM_RESERVE`, `FILE_EDITOR_HEIGHT`
+  - [x] 53.6.2 Move search highlight RGB triplets into named constants
+- [x] 53.7 — Replace stringly-typed agent outcome
+  - [x] 53.7.1 `AgentOutcome` enum (`Cap`, `Error`) parsed from `_lithe_agent` meta; replace `"cap"`/`"error"` string comparisons
+- [x] 53.8 — Log silent persistence failures
+  - [x] 53.8.1 `tracing::warn!` where pending/automation/ui-state writes are ignored
+- [x] 53.9 — Rename pending-send fields
+  - [x] 53.9.1 `pending_sends` → `pending_list`, `pending_fire` → `pending_due`, `pending_send_rx` → `pending_rx`
+- [x] 53.10 — Decompose `LitheApp::update()` (largest item)
+  - [x] 53.10.1 Extract output polling into `poll_output_events` (returns finished)
+  - [x] 53.10.2 Extract background draining into `drain_background`
+  - [x] 53.10.3 Extract each side panel into `sessions_panel`/`workspace_panel`/`skills_panel`/`automations_panel`
+  - [x] 53.10.4 Extract central-panel sections into `toolbar`, `agent_events_inspector`, `conversation_search_bar`, `message_list`, `agent_run_control`, `pending_sends_view`, `file_editor`, `input_area`, `send_later_form`, `status_footer`
+- [x] 53.11 — Split `LitheApp::new`
+  - [x] 53.11.1 Extract `setup_agent_state`, `load_skills`, `spawn_background_tickers`, and the session-store bootstrap
+- [x] 53.12 — Verification
+  - [x] 53.12.1 Full gates: fmt, clippy `-D warnings`, `cargo test` (unit + integration)
+  - [ ] 53.12.2 Re-run manual smoke checklist from 52.4.2
+
+## Phase 54 — Move panel-visibility selectors to the left of the toolbar
+
+Goal: the Sessions/Workspace/Skills/Automations checkboxes in the top toolbar sit
+after the title, so with all windows open in portrait mode they overflow off the
+right edge. Move them to the leftmost position so they are always reachable.
+
+- [x] 54.1 — Reorder toolbar selectors
+  - [x] 54.1.1 Render the four panel-visibility checkboxes before the "Lithe UI" heading in `toolbar`
+  - [ ] 54.1.2 Manual smoke: open all four panels in a narrow/portrait window and confirm all checkboxes are visible and toggle panels
+
+## Phase 55 — Workspace auto-refresh timer
+
+Goal: when the Workspace panel is open, refresh its git-status markers on a
+config-driven interval instead of only on manual "Refresh git status".
+
+- [x] 55.1 — Config field `workspace_refresh_interval_secs` (default 30)
+- [x] 55.2 — Update poll: while Workspace panel visible, refresh `git_status` when the interval has elapsed
+- [ ] 55.3 — Verification: full gates + manual smoke (open Workspace, touch a file, marker appears within interval)
+
+## Phase 56 — Conversation view: tool calls in chat, toggleable & hidable
+
+Goal: the user tested the tool-call UI and reported: tool calls appear in the
+Agent Events inspector but not in the conversation itself; tool-call display
+should be opt-in and hideable; expanded history can't be re-hidden once shown;
+reopening a window should show only the last X messages (config-driven).
+
+- [x] 56.1 — Show tool calls in the chat conversation, not only Agent Events
+  - [x] 56.1.1 Agent-mode runs execute tool calls inside `AgentLoop`; only the final answer reaches `self.messages`. Surface the tool steps (call + result) as part of the conversation history so the chat view shows them.
+  - [x] 56.1.2 Render a tool step line/per message in the main message list (name + arguments + result).
+- [x] 56.2 — Make tool-call display opt-in and hideable
+  - [x] 56.2.1 Config field (default off) to enable tool-call rendering in the conversation.
+  - [x] 56.2.2 UI toggle in toolbar (persisted) to show/hide tool calls at runtime.
+- [x] 56.3 — History collapse: re-hide older messages after "See older…"
+  - [x] 56.3.1 Add a way to collapse back to the visible window (e.g. a "Hide older" button that resets `self.visible` to `visible_messages`).
+  - [x] 56.3.2 Keep `self.visible` bounded and resettable on collapse.
+- [x] 56.4 — Reopen shows last X messages (config-driven)
+  - [x] 56.4.1 On session switch and app start, show only the last `visible_messages` messages (reset `self.visible` each time).
+  - [x] 56.4.2 Verify the reset path covers reopened sessions/windows and the collapse case.
+- [ ] 56.5 — Verification
+  - [x] 56.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`.
+  - [ ] 56.5.2 Manual smoke: agent run shows tool steps in chat when enabled and hides when disabled; "See older…" expands and collapses; reopening a session shows only last X messages.
+
+## Phase 57 — Code review follow-ups (2026-11-19)
+
+Goal: address findings from the read-only clean-code/embedded-mindset review of
+the Lithe-ui changes (Phases 42–55). All locations verified against current
+source.
+
+- [x] 57.1 — Fix `input_area` Alt+Enter hint/comment mismatch
+  - [x] 57.1.1 Removed the unsupported Alt+Enter hint and corrected the comment; plain Enter submits, Shift+Enter inserts a newline.
+- [x] 57.2 — Fix `session_store::next_seq` persistence doc
+  - [x] 57.2.1 Corrected the doc: the counter is in-memory and combined with PID bits; IDs are not persisted.
+- [x] 57.3 — Kill orphaned process on `run_command` timeout
+  - [x] 57.3.1 Replaced the detached worker with a child process deadline; timeout kills and reaps the child, and Unix kills its process group. A regression test proves the timed-out command cannot write afterward.
+- [ ] 57.4 — Agent-loop cancellation behavior
+  - [ ] 57.4.1 `ChatSession::run_agent_on_with_events` currently passes no CancellationToken, while the UI Stop aborts the Tokio task. Verify cancellation during a long upstream request and a blocking tool call; document the actual guarantees or add cooperative cancellation where task abort cannot interrupt the operation.
+- [x] 57.5 — Validate `workspace_refresh_interval_secs > 0`
+  - [x] 57.5.1 `Config::validate` rejects zero; the focused regression test passes.
+- [x] 57.6 — Markdown unclosed-fence edge case
+  - [x] 57.6.1 Added a unit test documenting that an unclosed fence consumes the remaining lines as code.
+- [ ] 57.7 — Verification
+  - [x] 57.7.1 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets --quiet` passed (260 unit + 64 integration tests).
+  - [ ] 57.7.2 Manual smoke: hint text matches behavior; timed-out run_command leaves no stray process (e.g. `sleep 60` then check ps); Stop interrupts an agent turn.
+
+## Phase 58 — Phase 56 code-review follow-ups (2026-11-19)
+
+Goal: address findings from the review of the Phase 56 tool-call-in-conversation
+work (pending-map leak on aborted runs, oversized persisted tool results,
+duplicate `mode_name` computation in the toolbar).
+
+- [x] 58.1 — Clear `pending_tool_calls` when an agent run starts
+  - [x] 58.1.1 A `ToolCallStarted` without a matching `Finished` (Stop/error/cap) previously leaked stale entries for the rest of the session; both `run_turn` (agent branch) and `continue_agent` now clear the map before a run starts.
+- [x] 58.2 — Cap stored tool-result length
+  - [x] 58.2.1 Tool results are persisted into session history via `Message.tool_calls`; `build_tool_step` now truncates results to `MAX_STORED_TOOL_RESULT_LEN` (4096 chars) before storing, and the inline snippet uses the named `TOOL_RESULT_SNIPPET_LEN` (160) constant instead of a magic number. UTF-8-safe truncation helper `truncate_chars` + unit tests.
+- [x] 58.3 — Hoist duplicate `mode_name` computation in toolbar
+  - [x] 58.3.1 The two ui-state save blocks each recomputed `mode_name`; it is now computed once after the mode ComboBox.
+- [ ] 58.4 — Verification
+  - [x] 58.4.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (264 lib + 5 UI bin + 64 integration), release build.
+  - [ ] 58.4.2 Manual smoke: abort an agent run mid-tool and confirm no stale partial tool step appears on the next run; a large `read_file` result shows a truncated snippet.
+
+## Phase 59 — Config: strip client `reasoning: "none"` upstream (2026-11-20)
+
+Goal: Zed sends an explicit `reasoning: "none"` field when no reasoning effort is
+set, which some upstreams reject with a 400. Add an opt-in config flag to strip it
+before forwarding.
+
+- [x] 59.1 — Config field `remove_none_reasoning` (default false)
+  - [x] 59.1.1 Added to `Config` with a serde default fn; parse test covers missing → false and explicit true.
+- [x] 59.2 — Strip `reasoning: "none"` from upstream request bodies when enabled
+  - [x] 59.2.1 New `maybe_remove_none_reasoning` helper runs in `send_once` alongside the `drop_n` path; only removes a top-level string `"none"` value; unit tests cover enabled/disabled/other-values/missing.
+- [ ] 59.3 — Verification
+  - [x] 59.3.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (266 lib + 5 UI bin + 64 integration), release build.
+  - [ ] 59.3.2 Manual: enable the flag in `config.json`, run the mix proxy from Zed, confirm no upstream 400 from `reasoning: "none"`.
+
+## Phase 60 — Intelligent Agent Context Buffering
+
+Goal: today the proxy forwards the full visible conversation history on every turn.
+As sessions grow this wastes tokens and eventually collides with a model's context
+window; the UI gives no visibility into how close a session is to that limit.
+
+- [ ] 60.1 — Sliding-window context buffer
+  - [ ] 60.1.1 Keep system prompt + last N turns + a running summary of older context (config-driven window size) instead of always sending the full history.
+  - [ ] 60.1.2 Implement in the proxy/agent layer so both Chat and Agent modes benefit; the UI keeps passing the same message list as today.
+- [ ] 60.2 — Token-usage vs context-limit indicator
+  - [ ] 60.2.1 Reuse the existing token-estimate path to show a color-coded progress bar in the toolbar against the active model's context window.
+  - [ ] 60.2.2 Warn near the threshold (e.g. >80%) and suggest compaction.
+- [ ] 60.3 — Manual "Summarize conversation" action
+  - [ ] 60.3.1 Toolbar/chat action that forces compacting the current history via the existing compactor, keeping the summary as the new context head.
+  - [ ] 60.3.2 Show a preview of what will be retained before applying.
+
+## Phase 61 — Agent "Thinking" & Reasoning UI
+
+Goal: reasoning content is captured and rendered as a static collapsible block, but
+it is not yet a useful surface for watching an agent solve a problem in real time.
+
+- [ ] 61.1 — Live thought stream
+  - [ ] 61.1.1 Stream reasoning deltas into the Thinking block as they arrive (auto-expand while streaming, collapse on completion).
+  - [ ] 61.1.2 Respect the existing show/hide reasoning toggle.
+- [ ] 61.2 — Per-run thought-level selector
+  - [ ] 61.2.1 Toolbar selector (Quick/Medium/Deep, or off) mapped to the proxy's `reasoning_effort` injection, persisted like the other ui_state toggles.
+  - [ ] 61.2.2 Only shown/enabled when the active deployment supports reasoning effort.
+- [ ] 61.3 — Auto-fold completed reasoning
+  - [ ] 61.3.1 Completed assistant messages collapse their Thinking block to a compact summary line; expanding reveals full content.
+  - [ ] 61.3.2 Keep the behavior deterministic and configurable (default collapsed).
+
+## Phase 62 — Workspace-Aware File Inspector
+
+Goal: the agent can read/write files, but the chat and the file view are decoupled;
+diffs and file references are plain text with no link between them.
+
+- [ ] 62.1 — Clickable file references
+  - [ ] 62.1.1 Render file/line references in chat and agent events as links that jump the file editor (or open a peek overlay) to that location.
+  - [ ] 62.1.2 Handle both workspace-relative and absolute paths.
+- [ ] 62.2 — Multi-file diff view
+  - [ ] 62.2.1 When a turn edits several files, render a unified/side-by-side diff view over all of them instead of raw text blobs.
+  - [ ] 62.2.2 Reuse/derive from the existing git-status plumbing where possible.
+- [ ] 62.3 — Review-before-apply for edits
+  - [ ] 62.3.1 Tool-produced edits are staged as proposals; a Pending Changes panel lists them with Apply/Revert per file.
+  - [ ] 62.3.2 Only applied edits reach the disk/write tools.
+
+## Phase 63 — Workspace "State-of-Mind" (Navigation)
+
+Goal: the user has little visibility into which files the agent is currently focused
+on; the workspace tree is static, and the chat is strictly linear.
+
+- [ ] 63.1 — Active working-set panel
+  - [ ] 63.1.1 Sidebar shows the "Working Set": files opened/read/recently touched by the current agent run, updated live.
+  - [ ] 63.1.2 Clicking a file focuses the editor and highlights it in the workspace tree.
+- [ ] 63.2 — Click-to-navigate from chat
+  - [ ] 63.2.1 Paths in tool-call lines and results navigate the editor to the file/line (superset of 62.1 in agent context).
+- [ ] 63.3 — Persistent agent scratchpad
+  - [ ] 63.3.1 A dedicated side panel for plans/notes outside the linear chat flow; persisted per session and optionally fed to the agent as context.
+
+## Phase 64 — Agent Event "Timeline" (Observability)
+
+Goal: the agent-events inspector is a raw log dump — good for debugging, hard to
+scan during a run.
+
+- [ ] 64.1 — Live event timeline
+  - [ ] 64.1.1 Render agent events as a vertical timeline beside the chat (tool calls, reads, writes, finish/error markers in order).
+  - [ ] 64.1.2 Keep the raw log available behind a toggle.
+- [ ] 64.2 — Icon/color mapping
+  - [ ] 64.2.1 Map event kinds to distinct icons/colors (tool call, read, write, search, command, finish, error) for at-a-glance scanning.
+- [ ] 64.3 — Summary view for a turn
+  - [ ] 64.3.1 After a run, default to a condensed summary (N tool calls, X files touched, outcome) rather than the full event list; expandable to full detail.
+
+## Phase 65 — Intent-Based Prompting ("Agent-First" UX)
+
+Goal: the input area treats every query as a plain chat message; agent tasks that
+involve files, selection, or iteration are expressed by typing paths manually.
+
+- [ ] 65.1 — Contextual input affordances in Agent mode
+  - [ ] 65.1.1 Context buttons (+ File, + Directory, + Current Selection) that inject explicit path/selection context into the request body.
+  - [ ] 65.1.2 Show these only in agent mode; keep chat mode clean.
+- [ ] 65.2 — Retry vs regenerate differentiation
+  - [ ] 65.2.1 Separate actions: retry the whole turn vs retry a specific failed tool call/step (agent mode).
+- [ ] 65.3 — Token/cost estimator in the input footer
+  - [ ] 65.3.1 Show estimated tokens (and optionally USD cost from configured pricing) for the pending turn before sending, using the existing estimate path.
+
+## Phase 66 — Manual-smoke follow-ups: UI bugs and tool lifecycle (2026-11-20)
+
+Goal: address issues reported while manually testing the recent UI phases. The
+`output-debug.log` shows `run_command` Started/Finished events separated by the
+30-second timeout (for example, 20:53:36–20:54:06 and 20:56:17–20:56:47).
+The `sleep 120` test was rejected by `allowed_run_commands`; it did not test the
+timeout. A later `git diff` command did time out. The reported egui Widget ID
+warning did not appear in this tracing log, so reproduce it in the UI and verify
+the fix there.
+
+- [ ] 66.1 — Keep "Hide older" available at the top of history
+  - [ ] 66.1.1 Render the collapse action whenever `visible > visible_messages`, even when every message is currently visible; keep "See older…" conditional on hidden messages.
+  - [ ] 66.1.2 Test collapse after paging all the way to the oldest message.
+- [ ] 66.2 — Make queued messages visible, cancelable, and discoverable while running
+  - [ ] 66.2.1 Show pending sends in an always-visible or clearly expanded UI area, with a cancel action for each queued message.
+  - [ ] 66.2.2 Show a concise queued-message hint while an agent run is active; confirm the queue survives the running turn and sends afterward.
+- [ ] 66.3 — Make the default `run_command` timeout configurable
+  - [ ] 66.3.1 Add a config setting for the default command timeout; preserve per-call `timeout_secs` override and document the precedence.
+  - [ ] 66.3.2 Clarify in the config view/docs that `upstream_timeout_secs` controls proxy-to-provider calls, while the command timeout controls agent shell tools.
+- [ ] 66.4 — Bound and scroll panel contents
+  - [ ] 66.4.1 Add vertical scrolling to all panel content that can exceed the available window height, including session search and config sections.
+  - [ ] 66.4.2 Support horizontal scrolling or wrapping for long config/session content; manually verify narrow and short windows.
+- [ ] 66.5 — Fix duplicate egui widget IDs
+  - [ ] 66.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
+  - [ ] 66.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears with multiple messages/tool sections.
+- [ ] 66.6 — Show tools while running and make Stop terminate blocking commands
+  - [ ] 66.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
+  - [ ] 66.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
+  - [ ] 66.6.3 Prevent late completion events from an aborted run appearing in a subsequent turn; cover the lifecycle with regression tests.
+- [ ] 66.7 — Manual verification
+  - [ ] 66.7.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
