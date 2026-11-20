@@ -61,6 +61,22 @@ pub(super) fn apply_effort_level(upstream_body: &mut Value, deployment: &Deploym
     injected
 }
 
+/// When configured, strip a client-supplied `reasoning: "none"` field from the
+/// upstream request body (some clients, e.g. Zed, send an explicit "none"
+/// effort that upstreams reject). Returns true when a field was removed.
+pub(super) fn maybe_remove_none_reasoning(upstream_body: &mut Value, enabled: bool) -> bool {
+    if !enabled {
+        return false;
+    }
+    let remove = upstream_body
+        .get("reasoning")
+        .is_some_and(|value| value.as_str() == Some("none"));
+    if remove && let Some(object) = upstream_body.as_object_mut() {
+        object.remove("reasoning");
+    }
+    remove
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn send_once(
     state: &Arc<AppState>,
@@ -77,6 +93,14 @@ async fn send_once(
     upstream_body["model"] = Value::String(deployment.upstream_model.clone());
     if drop_n && let Some(object) = upstream_body.as_object_mut() {
         object.remove("n");
+    }
+
+    if maybe_remove_none_reasoning(&mut upstream_body, state.cfg().remove_none_reasoning) {
+        tracing::debug!(
+            request_id,
+            upstream = %deployment.id,
+            "removed client reasoning=\"none\""
+        );
     }
 
     if inject_thinking && apply_effort_level(&mut upstream_body, deployment) {

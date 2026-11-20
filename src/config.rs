@@ -145,6 +145,11 @@ pub struct Config {
     /// at runtime from the toolbar (the toggle is persisted across restarts).
     #[serde(default = "default_show_tool_calls_in_conversation")]
     pub show_tool_calls_in_conversation: bool,
+    /// When true, strip a client-supplied `reasoning: "none"` field from
+    /// upstream requests. Some clients (e.g. Zed) send an explicit "none"
+    /// reasoning effort that upstreams may reject with a 400. Default false.
+    #[serde(default = "default_remove_none_reasoning")]
+    pub remove_none_reasoning:           bool,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                          Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
@@ -155,6 +160,8 @@ pub struct Config {
 fn default_workspace_refresh_interval() -> u64 { 30 }
 
 fn default_show_tool_calls_in_conversation() -> bool { false }
+
+fn default_remove_none_reasoning() -> bool { false }
 
 /// Per-skill overrides applied to agent-loop request bodies while the skill
 /// is active. Any field set here supersedes the loop's defaults for that

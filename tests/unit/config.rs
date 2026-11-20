@@ -265,6 +265,28 @@ fn show_tool_calls_in_conversation_defaults_and_parses() {
 }
 
 #[test]
+fn remove_none_reasoning_defaults_and_parses() {
+    // Missing field defaults to false.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert!(!cfg.remove_none_reasoning);
+
+    // Explicit true is honored.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "remove_none_reasoning": true,
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert!(cfg.remove_none_reasoning);
+}
+
+#[test]
 fn validate_rejects_zero_workspace_refresh_interval() {
     let config = parse(
         r#"{
