@@ -1,11 +1,11 @@
 use super::*;
 
-    fn parse(text: &str) -> Config { laxjson::from_str(text).unwrap() }
+fn parse(text: &str) -> Config { laxjson::from_str(text).unwrap() }
 
-    #[test]
-    fn parses_extra_fonts_list() {
-        let config: Config = parse(
-            r#"{
+#[test]
+fn parses_extra_fonts_list() {
+    let config: Config = parse(
+        r#"{
                 "extra_fonts": ["/usr/share/fonts/a.ttf", "relative/b.ttf"],
                 "models": [
                     {
@@ -19,14 +19,17 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        assert_eq!(config.extra_fonts, vec!["/usr/share/fonts/a.ttf", "relative/b.ttf"]);
-    }
+    );
+    assert_eq!(
+        config.extra_fonts,
+        vec!["/usr/share/fonts/a.ttf", "relative/b.ttf"]
+    );
+}
 
-    #[test]
-    fn load_accepts_comments_and_trailing_commas() {
-        let config: Config = parse(
-            r#"{
+#[test]
+fn load_accepts_comments_and_trailing_commas() {
+    let config: Config = parse(
+        r#"{
                 // top-level comment
                 "listen_addr": "127.0.0.1:0",
                 "max_wait_secs": 300, // trailing comment
@@ -47,16 +50,16 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        assert_eq!(config.models.len(), 1);
-        assert_eq!(config.models[0].upstream_models.len(), 1);
-        assert_eq!(config.models[0].upstream_models[0].rpm_limit, Some(5));
-    }
+    );
+    assert_eq!(config.models.len(), 1);
+    assert_eq!(config.models[0].upstream_models.len(), 1);
+    assert_eq!(config.models[0].upstream_models[0].rpm_limit, Some(5));
+}
 
-    #[test]
-    fn keeps_slashes_inside_strings() {
-        let config: Config = parse(
-            r#"{
+#[test]
+fn keeps_slashes_inside_strings() {
+    let config: Config = parse(
+        r#"{
                 "listen_addr": "127.0.0.1:0",
                 "models": [
                     {
@@ -66,49 +69,49 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        assert_eq!(config.models[0].base_url, "https://example.com/v1//x");
-    }
+    );
+    assert_eq!(config.models[0].base_url, "https://example.com/v1//x");
+}
 
-    #[test]
-    fn zero_value_limits_are_disabled() {
-        let model = UpstreamModel {
-            id:                         "m".into(),
-            quota_group:                None,
-            upstream_model:             None,
-            tool_calling:               Some(true),
-            rpm_limit:                  Some(5),
-            tpm_limit:                  Some(1000),
-            rpd_limit:                  Some(0),
-            tpd_limit:                  Some(0),
-            request_limits:             vec![RateLimit {
-                value: 0,
-                time:  1.0,
-            }],
-            token_limits:               vec![RateLimit {
-                value: 0,
-                time:  1.0,
-            }],
-            request_thinking:           None,
-            spacing_ratio:              None,
-            sleep_between_calls_secs:   None,
-            reasoning_effort:           None,
-            fallback_thought_signature: None,
-            context_window_tokens:      None,
-            compaction_only:            false,
-            extra:                      HashMap::new(),
-        };
-        let limits = model.limits();
-        assert_eq!(limits.requests.len(), 1); // rpm only
-        assert_eq!(limits.requests[0].value, 5);
-        assert_eq!(limits.tokens.len(), 1); // tpm only
-        assert_eq!(limits.tokens[0].value, 1000);
-    }
+#[test]
+fn zero_value_limits_are_disabled() {
+    let model = UpstreamModel {
+        id:                         "m".into(),
+        quota_group:                None,
+        upstream_model:             None,
+        tool_calling:               Some(true),
+        rpm_limit:                  Some(5),
+        tpm_limit:                  Some(1000),
+        rpd_limit:                  Some(0),
+        tpd_limit:                  Some(0),
+        request_limits:             vec![RateLimit {
+            value: 0,
+            time:  1.0,
+        }],
+        token_limits:               vec![RateLimit {
+            value: 0,
+            time:  1.0,
+        }],
+        request_thinking:           None,
+        spacing_ratio:              None,
+        sleep_between_calls_secs:   None,
+        reasoning_effort:           None,
+        fallback_thought_signature: None,
+        context_window_tokens:      None,
+        compaction_only:            false,
+        extra:                      HashMap::new(),
+    };
+    let limits = model.limits();
+    assert_eq!(limits.requests.len(), 1); // rpm only
+    assert_eq!(limits.requests[0].value, 5);
+    assert_eq!(limits.tokens.len(), 1); // tpm only
+    assert_eq!(limits.tokens[0].value, 1000);
+}
 
-    #[test]
-    fn parses_quota_groups_and_model_group_reference() {
-        let config: Config = parse(
-            r#"{
+#[test]
+fn parses_quota_groups_and_model_group_reference() {
+    let config: Config = parse(
+        r#"{
                 "listen_addr": "127.0.0.1:0",
                 "quota_groups": {
                     "mistral": {
@@ -126,21 +129,21 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        let group = config.quota_groups.get("mistral").unwrap();
-        assert_eq!(group.requests[0].value, 100);
-        assert_eq!(group.requests[0].time, 60.0);
-        assert_eq!(group.tokens[0].value, 100000);
-        assert_eq!(
-            config.models[0].upstream_models[0].quota_group.as_deref(),
-            Some("mistral")
-        );
-    }
+    );
+    let group = config.quota_groups.get("mistral").unwrap();
+    assert_eq!(group.requests[0].value, 100);
+    assert_eq!(group.requests[0].time, 60.0);
+    assert_eq!(group.tokens[0].value, 100000);
+    assert_eq!(
+        config.models[0].upstream_models[0].quota_group.as_deref(),
+        Some("mistral")
+    );
+}
 
-    #[test]
-    fn validate_rejects_model_referencing_undefined_quota_group() {
-        let config = parse(
-            r#"{
+#[test]
+fn validate_rejects_model_referencing_undefined_quota_group() {
+    let config = parse(
+        r#"{
                 "listen_addr": "127.0.0.1:0",
                 "models": [
                     {
@@ -152,15 +155,15 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        let err = config.validate().unwrap_err().to_string();
-        assert!(err.contains("quota_group"), "got {err}");
-    }
+    );
+    let err = config.validate().unwrap_err().to_string();
+    assert!(err.contains("quota_group"), "got {err}");
+}
 
-    #[test]
-    fn validate_accepts_defined_quota_group_and_rejects_zero_value_group_limits() {
-        let ok = parse(
-            r#"{
+#[test]
+fn validate_accepts_defined_quota_group_and_rejects_zero_value_group_limits() {
+    let ok = parse(
+        r#"{
                 "listen_addr": "127.0.0.1:0",
                 "quota_groups": {
                     "group-a": { "requests": [ { "value": 5, "time": 60 } ], "tokens": [] },
@@ -175,11 +178,11 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        ok.validate().unwrap();
+    );
+    ok.validate().unwrap();
 
-        let zero = parse(
-            r#"{
+    let zero = parse(
+        r#"{
                 "listen_addr": "127.0.0.1:0",
                 "quota_groups": {
                     "group-a": { "requests": [ { "value": 0, "time": 60 } ], "tokens": [] },
@@ -194,15 +197,18 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        let err = zero.validate().unwrap_err().to_string();
-        assert!(err.contains("quota_group") || err.contains("limit"), "got {err}");
-    }
+    );
+    let err = zero.validate().unwrap_err().to_string();
+    assert!(
+        err.contains("quota_group") || err.contains("limit"),
+        "got {err}"
+    );
+}
 
-    #[test]
-    fn validate_rejects_unknown_reasoning_efforts() {
-        let config = parse(
-            r#"{
+#[test]
+fn validate_rejects_unknown_reasoning_efforts() {
+    let config = parse(
+        r#"{
                 "listen_addr": "127.0.0.1:0",
                 "models": [
                     {
@@ -214,13 +220,13 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        let err = config.validate().unwrap_err().to_string();
-        assert!(err.contains("reasoning_effort"), "got {err}");
+    );
+    let err = config.validate().unwrap_err().to_string();
+    assert!(err.contains("reasoning_effort"), "got {err}");
 
-        // Valid levels pass.
-        let valid = parse(
-            r#"{
+    // Valid levels pass.
+    let valid = parse(
+        r#"{
                 "listen_addr": "127.0.0.1:0",
                 "models": [
                     {
@@ -232,23 +238,41 @@ use super::*;
                     },
                 ],
             }"#,
-        );
-        valid.validate().unwrap();
-    }
+    );
+    valid.validate().unwrap();
+}
 
-    #[test]
-    fn example_config_file_loads_and_validates() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("config.example.json");
-        let text = std::fs::read_to_string(path).unwrap();
-        let config: Config = laxjson::from_str(&text).unwrap();
-        config.validate().unwrap();
-        assert_eq!(config.models.len(), 2);
-    }
+#[test]
+fn validate_rejects_zero_workspace_refresh_interval() {
+    let config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "workspace_refresh_interval_secs": 0,
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [ { "id": "m" } ],
+                    },
+                ],
+            }"#,
+    );
+    let err = config.validate().unwrap_err().to_string();
+    assert!(err.contains("workspace_refresh_interval_secs"), "got {err}");
+}
 
-    #[test]
-    fn validate_rejects_negative_retry_jitter() {
-        let cfg = r#"{
+#[test]
+fn example_config_file_loads_and_validates() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("config.example.json");
+    let text = std::fs::read_to_string(path).unwrap();
+    let config: Config = laxjson::from_str(&text).unwrap();
+    config.validate().unwrap();
+    assert_eq!(config.models.len(), 2);
+}
+
+#[test]
+fn validate_rejects_negative_retry_jitter() {
+    let cfg = r#"{
             "listen_addr": "127.0.0.1:0",
             "retry_jitter_secs": __JITTER__,
             "models": [
@@ -262,12 +286,12 @@ use super::*;
             ],
         }"#;
 
-        let text = cfg.replace("__JITTER__", "-1.0");
-        let config: Config = laxjson::from_str(&text).unwrap();
-        let err = config.validate().unwrap_err().to_string();
-        assert!(err.contains("retry_jitter_secs"), "got {err}");
+    let text = cfg.replace("__JITTER__", "-1.0");
+    let config: Config = laxjson::from_str(&text).unwrap();
+    let err = config.validate().unwrap_err().to_string();
+    assert!(err.contains("retry_jitter_secs"), "got {err}");
 
-        let text = cfg.replace("__JITTER__", "0.0");
-        let zero: Config = laxjson::from_str(&text).unwrap();
-        zero.validate().unwrap();
-    }
+    let text = cfg.replace("__JITTER__", "0.0");
+    let zero: Config = laxjson::from_str(&text).unwrap();
+    zero.validate().unwrap();
+}

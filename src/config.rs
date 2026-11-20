@@ -413,6 +413,9 @@ impl Config {
         if self.limits_persist_interval_secs == 0 {
             anyhow::bail!("limits_persist_interval_secs must be positive");
         }
+        if self.workspace_refresh_interval_secs == 0 {
+            anyhow::bail!("workspace_refresh_interval_secs must be positive");
+        }
         if !self.retry_jitter_secs.is_finite() || self.retry_jitter_secs < 0.0 {
             anyhow::bail!("retry_jitter_secs must be finite and non-negative");
         }

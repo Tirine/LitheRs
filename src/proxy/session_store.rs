@@ -112,8 +112,8 @@ impl SessionStore {
         id
     }
 
-    /// Monotonic per-store counter, persisted in a small file so ids stay
-    /// unique across restarts.
+    /// In-memory monotonic counter combined with the process id to reduce
+    /// session-id collisions within and across processes.
     fn next_seq(&self) -> u64 {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;

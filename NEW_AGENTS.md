@@ -17,21 +17,27 @@ This file is the handoff summary for a fresh conversation: read it first.
 
 ## State
 
-- Phases 1–44 complete, gates green: 144 lib tests + 53 integration tests pass;
-  `cargo fmt` and clippy `-D warnings` clean; release build OK.
-- Phases 45–52 are **planned** in `NEXT_STEPS.md`, not started. Work in order:
-  45 skills/workspace, 46 native tools (list_dir/search/run_command),
-  47 MCP, 48 observability/coordination, 49 session store + lazy paging,
-  50 status footer/routing, 51 UI polish, 52 scheduling/search.
-- Working tree may have uncommitted changes to `NEXT_STEPS.md` (the 45–52
-  renumber). Don't overwrite it; commit it if you touch it.
+- Phases 1–55 are implemented and committed, gates green: 256 lib tests + 64
+  integration tests pass; `cargo fmt` and clippy `-D warnings` clean; release
+  build OK. A few **manual smoke** checkboxes remain in the tail phases (e.g.
+  54.1.2, 55.3, 52.4.2) — they need the user to run the UI and confirm.
+- Phases 56 (conversation tool-call display, collapse, paging) and later are
+  **planned** in `NEXT_STEPS.md`, not started. Don't implement them unless the
+  user asks.
+- Working tree may have uncommitted changes to `NEXT_STEPS.md`; don't overwrite
+  it, commit it if you touch it.
 
 ## Your tool boundary (important)
 
-- You currently have exactly two tools: `read_file` and `write_file`, both
-  anchored to the workspace root. Absolute paths and `..` escapes are rejected.
-- You have **no terminal, no search, no network, no git tools** in the UI
-  today. You cannot run cargo, tests, or edit `config.json` yourself.
+- You currently have five tools, all anchored to the workspace root:
+  `read_file`, `write_file`, `list_dir`, `search`, and `run_command`.
+  Absolute paths and `..` escapes are rejected.
+- `run_command` is scoped by the `allowed_run_commands` config allowlist
+  (first-token match; empty list denies all; missing config denies all until the
+  proxy is restarted — the allowlist is bound at tool construction).
+- You have **no terminal, no search across the repo via shell, no network, no
+  git tools** in the UI beyond the five tools. You cannot edit `config.json`
+  yourself (only via the UI's config view).
 - To verify or run anything, ask the user to run the command and paste output
   back.
 - Workspace root = the directory `lithe-ui` was launched from (not necessarily

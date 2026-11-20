@@ -2389,9 +2389,8 @@ impl LitheApp {
         let input_id = ui.id().with("chat_input");
         let input_focused = ui.memory(|m| m.focused() == Some(input_id));
 
-        // Intercept Enter before the MultiEdit sees it. Shift+Enter passes
-        // through to the editor, which inserts a newline; plain Enter and
-        // Alt+Enter are consumed and submit the message.
+        // Intercept plain Enter before the MultiEdit sees it. Shift+Enter
+        // passes through to the editor, which inserts a newline.
         let mut submit_after = false;
         if input_focused
             && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -2405,7 +2404,7 @@ impl LitheApp {
             ui.add(
                 egui::TextEdit::multiline(&mut self.input)
                     .id(input_id)
-                    .hint_text("Type a message… (Enter send, Shift+Enter newline, Alt+Enter queue)")
+                    .hint_text("Type a message… (Enter send, Shift+Enter newline)")
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
             );

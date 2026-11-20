@@ -151,6 +151,20 @@ mod tests {
     }
 
     #[test]
+    fn unclosed_fence_consumes_remaining_lines_as_code() {
+        assert_eq!(
+            parse("before\n```rust\nlet x = 1;\nafter"),
+            vec![
+                Block::Paragraph(vec![Span::Text("before".to_string())]),
+                Block::CodeBlock {
+                    lang: "rust".to_string(),
+                    code: "let x = 1;\nafter\n".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn code_fence_without_language() {
         let blocks = parse("```\nhello\n```");
         assert_eq!(

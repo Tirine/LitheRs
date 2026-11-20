@@ -3,16 +3,16 @@ use {
     serde_json::{Value, json},
     std::{
         path::{Path, PathBuf},
-        process::{Command, Stdio},
-        sync::mpsc,
+        process::{Child, Command, Stdio},
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     },
 };
 
 const DEFAULT_LIST_DEPTH: usize = 2;
 const DEFAULT_SEARCH_LIMIT: usize = 50;
 const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 30;
+const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Recursively list entries under the workspace root, bounded by depth.
 ///
@@ -303,38 +303,70 @@ fn run_command_with_timeout(
     cwd: &Path,
     timeout_secs: u64,
 ) -> Result<String, String> {
-    let (tx, rx) = mpsc::channel();
-    let command = command.to_string();
-    let cwd = cwd.to_path_buf();
+    let mut process = Command::new("sh");
+    process
+        .arg("-c")
+        .arg(command)
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
-    thread::spawn(move || {
-        let result = Command::new("sh")
-            .arg("-c")
-            .arg(&command)
-            .current_dir(&cwd)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output();
-        let _ = tx.send(result);
-    });
-
-    match rx.recv_timeout(Duration::from_secs(timeout_secs)) {
-        Ok(Ok(output)) => {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let status = output.status.code().unwrap_or(-1);
-            let mut text = format!("exit code: {status}\n");
-            if !stdout.is_empty() {
-                text.push_str(&format!("stdout:\n{stdout}"));
-            }
-            if !stderr.is_empty() {
-                text.push_str(&format!("stderr:\n{stderr}"));
-            }
-            Ok(text)
-        },
-        Ok(Err(e)) => Err(format!("failed to run command: {e}")),
-        Err(_) => Err(format!("command timed out after {timeout_secs}s")),
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        process.process_group(0);
     }
+
+    let child = process
+        .spawn()
+        .map_err(|e| format!("failed to run command: {e}"))?;
+    let output = wait_for_command(child, timeout_secs)?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let status = output.status.code().unwrap_or(-1);
+    let mut text = format!("exit code: {status}\n");
+    if !stdout.is_empty() {
+        text.push_str(&format!("stdout:\n{stdout}"));
+    }
+    if !stderr.is_empty() {
+        text.push_str(&format!("stderr:\n{stderr}"));
+    }
+    Ok(text)
+}
+
+fn wait_for_command(mut child: Child, timeout_secs: u64) -> Result<std::process::Output, String> {
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| format!("failed waiting for command: {e}"))?
+        {
+            let output = child
+                .wait_with_output()
+                .map_err(|e| format!("failed collecting command output: {e}"))?;
+            debug_assert_eq!(output.status, status);
+            return Ok(output);
+        }
+        if Instant::now() >= deadline {
+            kill_command(&mut child);
+            return Err(format!("command timed out after {timeout_secs}s"));
+        }
+        thread::sleep(COMMAND_POLL_INTERVAL);
+    }
+}
+
+fn kill_command(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let process_group = -(child.id() as libc::pid_t);
+        // The process group was created with the child, so killing it also
+        // stops shell descendants that would otherwise outlive the timeout.
+        unsafe {
+            libc::kill(process_group, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(test)]
@@ -413,6 +445,26 @@ mod tests {
         let res = tool.execute(&json!({"command": "sleep 5", "timeout_secs": 1}));
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("timed out"));
+    }
+
+    #[test]
+    fn timed_out_command_does_not_continue_running() {
+        let tmp = TempDir::new().unwrap();
+        let marker = tmp.path().join("after-timeout");
+        let command = format!("sleep 2; printf done > '{}'", marker.display());
+        let tool = RunCommandTool::new(tmp.path().to_path_buf());
+
+        assert!(
+            tool.execute(&json!({"command": command, "timeout_secs": 1}))
+                .unwrap_err()
+                .contains("timed out")
+        );
+        std::thread::sleep(Duration::from_millis(1200));
+
+        assert!(
+            !marker.exists(),
+            "timed-out command continued after returning"
+        );
     }
 
     #[test]
