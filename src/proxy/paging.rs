@@ -18,6 +18,12 @@ pub fn visible_start(visible: usize, total: usize) -> usize { total.saturating_s
 /// True when there are more messages hidden above the visible window.
 pub fn has_more(visible: usize, total: usize) -> bool { visible < total }
 
+/// Collapse the visible window back to the configured headroom (`limit`),
+/// never exceeding `total` or expanding beyond the current `visible`.
+pub fn page_collapse(visible: usize, limit: usize, total: usize) -> usize {
+    visible.min(limit).min(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,5 +48,14 @@ mod tests {
         assert!(has_more(30, 100));
         assert!(!has_more(100, 100));
         assert!(!has_more(0, 0));
+    }
+
+    #[test]
+    fn page_collapse_clamps_to_limit_and_total() {
+        assert_eq!(page_collapse(100, 30, 100), 30);
+        assert_eq!(page_collapse(40, 30, 100), 30);
+        assert_eq!(page_collapse(60, 30, 40), 30);
+        assert_eq!(page_collapse(20, 30, 100), 20); // never expands
+        assert_eq!(page_collapse(0, 30, 100), 0);
     }
 }

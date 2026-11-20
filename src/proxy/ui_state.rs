@@ -1,5 +1,6 @@
-//! Persistence for small UI state values (currently just the Chat/Agent
-//! mode) across app restarts. egui-free so it is unit-testable without a UI.
+//! Persistence for small UI state values (currently the Chat/Agent mode and
+//! the show-tool-calls-in-conversation toggle) across app restarts. egui-free
+//! so it is unit-testable without a UI.
 //!
 //! Stored as a tiny JSON file next to the session store. Missing or invalid
 //! files fall back to defaults (the caller decides what the default is).
@@ -12,80 +13,117 @@ pub const UI_STATE_FILE: &str = "ui_state.json";
 /// Full path of the UI-state file inside `session_dir`.
 pub fn ui_state_path(session_dir: &Path) -> std::path::PathBuf { session_dir.join(UI_STATE_FILE) }
 
-/// Write the active mode ("chat" | "agent") to `path`.
-pub fn save_mode(path: &Path, mode: &str) -> std::io::Result<()> {
-    let state = serde_json::json!({"mode": mode});
-    std::fs::write(path, serde_json::to_vec(&state)?)
+/// Persisted UI state. `None` fields mean "not stored; use the default".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UiState {
+    /// Active mode ("chat" | "agent").
+    pub mode:            Option<String>,
+    /// Whether tool calls are rendered inside the conversation.
+    pub show_tool_calls: Option<bool>,
 }
 
-/// Read the persisted mode from `path`. Returns `None` when the file is
-/// missing, unreadable, or does not contain a string `mode` field.
-pub fn load_mode(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    value
-        .get("mode")
-        .and_then(|m| m.as_str())
-        .map(|s| s.to_string())
+/// Write `state` to `path`.
+pub fn save_ui_state(path: &Path, state: &UiState) -> std::io::Result<()> {
+    let mut obj = serde_json::Map::new();
+    if let Some(mode) = &state.mode {
+        obj.insert("mode".to_string(), serde_json::json!(mode));
+    }
+    if let Some(show) = state.show_tool_calls {
+        obj.insert("show_tool_calls".to_string(), serde_json::json!(show));
+    }
+    std::fs::write(path, serde_json::to_vec(&serde_json::Value::Object(obj))?)
+}
+
+/// Read the persisted state from `path`. Missing, unreadable, or invalid files
+/// yield the default (all `None`); individual fields may still be absent.
+pub fn load_ui_state(path: &Path) -> UiState {
+    let Ok(bytes) = std::fs::read(path) else {
+        return UiState::default();
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return UiState::default();
+    };
+    UiState {
+        mode:            value
+            .get("mode")
+            .and_then(|m| m.as_str())
+            .map(str::to_string),
+        show_tool_calls: value.get("show_tool_calls").and_then(|t| t.as_bool()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use {
-        super::{load_mode, save_mode},
+        super::{UiState, load_ui_state, save_ui_state, ui_state_path},
         std::path::Path,
     };
 
-    #[test]
-    fn save_then_load_round_trips_both_modes() {
-        let dir = std::env::temp_dir().join("lithe-ui-state-1");
+    fn temp_path(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lithe-ui-state-{tag}"));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("ui_state.json");
-        save_mode(&path, "agent").unwrap();
-        assert_eq!(load_mode(&path).as_deref(), Some("agent"));
-        save_mode(&path, "chat").unwrap();
-        assert_eq!(load_mode(&path).as_deref(), Some("chat"));
+        dir.join("ui_state.json")
+    }
+
+    #[test]
+    fn save_then_load_round_trips_all_fields() {
+        let path = temp_path("rt");
+        save_ui_state(
+            &path,
+            &UiState {
+                mode:            Some("agent".to_string()),
+                show_tool_calls: Some(true),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            load_ui_state(&path),
+            UiState {
+                mode:            Some("agent".to_string()),
+                show_tool_calls: Some(true),
+            }
+        );
     }
 
     #[test]
     fn missing_file_falls_back_to_default() {
-        let dir = std::env::temp_dir().join("lithe-ui-state-2");
-        let path = dir.join("ui_state.json");
-        assert_eq!(load_mode(&path), None);
+        let path = temp_path("missing");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(load_ui_state(&path), UiState::default());
     }
 
     #[test]
     fn corrupt_file_falls_back_to_default() {
-        let dir = std::env::temp_dir().join("lithe-ui-state-3");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("ui_state.json");
+        let path = temp_path("corrupt");
         std::fs::write(&path, "not json").unwrap();
-        assert_eq!(load_mode(&path), None);
+        assert_eq!(load_ui_state(&path), UiState::default());
     }
 
     #[test]
-    fn missing_mode_field_falls_back_to_default() {
-        let dir = std::env::temp_dir().join("lithe-ui-state-4");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("ui_state.json");
-        std::fs::write(&path, r#"{"other":1}"#).unwrap();
-        assert_eq!(load_mode(&path), None);
+    fn absent_fields_fall_back_to_none() {
+        let path = temp_path("absent");
+        std::fs::write(&path, r#"{"mode":"chat"}"#).unwrap();
+        assert_eq!(
+            load_ui_state(&path),
+            UiState {
+                mode:            Some("chat".to_string()),
+                show_tool_calls: None,
+            }
+        );
     }
 
     #[test]
-    fn non_string_mode_falls_back_to_default() {
-        let dir = std::env::temp_dir().join("lithe-ui-state-5");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("ui_state.json");
-        std::fs::write(&path, r#"{"mode":42}"#).unwrap();
-        assert_eq!(load_mode(&path), None);
+    fn wrong_typed_fields_fall_back_to_none() {
+        let path = temp_path("wrongtype");
+        std::fs::write(&path, r#"{"mode":42,"show_tool_calls":"yes"}"#).unwrap();
+        assert_eq!(load_ui_state(&path), UiState::default());
     }
 
     #[test]
     fn path_helper_resolves_inside_session_dir() {
         let session_dir = Path::new(".lithe_sessions");
         assert_eq!(
-            super::ui_state_path(session_dir),
+            ui_state_path(session_dir),
             session_dir.join("ui_state.json")
         );
     }

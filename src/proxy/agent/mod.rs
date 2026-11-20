@@ -12,7 +12,7 @@ pub mod workspace_tree;
 
 pub use {
     agent_loop::{AgentLoop, AgentRunError},
-    events::AgentEvent,
+    events::{AgentEvent, tool_call_step_value},
     file_tools::{ReadFileTool, WriteFileTool},
     form::{FieldKind, FormField, FormModel},
     mcp::{McpClient, McpTool, McpToolSpec},

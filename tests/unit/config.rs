@@ -243,6 +243,28 @@ fn validate_rejects_unknown_reasoning_efforts() {
 }
 
 #[test]
+fn show_tool_calls_in_conversation_defaults_and_parses() {
+    // Missing field defaults to false.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert!(!cfg.show_tool_calls_in_conversation);
+
+    // Explicit true is honored.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "show_tool_calls_in_conversation": true,
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert!(cfg.show_tool_calls_in_conversation);
+}
+
+#[test]
 fn validate_rejects_zero_workspace_refresh_interval() {
     let config = parse(
         r#"{

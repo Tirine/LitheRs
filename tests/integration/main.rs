@@ -435,6 +435,7 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         skill_overrides: HashMap::new(),
         allowed_run_commands: None,
         workspace_refresh_interval_secs: 30,
+        show_tool_calls_in_conversation: false,
         models,
         extra: HashMap::new(),
     }
@@ -1321,6 +1322,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         skill_overrides:                 HashMap::new(),
         allowed_run_commands:            None,
         workspace_refresh_interval_secs: 30,
+        show_tool_calls_in_conversation: false,
         models:                          vec![model(
             "m",
             &format!("http://127.0.0.1:{p1}/v1"),

@@ -140,6 +140,11 @@ pub struct Config {
     /// Default 30s.
     #[serde(default = "default_workspace_refresh_interval")]
     pub workspace_refresh_interval_secs: u64,
+    /// Whether `lithe-ui` renders tool calls inside the conversation rather
+    /// than only in the agent-events inspector. Default off; can be toggled
+    /// at runtime from the toolbar (the toggle is persisted across restarts).
+    #[serde(default = "default_show_tool_calls_in_conversation")]
+    pub show_tool_calls_in_conversation: bool,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                          Vec<ModelConfig>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
@@ -148,6 +153,8 @@ pub struct Config {
 }
 
 fn default_workspace_refresh_interval() -> u64 { 30 }
+
+fn default_show_tool_calls_in_conversation() -> bool { false }
 
 /// Per-skill overrides applied to agent-loop request bodies while the skill
 /// is active. Any field set here supersedes the loop's defaults for that

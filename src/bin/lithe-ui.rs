@@ -351,6 +351,13 @@ struct LitheApp {
     tool_test_result:       String,
     /// Last time the workspace tree/git status auto-refreshed.
     last_workspace_refresh: std::time::Instant,
+    /// Whether tool calls are rendered inside the conversation (persisted
+    /// across restarts; falls back to the config default).
+    show_tool_calls:        bool,
+    /// Tool calls started during an agent run but not yet finished, keyed by
+    /// call id -> (name, arguments), so a Finished event can pair with its
+    /// Started event to render a complete tool step.
+    pending_tool_calls:     std::collections::HashMap<String, (String, serde_json::Value)>,
 }
 
 /// Draft for the automation editor; built into an `Automation` on save.
@@ -430,13 +437,22 @@ impl LitheApp {
                 .or_insert_with(|| SkillOverrideDraft::from_override(spec));
         }
 
-        // Restore the persisted Chat/Agent mode (falls back to Chat).
-        let mode = match ui_state::load_mode(&ui_state::ui_state_path(std::path::Path::new(
-            SESSION_DIR,
-        ))) {
-            Some(m) if m == "agent" => Mode::Agent,
+        // Restore persisted UI state: Chat/Agent mode and the tool-call
+        // toggle (falls back to defaults for absent fields).
+        let ui_state =
+            ui_state::load_ui_state(&ui_state::ui_state_path(std::path::Path::new(SESSION_DIR)));
+        let mode = match ui_state.mode.as_deref() {
+            Some("agent") => Mode::Agent,
             _ => Mode::Chat,
         };
+        let default_show_tool_calls = boot
+            .state
+            .0
+            .config
+            .read()
+            .unwrap()
+            .show_tool_calls_in_conversation;
+        let show_tool_calls = ui_state.show_tool_calls.unwrap_or(default_show_tool_calls);
 
         let mut app = Self {
             state: boot.state.clone(),
@@ -504,6 +520,8 @@ impl LitheApp {
             tool_test_bools: HashMap::new(),
             tool_test_result: String::new(),
             last_workspace_refresh: std::time::Instant::now(),
+            show_tool_calls,
+            pending_tool_calls: HashMap::new(),
         };
 
         app.spawn_background_tickers();
@@ -1282,10 +1300,20 @@ impl LitheApp {
     /// Drain background channels (agent events, pending sends, automations)
     /// and refresh scheduler lists at most once per second.
     fn drain_background(&mut self) {
-        // Drain any pending agent events into the inspector log.
+        // Drain any pending agent events into the inspector log and, when the
+        // tool-call view is enabled, surface completed tool steps into the
+        // conversation. Events are collected first so processing does not
+        // hold a borrow of `self` while mutating it.
         if let Some(rx) = &mut self.agent_events_rx {
+            let mut events = Vec::new();
             while let Ok(ev) = rx.try_recv() {
+                events.push(ev);
+            }
+            for ev in &events {
                 tracing::debug!(event = ?ev, "agent event");
+                self.record_agent_tool_step(ev);
+            }
+            for ev in events {
                 self.agent_events.push_back(ev);
                 if self.agent_events.len() > MAX_EVENT_LOG_LEN {
                     self.agent_events.pop_front();
@@ -1335,6 +1363,44 @@ impl LitheApp {
                     lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
                 self.last_workspace_refresh = std::time::Instant::now();
             }
+        }
+    }
+
+    /// Surface a completed agent tool step into the trailing assistant message
+    /// when the tool-call-in-conversation view is enabled. Started events are
+    /// remembered only long enough to pair args with the matching Finished
+    /// event; the rendered step includes the call name, arguments, and result.
+    fn record_agent_tool_step(&mut self, ev: &AgentEvent) {
+        if !self.show_tool_calls {
+            return;
+        }
+        match ev {
+            AgentEvent::ToolCallStarted {
+                call_id,
+                name,
+                arguments,
+            } => {
+                self.pending_tool_calls
+                    .insert(call_id.clone(), (name.clone(), arguments.clone()));
+            },
+            AgentEvent::ToolCallFinished {
+                call_id,
+                name,
+                result,
+            } => {
+                let (_, arguments) = self
+                    .pending_tool_calls
+                    .remove(call_id)
+                    .unwrap_or_else(|| (name.clone(), serde_json::Value::Null));
+                let step =
+                    lithe_proxy::proxy::agent::tool_call_step_value(name, &arguments, result);
+                if let Some(last) = self.messages.last_mut()
+                    && last.role == "assistant"
+                {
+                    last.tool_calls.push(step);
+                }
+            },
+            _ => {},
         }
     }
 
@@ -2041,14 +2107,40 @@ impl LitheApp {
                     ui.selectable_value(&mut self.mode, Mode::Chat, "Chat");
                     ui.selectable_value(&mut self.mode, Mode::Agent, "Agent");
                 });
+            let ui_state_path = ui_state::ui_state_path(std::path::Path::new(SESSION_DIR));
             if self.mode != mode_before {
-                let path = ui_state::ui_state_path(std::path::Path::new(SESSION_DIR));
                 let mode_name = if self.mode == Mode::Agent {
                     "agent"
                 } else {
                     "chat"
                 };
-                log_io_error("save_mode", ui_state::save_mode(&path, mode_name));
+                let state = ui_state::UiState {
+                    mode:            Some(mode_name.to_string()),
+                    show_tool_calls: Some(self.show_tool_calls),
+                };
+                log_io_error(
+                    "save_ui_state",
+                    ui_state::save_ui_state(&ui_state_path, &state),
+                );
+            }
+            ui.separator();
+            if ui
+                .checkbox(&mut self.show_tool_calls, "Tool calls")
+                .changed()
+            {
+                let mode_name = if self.mode == Mode::Agent {
+                    "agent"
+                } else {
+                    "chat"
+                };
+                let state = ui_state::UiState {
+                    mode:            Some(mode_name.to_string()),
+                    show_tool_calls: Some(self.show_tool_calls),
+                };
+                log_io_error(
+                    "save_ui_state",
+                    ui_state::save_ui_state(&ui_state_path, &state),
+                );
             }
             if self.loading {
                 ui.separator();
@@ -2146,19 +2238,29 @@ impl LitheApp {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 if self.messages.len() > self.visible {
-                    if ui
-                        .button(format!(
-                            "See older… ({} more)",
-                            self.messages.len() - self.visible
-                        ))
-                        .clicked()
-                    {
-                        self.visible = lithe_proxy::proxy::paging::page_more(
-                            self.visible,
-                            self.show_more_increment,
-                            self.messages.len(),
-                        );
-                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(format!(
+                                "See older… ({} more)",
+                                self.messages.len() - self.visible
+                            ))
+                            .clicked()
+                        {
+                            self.visible = lithe_proxy::proxy::paging::page_more(
+                                self.visible,
+                                self.show_more_increment,
+                                self.messages.len(),
+                            );
+                        }
+                        if self.visible > self.visible_messages && ui.button("Hide older").clicked()
+                        {
+                            self.visible = lithe_proxy::proxy::paging::page_collapse(
+                                self.visible,
+                                self.visible_messages,
+                                self.messages.len(),
+                            );
+                        }
+                    });
                     ui.add_space(4.0);
                 }
                 let start =
@@ -2191,13 +2293,17 @@ impl LitheApp {
                                 ui.label(reasoning);
                             });
                         }
-                        if !msg.tool_calls.is_empty() {
+                        if self.show_tool_calls && !msg.tool_calls.is_empty() {
                             ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
                                 for call in &msg.tool_calls {
                                     let name = call["function"]["name"].as_str().unwrap_or("?");
                                     let arguments =
                                         call["function"]["arguments"].as_str().unwrap_or("");
                                     ui.monospace(format!("{name}({arguments})"));
+                                    if let Some(result) = call["result"].as_str() {
+                                        let snippet: String = result.chars().take(160).collect();
+                                        ui.weak(format!("→ {snippet}"));
+                                    }
                                 }
                             });
                         }
