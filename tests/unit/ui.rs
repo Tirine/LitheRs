@@ -549,7 +549,8 @@ fn harness_workspace_working_set_row_opens_editor_and_expands_tree() {
 
 #[test]
 fn harness_scratchpad_panel_renders() {
-    let (_dir, app) = test_app();
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.scratchpad = true;
     let mut harness = create_harness(app);
     harness.run();
     // The panel is uniquely identified by its "Feed to agent" checkbox (the

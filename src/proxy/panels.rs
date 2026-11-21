@@ -14,7 +14,8 @@ pub enum Panel {
     Scratchpad,
 }
 
-/// Which side panels are currently visible. All start visible.
+/// Which side panels are currently visible. Only the workspace starts open;
+/// the rest are opt-in from the toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PanelVisibility {
     pub sessions:    bool,
@@ -27,11 +28,11 @@ pub struct PanelVisibility {
 impl Default for PanelVisibility {
     fn default() -> Self {
         Self {
-            sessions:    true,
+            sessions:    false,
             workspace:   true,
-            skills:      true,
-            automations: true,
-            scratchpad:  true,
+            skills:      false,
+            automations: false,
+            scratchpad:  false,
         }
     }
 }
@@ -65,13 +66,13 @@ mod tests {
     use super::{Panel, PanelVisibility};
 
     #[test]
-    fn all_panels_start_visible() {
+    fn only_workspace_panel_starts_visible() {
         let v = PanelVisibility::default();
-        assert!(v.is_visible(Panel::Sessions));
         assert!(v.is_visible(Panel::Workspace));
-        assert!(v.is_visible(Panel::Skills));
-        assert!(v.is_visible(Panel::Automations));
-        assert!(v.is_visible(Panel::Scratchpad));
+        assert!(!v.is_visible(Panel::Sessions));
+        assert!(!v.is_visible(Panel::Skills));
+        assert!(!v.is_visible(Panel::Automations));
+        assert!(!v.is_visible(Panel::Scratchpad));
     }
 
     #[test]
@@ -83,7 +84,13 @@ mod tests {
             Panel::Automations,
             Panel::Scratchpad,
         ] {
-            let mut v = PanelVisibility::default();
+            let mut v = PanelVisibility {
+                sessions:    true,
+                workspace:   true,
+                skills:      true,
+                automations: true,
+                scratchpad:  true,
+            };
             v.toggle(panel);
             assert!(!v.is_visible(panel));
             v.toggle(panel);
@@ -93,7 +100,13 @@ mod tests {
 
     #[test]
     fn toggling_one_panel_does_not_affect_others() {
-        let mut v = PanelVisibility::default();
+        let mut v = PanelVisibility {
+            sessions:    true,
+            workspace:   true,
+            skills:      true,
+            automations: true,
+            scratchpad:  true,
+        };
         v.toggle(Panel::Workspace);
         assert!(!v.is_visible(Panel::Workspace));
         assert!(v.is_visible(Panel::Sessions));
