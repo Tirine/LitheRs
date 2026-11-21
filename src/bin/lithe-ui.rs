@@ -48,8 +48,11 @@ const MAX_GLOBAL_SEARCH_HITS: usize = 50;
 const MAX_EVENT_LOG_LEN: usize = 500;
 /// Vertical space reserved below the message list (input area + footer).
 const MESSAGE_LIST_BOTTOM_RESERVE: f32 = 70.0;
-/// Height of the file editor scroll area.
+/// Minimum height of the file editor scroll area.
 const FILE_EDITOR_HEIGHT: f32 = 160.0;
+/// Vertical space reserved below the open file editor for the input area
+/// (draft editor + action buttons + separators).
+const FILE_EDITOR_BOTTOM_RESERVE: f32 = 140.0;
 /// Max characters of a tool-result snippet shown inline in the conversation.
 const TOOL_RESULT_SNIPPET_LEN: usize = 160;
 /// Max characters of a tool result persisted into session history.
@@ -3619,14 +3622,23 @@ impl LitheApp {
                 just_jumped = true;
             }
 
+            // Fill the pane above the input area (the message list is hidden
+            // while a file is open, so this is most of the central panel).
+            let editor_max_height =
+                (ui.available_height() - FILE_EDITOR_BOTTOM_RESERVE).max(FILE_EDITOR_HEIGHT);
             let selection = egui::ScrollArea::vertical()
                 .id_salt("file_editor_scroll")
-                .max_height(FILE_EDITOR_HEIGHT)
+                .max_height(editor_max_height)
                 .show(ui, |ui| {
+                    // Size the editor to fill the scroll viewport so a file is
+                    // readable across the pane rather than a few lines.
+                    let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+                    let desired_rows =
+                        ((editor_max_height - 8.0) / row_height).floor().max(8.0) as usize;
                     let output = egui::TextEdit::multiline(&mut content)
                         .id(editor_id)
                         .code_editor()
-                        .desired_rows(8)
+                        .desired_rows(desired_rows)
                         .desired_width(f32::INFINITY)
                         .show(ui);
                     if just_jumped && let Some(cursor) = output.cursor_range {
@@ -4037,11 +4049,16 @@ impl LitheApp {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            self.conversation_search_bar(ui);
-            self.message_list(ui);
-            self.agent_run_control(ui);
-            self.running_tools_view(ui);
-            self.pending_sends_view(ui);
+            // A file open in the editor replaces the conversation pane so it
+            // gets the full central height above the input; the message list
+            // and run controls come back when it is closed.
+            if self.open_file.is_none() {
+                self.conversation_search_bar(ui);
+                self.message_list(ui);
+                self.agent_run_control(ui);
+                self.running_tools_view(ui);
+                self.pending_sends_view(ui);
+            }
             self.file_editor(ui);
             self.input_area(ui);
             self.send_later_form(ui);
