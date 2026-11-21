@@ -3203,11 +3203,21 @@ impl LitheApp {
         let mut open_requested: Option<FileReference> = None;
         let scroll_target = self.need_scroll_to.take();
         let search_active = !self.search_query.trim().is_empty() && !self.search_results.is_empty();
+        tracing::trace!(
+            available_width = ui.available_width(),
+            clip = ?ui.clip_rect(),
+            "message_list layout"
+        );
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
             .stick_to_bottom(true)
             .show(ui, |ui| {
+                tracing::trace!(
+                    scroll_available_width = ui.available_width(),
+                    scroll_clip = ?ui.clip_rect(),
+                    "message_list scroll content layout"
+                );
                 ui.horizontal(|ui| {
                     if self.visible > self.visible_messages && ui.button("Hide older").clicked() {
                         self.visible = lithe_proxy::proxy::paging::page_collapse(
@@ -3382,11 +3392,18 @@ impl LitheApp {
                                 for block in markdown::parse(&msg.content) {
                                     match block {
                                         markdown::Block::Paragraph(spans) => {
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(
-                                                    ui.available_width(),
-                                                    ui.available_height(),
-                                                ),
+                                            // Wrap at the full available width
+                                            // so the
+                                            // paragraph tracks the real pane
+                                            // width
+                                            // (side panels open/closed and
+                                            // resized)
+                                            // instead of the layout collapsing
+                                            // toward
+                                            // content. `with_layout` only
+                                            // claims the
+                                            // height the text actually uses.
+                                            ui.with_layout(
                                                 egui::Layout::left_to_right(egui::Align::Min)
                                                     .with_main_wrap(true),
                                                 |ui| {
