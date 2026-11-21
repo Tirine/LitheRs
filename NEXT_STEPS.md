@@ -1471,12 +1471,12 @@ the fix there.
 - [x] 61.2 — Make queued messages visible, cancelable, and discoverable while running
   - [x] 61.2.1 Show pending sends in an always-visible or clearly expanded UI area, with a cancel action for each queued message.
   - [x] 61.2.2 Show a concise queued-message hint while an agent run is active; confirm the queue survives the running turn and sends afterward.
-- [ ] 61.3 — Make the default `run_command` timeout configurable
-  - [ ] 61.3.1 Add a config setting for the default command timeout; preserve per-call `timeout_secs` override and document the precedence.
-  - [ ] 61.3.2 Clarify in the config view/docs that `upstream_timeout_secs` controls proxy-to-provider calls, while the command timeout controls agent shell tools.
-- [ ] 61.4 — Bound and scroll panel contents
-  - [ ] 61.4.1 Add vertical scrolling to all panel content that can exceed the available window height, including session search and config sections.
-  - [ ] 61.4.2 Support horizontal scrolling or wrapping for long config/session content; manually verify narrow and short windows.
+- [x] 61.3 — Make the default `run_command` timeout configurable
+  - [x] 61.3.1 Add a config setting for the default command timeout; preserve per-call `timeout_secs` override and document the precedence.
+  - [x] 61.3.2 Clarify in the config view/docs that `upstream_timeout_secs` controls proxy-to-provider calls, while the command timeout controls agent shell tools.
+- [x] 61.4 — Bound and scroll panel contents
+  - [x] 61.4.1 Add vertical scrolling to all panel content that can exceed the available window height, including session search and config sections.
+  - [x] 61.4.2 Support horizontal scrolling or wrapping for long config/session content; manually verify narrow and short windows.
 - [x] 61.5 — Fix duplicate egui widget IDs
   - [x] 61.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
   - [ ] 61.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears with multiple messages/tool sections.

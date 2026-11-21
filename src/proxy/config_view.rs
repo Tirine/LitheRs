@@ -16,8 +16,12 @@ pub fn config_snapshot_lines(config: &Config) -> Vec<String> {
         config.max_concurrent_requests
     ));
     lines.push(format!(
-        "upstream_timeout_secs: {}",
+        "upstream_timeout_secs: {} (proxy-to-provider)",
         config.upstream_timeout_secs
+    ));
+    lines.push(format!(
+        "run_command_timeout_secs: {} (agent shell tools)",
+        config.run_command_timeout_secs
     ));
     lines.push(format!(
         "upstream_cooldown_secs: {}",

@@ -1540,13 +1540,15 @@ impl LitheApp {
         // `Config` behind the state lock, so it
         // reflects the last applied reload.
         ui.collapsing("Config", |ui| {
-            let lines = {
-                let snapshot = self.state.0.config.read().unwrap();
-                lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
-            };
-            for line in lines {
-                ui.monospace(line);
-            }
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                let lines = {
+                    let snapshot = self.state.0.config.read().unwrap();
+                    lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
+                };
+                for line in lines {
+                    ui.monospace(line);
+                }
+            });
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button("Reload").clicked() {
@@ -2722,7 +2724,9 @@ impl eframe::App for LitheApp {
         self.drain_background();
 
         egui::Panel::top("toolbar").show(ui, |ui| {
-            self.toolbar(ui);
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                self.toolbar(ui);
+            });
         });
 
         egui::Panel::bottom("status_footer").show(ui, |ui| {
