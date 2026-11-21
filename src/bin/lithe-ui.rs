@@ -325,6 +325,15 @@ struct Message {
     tool_calls: Vec<serde_json::Value>,
 }
 
+/// A tool call that has started but not yet finished. `interrupted` is set
+/// when Stop aborts the run while the tool is still executing, so the row
+/// remains visible (marked stopped) instead of disappearing.
+struct PendingToolCall {
+    name:        String,
+    arguments:   serde_json::Value,
+    interrupted: bool,
+}
+
 impl From<SessionMessage> for Message {
     fn from(m: SessionMessage) -> Self {
         Self {
@@ -567,12 +576,12 @@ struct LitheApp {
     /// messages); streaming messages are always expanded regardless.
     expanded_thinking:             std::collections::HashSet<usize>,
     /// Tool calls started during an agent run but not yet finished, keyed by
-    /// call id -> (name, arguments), so a Finished event can pair with its
+    /// call id -> `PendingToolCall`, so a Finished event can pair with its
     /// Started event to render a complete tool step. Inline up to the budgeted
     /// capacity, spilling to the heap beyond it.
     pending_tool_calls: lithe_proxy::utils::map::HybridMap<
         String,
-        (String, serde_json::Value),
+        PendingToolCall,
         { lithe_proxy::utils::budgets::ui::PENDING_TOOL_CALLS },
     >,
     /// Preview of a manual compaction: (plan, window_size_turns).
@@ -1249,7 +1258,8 @@ impl LitheApp {
         };
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.agent_events.clear();
-        self.pending_tool_calls.clear();
+        // Keep pending (and interrupted) tool rows from the previous leg; a
+        // fresh call in this continuation adds its own row.
         let cancel = tokio_util::sync::CancellationToken::new();
         self.active_cancel = Some(cancel.clone());
         self.agent_events_rx = Some(rx);
@@ -1536,7 +1546,21 @@ impl LitheApp {
             abort.abort();
         }
         self.run_stopped = true;
-        self.pending_tool_calls.clear();
+        // Keep started-but-unfinished tool calls visible, marked interrupted,
+        // so the user sees what Stop cut off instead of it silently
+        // disappearing. Late Finished events are dropped by
+        // `record_agent_tool_step` while `run_stopped` is set, so these
+        // rows stay interrupted.
+        let ids: Vec<String> = self
+            .pending_tool_calls
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            if let Some(call) = self.pending_tool_calls.get_mut(&id) {
+                call.interrupted = true;
+            }
+        }
         self.loading = false;
         self.drain_queue();
     }
@@ -2018,19 +2042,16 @@ impl LitheApp {
         }
     }
 
-    /// Surface a completed agent tool step into the trailing assistant message
-    /// when the tool-call-in-conversation view is enabled. Started events are
-    /// remembered only long enough to pair args with the matching Finished
-    /// event; the rendered step includes the call name, arguments, and result.
+    /// Track started/tool tool calls so the live "Running tools" status row is
+    /// always accurate, and surface a completed agent tool step into the
+    /// trailing assistant message when the tool-call-in-conversation view is
+    /// enabled. The pending map is maintained regardless of the conversation
+    /// toggle; only the completed-step append is gated by it.
     fn record_agent_tool_step(&mut self, ev: &AgentEvent) {
-        if !self.show_tool_calls {
-            return;
-        }
-        // An aborted run may still emit a late ToolCallFinished after Stop;
-        // drop it (and any stale pending state) so it can't land in the next
-        // turn's assistant message (61.6.3).
+        // An aborted run may still emit late events after Stop; drop them so
+        // they can't land in the next turn's assistant message (61.6.3) or
+        // un-interrupt an already-stopped row.
         if self.run_stopped {
-            self.pending_tool_calls.clear();
             return;
         }
         match ev {
@@ -2039,24 +2060,35 @@ impl LitheApp {
                 name,
                 arguments,
             } => {
-                self.pending_tool_calls
-                    .insert(call_id.clone(), (name.clone(), arguments.clone()));
+                self.pending_tool_calls.insert(
+                    call_id.clone(),
+                    PendingToolCall {
+                        name:        name.clone(),
+                        arguments:   arguments.clone(),
+                        interrupted: false,
+                    },
+                );
             },
             AgentEvent::ToolCallFinished {
                 call_id,
                 name,
                 result,
             } => {
-                let (_, arguments) = self
-                    .pending_tool_calls
-                    .remove(call_id)
-                    .unwrap_or_else(|| (name.clone(), serde_json::Value::Null));
-                let step = build_tool_step(call_id, name, &arguments, result);
-                if let Some(last) = self.messages.last_mut()
-                    && last.role == "assistant"
-                {
-                    last.tool_calls.push(step);
-                    self.mark_messages_changed();
+                let call = self.pending_tool_calls.remove(call_id).unwrap_or_else(|| {
+                    PendingToolCall {
+                        name:        name.clone(),
+                        arguments:   serde_json::Value::Null,
+                        interrupted: false,
+                    }
+                });
+                if self.show_tool_calls {
+                    let step = build_tool_step(call_id, &call.name, &call.arguments, result);
+                    if let Some(last) = self.messages.last_mut()
+                        && last.role == "assistant"
+                    {
+                        last.tool_calls.push(step);
+                        self.mark_messages_changed();
+                    }
                 }
             },
             _ => {},
@@ -3213,19 +3245,6 @@ impl LitheApp {
                         });
                     });
                 }
-                if self.show_tool_calls && !self.pending_tool_calls.is_empty() {
-                    ui.add_space(4.0);
-                    ui.group(|ui| {
-                        ui.label("Running tools");
-                        for (_call_id, (name, arguments)) in self.pending_tool_calls.iter() {
-                            let (badge, color) = tool_badge(name);
-                            ui.horizontal(|ui| {
-                                ui.colored_label(color, badge);
-                                ui.monospace(format!("{name}({arguments})"));
-                            });
-                        }
-                    });
-                }
                 ui.add_space(4.0);
                 let start =
                     lithe_proxy::proxy::paging::visible_start(self.visible, self.messages.len());
@@ -3457,6 +3476,34 @@ impl LitheApp {
                 None => {},
             }
         }
+    }
+
+    /// Live "Running tools" status row, shown outside the scrolling message
+    /// list so it is always visible while a tool executes. Rows survive Stop
+    /// and are marked interrupted so the user sees what was cut off (61.6).
+    fn running_tools_view(&mut self, ui: &mut egui::Ui) {
+        if self.pending_tool_calls.is_empty() {
+            return;
+        }
+        ui.add_space(4.0);
+        ui.group(|ui| {
+            let (title, title_color) = if self.run_stopped {
+                ("Stopped tools", egui::Color32::LIGHT_RED)
+            } else {
+                ("Running tools", egui::Color32::LIGHT_BLUE)
+            };
+            ui.colored_label(title_color, title);
+            for (_call_id, call) in self.pending_tool_calls.iter() {
+                let (badge, badge_color) = tool_badge(&call.name);
+                ui.horizontal(|ui| {
+                    ui.colored_label(badge_color, badge);
+                    ui.monospace(format!("{}({})", call.name, call.arguments));
+                    if call.interrupted {
+                        ui.weak("(stopped)");
+                    }
+                });
+            }
+        });
     }
 
     fn pending_sends_view(&mut self, ui: &mut egui::Ui) {
@@ -3993,6 +4040,7 @@ impl LitheApp {
             self.conversation_search_bar(ui);
             self.message_list(ui);
             self.agent_run_control(ui);
+            self.running_tools_view(ui);
             self.pending_sends_view(ui);
             self.file_editor(ui);
             self.input_area(ui);

@@ -534,9 +534,16 @@ fn smoke_stop_terminates_blocking_tool_and_suppresses_late_step() {
 
     let app = harness.into_state();
     assert!(app.run_stopped, "expected the run to be marked stopped");
+    // The started-but-unfinished tool row must survive Stop, marked interrupted,
+    // so the user sees what was cut off (61.6).
+    assert_eq!(
+        app.pending_tool_calls.iter().count(),
+        1,
+        "expected the pending tool row to remain after Stop"
+    );
     assert!(
-        app.pending_tool_calls.is_empty(),
-        "expected pending tool rows to be cleared on Stop"
+        app.pending_tool_calls.iter().all(|(_, c)| c.interrupted),
+        "expected the remaining row to be marked interrupted"
     );
     let last = app.messages.last().expect("assistant placeholder");
     assert_eq!(last.role, "assistant");

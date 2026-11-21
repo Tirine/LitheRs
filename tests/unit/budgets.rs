@@ -61,8 +61,10 @@ fn resident_stack_footprint_fits_guardrail() {
     let limiter_bytes = std::mem::size_of::<Limiter>();
     let ui_queue_bytes = std::mem::size_of::<HybridDeque<String, { budgets::ui::PENDING_QUEUE }>>();
     let ui_search_bytes = std::mem::size_of::<HybridVec<usize, { budgets::ui::SEARCH_RESULTS }>>();
+    // Mirrors the UI's `PendingToolCall` (name, arguments, interrupted) so the
+    // resident-footprint guardrail tracks the real value type.
     let ui_tool_calls_bytes = std::mem::size_of::<
-        HybridMap<String, (String, serde_json::Value), { budgets::ui::PENDING_TOOL_CALLS }>,
+        HybridMap<String, (String, serde_json::Value, bool), { budgets::ui::PENDING_TOOL_CALLS }>,
     >();
 
     const LIMIT: usize = 32 * 1024;
