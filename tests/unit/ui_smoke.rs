@@ -662,6 +662,110 @@ fn smoke_toolbar_stop_reachable_at_narrow_width() {
 }
 
 #[test]
+fn smoke_message_wraps_at_available_width_and_does_not_clip() {
+    // Regression (2026-11-21 user report): message text wrapped at a width
+    // narrower than the visible area and the wrap did not track side-panel
+    // width. The message group collapsed to its content width; it now fills the
+    // pane (`set_min_width(available_width())`), so long tokens wrap at the
+    // true available width and no row extends past its clip rect.
+    let mut runs = Vec::new();
+    for (panels_closed, width) in [(false, 900.0), (true, 900.0), (false, 1200.0)] {
+        let (dir, mut app) = test_app();
+        for content in [
+            "a".repeat(200),
+            format!("inline `{}` end", "b".repeat(120)),
+            format!("```rust\n{}\n```", "c".repeat(120)),
+        ] {
+            app.messages.push(super::Message {
+                role: "assistant".to_string(),
+                content,
+                reasoning: None,
+                tool_calls: Vec::new(),
+            });
+        }
+        app.visible = app.messages.len();
+        if panels_closed {
+            app.panel_visibility.workspace = false;
+            app.panel_visibility.sessions = false;
+            app.panel_visibility.skills = false;
+            app.panel_visibility.automations = false;
+            app.panel_visibility.scratchpad = false;
+        }
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(eframe::egui::vec2(width, 700.0))
+            .with_context_setup(|ctx| {
+                super::install_fonts(ctx, &[]);
+                ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+            })
+            .allow_missing_glyphs()
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+        harness.run_steps(8);
+        let shapes = harness.output().shapes.clone();
+        runs.push((dir, shapes));
+    }
+
+    let default_shapes = &runs[0].1;
+    let closed_shapes = &runs[1].1;
+    let wide_shapes = &runs[2].1;
+
+    let mut default_galley_w = f32::MIN;
+    let mut closed_galley_w = f32::MIN;
+    let mut wide_galley_w = f32::MIN;
+    for (shapes, probe) in [
+        (default_shapes.as_slice(), 0),
+        (closed_shapes.as_slice(), 1),
+        (wide_shapes.as_slice(), 2),
+    ] {
+        for s in shapes {
+            if let eframe::egui::epaint::Shape::Text(t) = &s.shape {
+                let n = t.galley.text().chars().count();
+                if n < 100 {
+                    continue;
+                }
+                let max_row_right = t
+                    .galley
+                    .rows
+                    .iter()
+                    .map(|r| r.rect().max.x)
+                    .fold(f32::MIN, f32::max);
+                let rightmost = t.pos.x + max_row_right;
+                assert!(
+                    rightmost <= s.clip_rect.max.x + 0.5,
+                    "text row extends past clip right edge: rightmost={rightmost} clip={:?}",
+                    s.clip_rect
+                );
+                if t.galley.text().starts_with('a') {
+                    // Galley-local width is the wrap width; it must be near the
+                    // pane width (not collapsed to content) and must grow when
+                    // side panels are closed (the wrap tracks pane width).
+                    match probe {
+                        0 => default_galley_w = max_row_right,
+                        1 => closed_galley_w = max_row_right,
+                        _ => wide_galley_w = max_row_right,
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        default_galley_w > 500.0,
+        "paragraph should wrap near the pane width, got {default_galley_w}"
+    );
+    assert!(
+        closed_galley_w > default_galley_w + 200.0,
+        "wrap should track available width: default={default_galley_w} closed={closed_galley_w}"
+    );
+    // A wider window must widen the wrap even with the same side panels open
+    // (proxy for the user's panel-resize report).
+    assert!(
+        wide_galley_w > default_galley_w + 200.0,
+        "wrap should track window width: default={default_galley_w} wide={wide_galley_w}"
+    );
+}
+
+#[test]
 fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
     // Regression (2026-11-21 user report): typing past ~2-3 lines in the chat
     // input was invisible — the fixed-height multiline TextEdit clips overflow

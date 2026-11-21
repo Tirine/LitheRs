@@ -3204,6 +3204,7 @@ impl LitheApp {
         let scroll_target = self.need_scroll_to.take();
         let search_active = !self.search_query.trim().is_empty() && !self.search_results.is_empty();
         egui::ScrollArea::vertical()
+            .auto_shrink([false, true])
             .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -3292,6 +3293,11 @@ impl LitheApp {
                         .unwrap_or(false);
                     let group_resp = ui.push_id(index, |ui| {
                         ui.group(|ui| {
+                            // Fill the pane so wrapped text tracks the real
+                            // available width (side panels open/closed and
+                            // resized) instead of the group collapsing to its
+                            // content width and wrapping early.
+                            ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.strong(&msg.role);
                                 if ui.small_button("Copy").clicked() {
@@ -3376,25 +3382,33 @@ impl LitheApp {
                                 for block in markdown::parse(&msg.content) {
                                     match block {
                                         markdown::Block::Paragraph(spans) => {
-                                            ui.horizontal_wrapped(|ui| {
-                                                for span in spans {
-                                                    match span {
-                                                        markdown::Span::Text(t) => {
-                                                            self.render_text_with_references(
-                                                                ui,
-                                                                &t,
-                                                                &mut open_requested,
-                                                            );
-                                                        },
-                                                        markdown::Span::InlineCode(c) => {
-                                                            ui.code(c);
-                                                        },
-                                                        markdown::Span::Bold(b) => {
-                                                            ui.strong(b);
-                                                        },
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(
+                                                    ui.available_width(),
+                                                    ui.available_height(),
+                                                ),
+                                                egui::Layout::left_to_right(egui::Align::Min)
+                                                    .with_main_wrap(true),
+                                                |ui| {
+                                                    for span in spans {
+                                                        match span {
+                                                            markdown::Span::Text(t) => {
+                                                                self.render_text_with_references(
+                                                                    ui,
+                                                                    &t,
+                                                                    &mut open_requested,
+                                                                );
+                                                            },
+                                                            markdown::Span::InlineCode(c) => {
+                                                                ui.code(c);
+                                                            },
+                                                            markdown::Span::Bold(b) => {
+                                                                ui.strong(b);
+                                                            },
+                                                        }
                                                     }
-                                                }
-                                            });
+                                                },
+                                            );
                                         },
                                         markdown::Block::CodeBlock { lang, code } => {
                                             ui.add_space(4.0);
