@@ -6,8 +6,8 @@ You are the Zed coding agent in the worktree at `/home/tirine/Workspaces/LitheRs
 
 - U1–U3: Scaffold, `HybridDeque`, `HybridVec`, `RingBuffer` implemented and verified.
 - U4: `src/limiter.rs` ported to `HybridDeque` and `HybridVec`.
-- U5: `HybridMap`/`FixedMap` implemented with inline `[MaybeUninit<(K, V)>; N]` storage and heap spill to `HashMap`, tested with 2000-step randomized differential tests vs `HashMap` and verified under Miri.
-- Verification: All four gates pass (`fmt`, `clippy`, `test`, `build --release`). Miri clean.
+- U5: `HybridMap`/`FixedMap` implemented; ported UI `pending_tool_calls` to `HybridMap`.
+- Verification: All four gates pass (`fmt`, `clippy`, `test`, `build --release`). Miri clean for map and UI pairing.
 
 ## U-series plan (status: U5 completed)
 

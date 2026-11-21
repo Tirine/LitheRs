@@ -113,3 +113,56 @@ fn hybrid_map_randomized_differential_vs_std_map() {
         assert_eq!(hm.len(), sm.len(), "len mismatch at step {step}");
     }
 }
+
+#[test]
+fn hybrid_map_pending_tool_call_pairing_matches_std_map() {
+    // Mirrors the UI's `record_agent_tool_step` pairing: a Started event
+    // inserts (name, arguments) by call id; a Finished event removes it and
+    // falls back to (name, Null) when the call was never recorded; a fresh
+    // agent run clears the map.
+    const N: usize = 4;
+    let mut hm: HybridMap<String, (String, serde_json::Value), N> = HybridMap::new();
+    let mut sm: StdMap<String, (String, serde_json::Value)> = StdMap::new();
+
+    let mut agent_run = 0;
+    for step in 0..200 {
+        // Every 50 steps, start a fresh agent run (clear both maps).
+        if step % 50 == 0 {
+            hm.clear();
+            sm.clear();
+            agent_run += 1;
+            assert_eq!(hm.len(), sm.len(), "clear mismatch at step {step}");
+        }
+        let call_id = format!("call_{agent_run}_{}", step % 17);
+        match step % 3 {
+            0 => {
+                // ToolCallStarted: insert (name, args).
+                let name = format!("tool_{}", step % 5);
+                let args = serde_json::json!({ "arg": step });
+                assert_eq!(
+                    hm.insert(call_id.clone(), (name.clone(), args.clone())),
+                    sm.insert(call_id.clone(), (name.clone(), args.clone())),
+                    "insert mismatch at step {step}"
+                );
+            },
+            1 => {
+                // ToolCallFinished: remove; fall back to (name, Null) if
+                // absent.
+                let name = format!("tool_{}", step % 5);
+                let fallback = (name.clone(), serde_json::Value::Null);
+                let h = hm.remove(&call_id).unwrap_or(fallback.clone());
+                let s = sm.remove(&call_id).unwrap_or(fallback);
+                assert_eq!(h.0, s.0, "name mismatch at step {step}");
+                assert_eq!(h.1, s.1, "args mismatch at step {step}");
+            },
+            _ => {
+                assert_eq!(
+                    hm.get(&call_id),
+                    sm.get(&call_id),
+                    "get mismatch at step {step}"
+                );
+            },
+        }
+        assert_eq!(hm.len(), sm.len(), "len mismatch at step {step}");
+    }
+}

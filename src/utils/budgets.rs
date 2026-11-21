@@ -20,6 +20,8 @@ pub mod ui {
     pub const PENDING_QUEUE: usize = 16;
     /// Message-index search results.
     pub const SEARCH_RESULTS: usize = 64;
+    /// In-flight agent tool calls (started, not yet finished) keyed by call id.
+    pub const PENDING_TOOL_CALLS: usize = 16;
 }
 
 #[cfg(test)]

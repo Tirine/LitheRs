@@ -35,8 +35,11 @@ fn worst_case_stack_footprint_fits_guardrail() {
     let sse_tail_bytes = budgets::proxy::SSE_REASSEMBLY_TAIL;
     let ui_queue_bytes = std::mem::size_of::<String>() * budgets::ui::PENDING_QUEUE;
     let ui_search_bytes = std::mem::size_of::<usize>() * budgets::ui::SEARCH_RESULTS;
+    let ui_tool_calls_bytes = std::mem::size_of::<(String, (String, serde_json::Value))>()
+        * budgets::ui::PENDING_TOOL_CALLS;
 
-    let total = windows_bytes + sse_tail_bytes + ui_queue_bytes + ui_search_bytes;
+    let total =
+        windows_bytes + sse_tail_bytes + ui_queue_bytes + ui_search_bytes + ui_tool_calls_bytes;
     // 16 KiB documented per-call stack budget.
     assert!(
         total <= 16 * 1024,

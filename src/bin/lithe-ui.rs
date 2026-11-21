@@ -557,8 +557,13 @@ struct LitheApp {
     expanded_thinking:             std::collections::HashSet<usize>,
     /// Tool calls started during an agent run but not yet finished, keyed by
     /// call id -> (name, arguments), so a Finished event can pair with its
-    /// Started event to render a complete tool step.
-    pending_tool_calls:            std::collections::HashMap<String, (String, serde_json::Value)>,
+    /// Started event to render a complete tool step. Inline up to the budgeted
+    /// capacity, spilling to the heap beyond it.
+    pending_tool_calls: lithe_proxy::utils::map::HybridMap<
+        String,
+        (String, serde_json::Value),
+        { lithe_proxy::utils::budgets::ui::PENDING_TOOL_CALLS },
+    >,
     /// Preview of a manual compaction: (plan, window_size_turns).
     summarize_preview:             Option<(lithe_proxy::proxy::compaction::BufferPreview, usize)>,
     /// Receiver for the result of an in-flight manual summarize (65.3).
@@ -768,7 +773,7 @@ impl LitheApp {
             auto_fold_reasoning,
             reasoning_effort,
             expanded_thinking: HashSet::new(),
-            pending_tool_calls: HashMap::new(),
+            pending_tool_calls: lithe_proxy::utils::map::HybridMap::new(),
             summarize_preview: None,
             summarize_rx: None,
             summarize_status: String::new(),

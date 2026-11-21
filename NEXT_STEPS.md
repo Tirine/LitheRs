@@ -1951,8 +1951,8 @@ Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
       needs `HybridMap`, U5).
 - [x] U5 — `HybridMap`/`FixedMap` (dual-backed, inline + heap spill) with
       randomized differential tests vs `std::collections::HashMap` (2000 ops)
-      and Miri-clean verification. The `pending_tool_calls` UI port is still
-      deferred (owned by the other agent).
+      and Miri-clean verification. Ported `lithe-ui.rs` `pending_tool_calls`
+      to `HybridMap` and verified pairing logic with regression test.
 - [ ] U6+ — `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList`
       only when profiling justifies.
 
