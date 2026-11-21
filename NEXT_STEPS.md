@@ -1621,6 +1621,34 @@ editor and Send stay within the window.
 Gate (2026-11-21): fmt clean, clippy `-D warnings` clean, `cargo test
 --all-targets` 401 lib + 59 UI bin + 69 integration pass.
 
+### Resolved — side panels budgeted, central pane keeps width (2026-11-21)
+
+User report: horizontal clipping persists — content clips when the window is
+not maximized, and clips even maximized when any side panel is open; the
+alayout" seemed to ignore side panels and want full-screen width.
+
+Root cause: side-panel widths were additive and uncapped relative to the
+window. Four left panels (each up to 300px) consumed ~861px of a 900px window,
+crushing the central pane to ~31px. Central-pane controls (search, input,
+buttons) have intrinsic minimum widths larger than that, so they overflowed
+past the window edge and clipped — which is why it looked like a fixed
+full-screen minimum width that ignored panels.
+
+Fix (`src/bin/lithe-ui.rs`): `ui_body` now budgets the side panels before
+laying them out. Left panels share the width left over after a reserved
+`MIN_CENTRAL_WIDTH` (460px) and any right-side timeline panel, capped per
+panel at `SIDE_PANEL_MAX_WIDTH` (300px); each panel gets that as its
+`max_size` (and a `default_size` clamped to 220px). The central pane therefore
+always keeps ≥ 460px, so its controls fit and wrap instead of clipping — at
+any window size and with any number of panels open.
+
+Regression: `smoke_central_area_keeps_minimum_width_with_all_panels_open` opens
+all four left panels at 900×700 and asserts the chat input keeps a usable
+width, stays inside the window, and Send stays reachable.
+
+Gate at commit `536f412` (2026-11-21): fmt clean, clippy `-D warnings` clean,
+`cargo test --all-targets` 401 lib + 60 UI bin + 69 integration pass.
+
 - [ ] 61.8 — Manual verification
   - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
 
