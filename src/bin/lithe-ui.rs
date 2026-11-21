@@ -3924,4 +3924,5 @@ impl eframe::App for LitheApp {
 #[cfg(test)]
 mod tests {
     include!("../../tests/unit/ui.rs");
+    include!("../../tests/unit/ui_smoke.rs");
 }

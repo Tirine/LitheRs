@@ -1158,7 +1158,7 @@ Phase 48 covers these tools too.
   - [x] 46.4.2 Integration tests: read-modify-write + list/search/run round-trips
 - [x] 46.5 — Verification
   - [x] 46.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
-  - [ ] 46.5.2 Manual smoke: agent uses the new tools in `lithe-ui`
+  - [ ] 46.5.2 Manual smoke: agent uses the new tools in `lithe-ui` (mechanism automated via `smoke_agent_run_roundtrip_produces_tool_step`; run_command/git/MCP/skills still manual)
 - [x] 46.6 — Security follow-up: `run_command` scoping
   - [x] 46.6.1 Chose config allowlist over implicit "safe commands": `allowed_run_commands` (None = unrestricted/trusted agent; some prefixes = first-token match; empty = deny all); documented in config.example.json
   - [x] 46.6.2 Unit tests for allowlist enforcement (permit, deny, empty list, first-token match)
@@ -1389,7 +1389,7 @@ reopening a window should show only the last X messages (config-driven).
   - [x] 56.4.2 Verify the reset path covers reopened sessions/windows and the collapse case.
 - [ ] 56.5 — Verification
   - [x] 56.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`.
-  - [ ] 56.5.2 Manual smoke: agent run shows tool steps in chat when enabled and hides when disabled; "See older…" expands and collapses; reopening a session shows only last X messages.
+  - [x] 56.5.2 Automated (61.7.4): agent run shows tool steps in chat when enabled and hides when disabled ("Tool calls" toggle); "See older…" expands and collapses. Reopening a session showing only last X messages stays manual.
 
 ## Phase 57 — Code review follow-ups (2026-11-19)
 
@@ -1488,8 +1488,38 @@ the fix there.
   - [x] 61.7.1 Add `egui_kittest` 0.37 as a dev-dependency (matches `eframe`/`egui` 0.37); enable `wgpu` + `snapshot` features for headless snapshots (software Vulkan `lvp` is available).
   - [x] 61.7.2 Extract the body of `LitheApp::update` into `fn ui(&mut self, ctx: &egui::Context)` so a `Harness::builder().build_state(...)` can drive the real UI code; `update` becomes a thin wrapper.
   - [x] 61.7.3 Make the UI storage paths injectable (`HISTORY_FILE` / `SESSION_DIR` currently consts) so tests run against a temp dir instead of the user's real session files; keep the proxy config separate (Phase 62 note).
-  - [ ] 61.7.4 Starter tests on top of the existing harness (in `tests/unit/ui.rs`: `test_app` bootstraps a minimal config on `127.0.0.1:0` with temp storage, and `create_harness` drives the real `ui_body`): idle render and toolbar-heading query exist; still needed: type+send, queue visibility/cancel, "Hide older" paging, panel scroll, widget-ID no-warning sanity.
+  - [x] 61.7.4 Automated smoke tests (`tests/unit/ui_smoke.rs`, included into the UI binary and driven by the `egui_kittest` harness against a local mock upstream): chat send/stream, agent run with a tool-call roundtrip, "See older…"/"Hide older" paging, and the "Tool calls" toggle. Run with `cargo test --bin lithe-ui smoke_`. Not yet automated (see 61.7.5 / 61.8.1): queue visibility/cancel, panel scroll, widget-ID no-warning sanity, snapshots.
   - [ ] 61.7.5 Generate baseline snapshots (`tests/snapshots/*.png`) and verify a human/agent can inspect them; use them to close 61.5.2 and 61.6.1 visually.
+
+### Completed — 61.7.4 automated smoke tests (2026-11-21)
+
+`tests/unit/ui_smoke.rs` adds four `egui_kittest` tests that drive the real
+`ui_body` while the in-process proxy talks to a local mock upstream on
+`127.0.0.1` — no external network or API keys:
+
+- `smoke_chat_send_streams_reply` — chat mode sends and streams a reply.
+- `smoke_agent_run_roundtrip_produces_tool_step` — agent mode runs a
+  `read_file` tool call then the final answer; asserts the conversation tool
+  step carries real file content, the timeline records `ToolCallStarted` /
+  `ToolCallFinished` / `AgentFinished`, and the preserved history is populated.
+- `smoke_hide_older_paging_toggles` — seeds 40 messages, verifies
+  "See older…" expands and "Hide older" collapses back to the 30-message window.
+- `smoke_tool_calls_toggle_gates_visibility` — toggles the "Tool calls"
+  checkbox and verifies `show_tool_calls` and the "Tools (1)" section.
+
+Gate at commit: fmt clean, clippy `-D warnings` clean, `cargo test --all-targets`
+= 333 lib + 49 UI bin + 69 integration, release build.
+
+Coverage:
+
+- Closed: 56.5.2 (tool steps shown/hidden + paging).
+- Mechanism automated, broader manual smoke still open: 46.5.2 (only `read_file`
+  exercised, not run_command/git/MCP/skills), 58.4.2 (tool-step rendering yes;
+  mid-tool abort no), 61.6.1 (lifecycle events + result update yes; pending-row
+  intermediate state and cancellation no).
+- Still manual: 45.5.2, 59.3.2, 61.5.2 (visual repro), 61.6.2, 61.6.3,
+  61.7.5, 61.8.1.
+
 - [ ] 61.8 — Manual verification
   - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
 
