@@ -1649,6 +1649,35 @@ width, stays inside the window, and Send stays reachable.
 Gate at commit `536f412` (2026-11-21): fmt clean, clippy `-D warnings` clean,
 `cargo test --all-targets` 401 lib + 60 UI bin + 69 integration pass.
 
+### Resolved — message text wraps at the true pane width and tracks panels (2026-11-21)
+
+User report: long message text wraps at a width smaller than the visible area
+("wraps only M where N > M"), clips mid-glyph at the right edge, and the wrap
+does not move when the side-panel width changes.
+
+Root cause: the per-message `ui.group` and its wrapped-paragraph layout collapsed
+to content width instead of filling the pane, so the wrap width was pinned
+narrower than the available width. The message-list `ScrollArea` also defaulted
+to `auto_shrink([true, true])`, letting its inner content width shrink to
+content rather than track the viewport.
+
+Fix (`src/bin/lithe-ui.rs`): the message-list `ScrollArea` now uses
+`.auto_shrink([false, true])`; each message group calls
+`ui.set_min_width(ui.available_width())` so it spans the pane; and markdown
+paragraphs allocate the full available width via `allocate_ui_with_layout` so the
+wrap width equals the real pane width each frame. Measured wrap widths at 900×700
+now track layout: ~596px default (workspace open), ~854px panels-closed, ~900px
+at 1200px window — previously the wrap did not respond to width changes.
+
+Regression: `smoke_message_wraps_at_available_width_and_does_not_clip` renders
+long-token paragraph / inline-code / code-block messages at 900×700 (default and
+panels-closed) and 1200×700, asserts no text row extends past its clip rect, that
+the paragraph wraps near the pane width, and that closing panels or widening the
+window widens the wrap.
+
+Gate at commit (2026-11-21): fmt clean, clippy `-D warnings` clean, `cargo test
+--all-targets` 401 lib + 61 UI bin + 69 integration pass.
+
 - [ ] 61.8 — Manual verification
   - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
 
