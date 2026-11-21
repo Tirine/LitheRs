@@ -546,6 +546,88 @@ fn harness_workspace_working_set_row_opens_editor_and_expands_tree() {
 }
 
 #[test]
+fn harness_scratchpad_panel_renders() {
+    let (_dir, app) = test_app();
+    let mut harness = create_harness(app);
+    harness.run();
+    // The panel is uniquely identified by its "Feed to agent" checkbox (the
+    // panel heading and toolbar toggle share the "Scratchpad" label).
+    assert!(
+        harness.query_by_label("Feed to agent").is_some(),
+        "expected the Scratchpad panel to render"
+    );
+}
+
+#[test]
+fn agent_request_messages_includes_scratchpad_system_context() {
+    let (_dir, mut app) = test_app();
+    app.include_scratchpad_in_context = true;
+    app.scratchpad = "Remember: keep commits small".to_string();
+    app.messages.push(super::Message {
+        role:       "user".to_string(),
+        content:    "first".to_string(),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "reply".to_string(),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    let msgs = app.agent_request_messages("hi");
+    assert_eq!(msgs[0]["role"], "system");
+    assert_eq!(msgs[0]["content"], "Remember: keep commits small");
+    assert_eq!(msgs[1]["role"], "user");
+    assert_eq!(msgs[1]["content"], "first");
+    assert_eq!(msgs[2]["role"], "user");
+    assert_eq!(msgs[2]["content"], "hi");
+}
+
+#[test]
+fn agent_request_messages_omits_empty_or_disabled_scratchpad() {
+    let (_dir, mut app) = test_app();
+    // Disabled flag → no system message.
+    app.include_scratchpad_in_context = false;
+    app.scratchpad = "notes".to_string();
+    let msgs = app.agent_request_messages("hi");
+    assert!(!msgs.iter().any(|m| m["role"] == "system"));
+
+    // Enabled but blank notes → no system message.
+    app.include_scratchpad_in_context = true;
+    app.scratchpad = "   ".to_string();
+    let msgs = app.agent_request_messages("hi");
+    assert!(!msgs.iter().any(|m| m["role"] == "system"));
+}
+
+#[test]
+fn save_history_persists_scratchpad_when_dirty() {
+    let (_dir, mut app) = test_app();
+    let id = app.current_session_id.clone().expect("session");
+    app.scratchpad = "plan".to_string();
+    app.scratchpad_dirty = true;
+    app.save_history();
+    assert_eq!(app.store.load_scratchpad(&id), "plan");
+    assert!(!app.scratchpad_dirty);
+}
+
+#[test]
+fn switch_session_loads_target_scratchpad() {
+    let (_dir, mut app) = test_app();
+    let first = app.current_session_id.clone().unwrap();
+    app.scratchpad = "first notes".to_string();
+    app.scratchpad_dirty = true;
+    let second = app.store.create("second");
+    app.store.save_scratchpad(&second, "second notes");
+    app.switch_session(&second);
+    assert_eq!(app.scratchpad, "second notes");
+    assert!(!app.scratchpad_dirty);
+    // Switching back restores the first session's notes.
+    app.switch_session(&first);
+    assert_eq!(app.scratchpad, "first notes");
+}
+
+#[test]
 fn harness_conversation_tool_call_path_navigates_editor() {
     let (_dir, mut app) = test_app();
     app.show_tool_calls = true;

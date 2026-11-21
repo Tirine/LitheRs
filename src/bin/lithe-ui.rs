@@ -538,6 +538,12 @@ struct LitheApp {
     summarize_rx:                  Option<tokio::sync::mpsc::UnboundedReceiver<SummarizeOutcome>>,
     /// Status line from the last summarize attempt (empty when clean).
     summarize_status:              String,
+    /// Free-form scratchpad notes for the current session (69.3).
+    scratchpad:                    String,
+    /// Scratchpad text edited since the last persist.
+    scratchpad_dirty:              bool,
+    /// Whether the scratchpad is fed to the agent as system context.
+    include_scratchpad_in_context: bool,
 }
 
 /// Draft for the automation editor; built into an `Automation` on save.
@@ -643,6 +649,12 @@ impl LitheApp {
         let reasoning_effort = ui_state.reasoning_effort.clone();
         drop(cfg);
 
+        let include_scratchpad_in_context = ui_state.include_scratchpad_in_context.unwrap_or(false);
+        let initial_scratchpad = current_session_id
+            .as_ref()
+            .map(|id| store.load_scratchpad(id))
+            .unwrap_or_default();
+
         let mut app = Self {
             state: boot.state.clone(),
             session: ChatSession::new(boot.state.0.clone()),
@@ -730,6 +742,9 @@ impl LitheApp {
             summarize_preview: None,
             summarize_rx: None,
             summarize_status: String::new(),
+            scratchpad: initial_scratchpad,
+            scratchpad_dirty: false,
+            include_scratchpad_in_context,
         };
 
         app.spawn_background_tickers();
@@ -994,16 +1009,7 @@ impl LitheApp {
                 self.session.send_on(&self.runtime.handle().clone(), body)
             },
             Mode::Agent => {
-                // Convert the visible conversation (minus the trailing empty
-                // assistant placeholder) into OpenAI message objects.
-                let mut messages: Vec<serde_json::Value> = self
-                    .messages
-                    .iter()
-                    .take(self.messages.len().saturating_sub(1))
-                    .filter(|m| !m.content.is_empty())
-                    .map(|m| json!({"role": m.role, "content": m.content}))
-                    .collect();
-                messages.push(json!({"role": "user", "content": prompt}));
+                let messages = self.agent_request_messages(&prompt);
                 let model = if self.model == DEFAULT_MODEL {
                     "any".to_string()
                 } else {
@@ -1027,6 +1033,35 @@ impl LitheApp {
             },
         };
         self.active_abort = Some(abort);
+    }
+
+    /// System-context message carrying the scratchpad notes, when enabled and
+    /// non-empty (69.3).
+    fn scratchpad_system_message(&self) -> Option<Value> {
+        if self.include_scratchpad_in_context {
+            let notes = self.scratchpad.trim();
+            if !notes.is_empty() {
+                return Some(json!({"role": "system", "content": notes}));
+            }
+        }
+        None
+    }
+
+    /// Build the agent-mode request messages from the visible conversation plus
+    /// the new prompt, optionally prefixing the scratchpad as system context.
+    fn agent_request_messages(&self, prompt: &str) -> Vec<Value> {
+        let mut messages: Vec<Value> = self
+            .messages
+            .iter()
+            .take(self.messages.len().saturating_sub(1))
+            .filter(|m| !m.content.is_empty())
+            .map(|m| json!({"role": m.role, "content": m.content}))
+            .collect();
+        messages.push(json!({"role": "user", "content": prompt}));
+        if let Some(system) = self.scratchpad_system_message() {
+            messages.insert(0, system);
+        }
+        messages
     }
 
     /// Build the chat-mode request body: the user prompt (streaming), the
@@ -1077,6 +1112,10 @@ impl LitheApp {
         let Some(history) = self.last_agent_history.take() else {
             return;
         };
+        let mut history = history;
+        if let Some(system) = self.scratchpad_system_message() {
+            history.insert(0, system);
+        }
         self.messages.push(Message {
             role:       "assistant".to_string(),
             content:    String::new(),
@@ -1413,6 +1452,10 @@ impl LitheApp {
         };
         let msgs: Vec<SessionMessage> = self.messages.iter().map(SessionMessage::from).collect();
         self.store.save(&id, &msgs);
+        if self.scratchpad_dirty {
+            self.store.save_scratchpad(&id, &self.scratchpad);
+            self.scratchpad_dirty = false;
+        }
     }
 
     /// OpenAI-style message values for the visible conversation, used for
@@ -1556,6 +1599,8 @@ impl LitheApp {
         self.mark_messages_changed();
         self.visible = self.messages.len().min(self.visible_messages);
         self.current_session_id = Some(id.to_string());
+        self.scratchpad = self.store.load_scratchpad(id);
+        self.scratchpad_dirty = false;
         self.clear_search();
     }
 
@@ -1885,6 +1930,8 @@ impl LitheApp {
                     self.messages.clear();
                     self.mark_messages_changed();
                     self.current_session_id = Some(id);
+                    self.scratchpad.clear();
+                    self.scratchpad_dirty = false;
                 }
             }
         });
@@ -2641,13 +2688,39 @@ impl LitheApp {
             "chat"
         };
         let state = ui_state::UiState {
-            mode:             Some(mode_name.to_string()),
-            show_tool_calls:  Some(self.show_tool_calls),
-            show_reasoning:   Some(self.show_reasoning),
-            reasoning_effort: self.reasoning_effort.clone(),
+            mode:                          Some(mode_name.to_string()),
+            show_tool_calls:               Some(self.show_tool_calls),
+            show_reasoning:                Some(self.show_reasoning),
+            reasoning_effort:              self.reasoning_effort.clone(),
+            include_scratchpad_in_context: Some(self.include_scratchpad_in_context),
         };
         let path = ui_state::ui_state_path(std::path::Path::new(&self.session_dir));
         log_io_error("save_ui_state", ui_state::save_ui_state(&path, &state));
+    }
+
+    /// Left side panel for the per-session scratchpad notes (69.3).
+    fn scratchpad_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Scratchpad");
+        ui.separator();
+        if ui
+            .checkbox(&mut self.include_scratchpad_in_context, "Feed to agent")
+            .on_hover_text("Include these notes as system context in agent runs")
+            .changed()
+        {
+            self.persist_ui_state();
+        }
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let resp = ui.add(
+                egui::TextEdit::multiline(&mut self.scratchpad)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(10)
+                    .hint_text("Plans / notes…"),
+            );
+            if resp.changed() {
+                self.scratchpad_dirty = true;
+            }
+        });
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -2658,6 +2731,7 @@ impl LitheApp {
             ui.checkbox(&mut self.panel_visibility.workspace, "Workspace");
             ui.checkbox(&mut self.panel_visibility.skills, "Skills");
             ui.checkbox(&mut self.panel_visibility.automations, "Automations");
+            ui.checkbox(&mut self.panel_visibility.scratchpad, "Scratchpad");
             ui.separator();
             ui.heading("Lithe UI");
             ui.separator();
@@ -3626,6 +3700,12 @@ impl LitheApp {
             });
         }
 
+        if self.panel_visibility.is_visible(panels::Panel::Scratchpad) {
+            egui::Panel::left("scratchpad_panel").show(ui, |ui| {
+                self.scratchpad_panel(ui);
+            });
+        }
+
         if self.show_agent_events {
             egui::Panel::right("agent_timeline_panel")
                 .default_size(320.0)
@@ -3648,6 +3728,9 @@ impl LitheApp {
 
 impl eframe::App for LitheApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) { self.ui_body(ui); }
+
+    /// Flush the scratchpad and conversation before closing.
+    fn on_exit(&mut self) { self.save_history(); }
 }
 
 #[cfg(test)]

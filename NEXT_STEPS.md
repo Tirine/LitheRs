@@ -1672,8 +1672,16 @@ on; the workspace tree is static, and the chat is strictly linear.
   - [x] 69.1.2 Clicking a file focuses the editor and highlights it in the workspace tree.
 - [x] 69.2 — Click-to-navigate from chat
   - [x] 69.2.1 Paths in tool-call lines and results navigate the editor to the file/line (superset of 62.1 in agent context).
-- [ ] 69.3 — Persistent agent scratchpad
-  - [ ] 69.3.1 A dedicated side panel for plans/notes outside the linear chat flow; persisted per session and optionally fed to the agent as context.
+- [x] 69.3 — Persistent agent scratchpad
+  - [x] 69.3.1 A dedicated side panel for plans/notes outside the linear chat flow; persisted per session and optionally fed to the agent as context.
+
+### Completed — Phase 69.3 (persistent agent scratchpad)
+
+- `session_store.rs`: `SessionData` gains `scratchpad` (serde default, skipped when `None`); new `load_scratchpad`/`save_scratchpad`; `save` now read-modify-write so saving messages never clobbers notes; both write paths share `write_data` (bumps `updated`). Unit tests: round-trip, absent-id fallback, message-save preserves scratchpad, `updated` bump.
+- `panels.rs`: new `Panel::Scratchpad` (default visible, toolbar checkbox, toggle/is_visible), panel tests extended.
+- `ui_state.rs`: new `include_scratchpad_in_context` flag (persisted; default off), round-trip + old-format tests updated.
+- `lithe-ui.rs`: `LitheApp` gains `scratchpad`, `scratchpad_dirty`, `include_scratchpad_in_context`. The panel renders a multi-line `TextEdit` (plus a "Feed to agent" checkbox). Notes load on session switch and flush on `save_history` (turn end), session switch, and `on_exit`. Agent request building is extracted into `agent_request_messages` + `scratchpad_system_message`; when enabled and non-empty, the notes are prefixed as a system message in both `run_turn` and `continue_agent`.
+- Verification: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets` (333 lib + 37 UI bin + 69 integration), `cargo build --release` — all green.
 
 ### Completed — Phase 69.2 (click-to-navigate from chat)
 

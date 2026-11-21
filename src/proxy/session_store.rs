@@ -35,10 +35,13 @@ pub struct SessionMessage {
     pub tool_calls: Option<Vec<serde_json::Value>>,
 }
 
-/// Full session content (history only; metadata is stored separately).
+/// Full session content (history + scratchpad; metadata is stored separately).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SessionData {
-    pub messages: Vec<SessionMessage>,
+    pub messages:   Vec<SessionMessage>,
+    /// Free-form agent scratchpad notes for this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratchpad: Option<String>,
 }
 
 /// The on-disk store.
@@ -121,23 +124,18 @@ impl SessionStore {
         (n << 20) | (pid & 0xFFFFF)
     }
 
-    /// Load a session's messages (empty if absent).
-    pub fn load(&self, id: &str) -> Vec<SessionMessage> {
+    /// Read a session's full data (None if absent or corrupt).
+    fn read_data(&self, id: &str) -> Option<SessionData> {
         std::fs::read_to_string(self.data_path(id))
             .ok()
             .and_then(|t| serde_json::from_str::<SessionData>(&t).ok())
-            .map(|d| d.messages)
-            .unwrap_or_default()
     }
 
-    /// Replace a session's messages and bump the updated timestamp.
-    pub fn save(&self, id: &str, messages: &[SessionMessage]) {
-        let data = SessionData {
-            messages: messages.to_vec(),
-        };
+    /// Persist session data and bump the updated timestamp.
+    fn write_data(&self, id: &str, data: &SessionData) {
         let _ = std::fs::write(
             self.data_path(id),
-            serde_json::to_string_pretty(&data).unwrap(),
+            serde_json::to_string_pretty(data).unwrap(),
         );
         let mut meta = self
             .list()
@@ -156,6 +154,33 @@ impl SessionStore {
             self.meta_path(id),
             serde_json::to_string_pretty(&meta).unwrap(),
         );
+    }
+
+    /// Load a session's messages (empty if absent).
+    pub fn load(&self, id: &str) -> Vec<SessionMessage> {
+        self.read_data(id).map(|d| d.messages).unwrap_or_default()
+    }
+
+    /// Replace a session's messages, preserving its scratchpad, and bump the
+    /// updated timestamp.
+    pub fn save(&self, id: &str, messages: &[SessionMessage]) {
+        let mut data = self.read_data(id).unwrap_or_default();
+        data.messages = messages.to_vec();
+        self.write_data(id, &data);
+    }
+
+    /// Load a session's scratchpad notes (empty if absent).
+    pub fn load_scratchpad(&self, id: &str) -> String {
+        self.read_data(id)
+            .and_then(|d| d.scratchpad)
+            .unwrap_or_default()
+    }
+
+    /// Replace a session's scratchpad notes and bump the updated timestamp.
+    pub fn save_scratchpad(&self, id: &str, text: &str) {
+        let mut data = self.read_data(id).unwrap_or_default();
+        data.scratchpad = Some(text.to_string());
+        self.write_data(id, &data);
     }
 
     /// Rename a session; returns false if the session doesn't exist.
@@ -236,6 +261,45 @@ mod tests {
         assert!(store.delete(&id));
         assert!(store.list().is_empty());
         assert!(!store.delete(&id), "second delete reports false");
+    }
+
+    #[test]
+    fn scratchpad_roundtrip_and_independent_of_messages() {
+        let (store, _tmp) = store();
+        let id = store.create("notes");
+        assert_eq!(store.load_scratchpad(&id), "");
+
+        store.save_scratchpad(&id, "plan: fix the bug");
+        assert_eq!(store.load_scratchpad(&id), "plan: fix the bug");
+
+        // Saving messages must not clobber the scratchpad.
+        store.save(
+            &id,
+            &[SessionMessage {
+                role:       "user".into(),
+                content:    "go".into(),
+                reasoning:  None,
+                tool_calls: None,
+            }],
+        );
+        assert_eq!(store.load_scratchpad(&id), "plan: fix the bug");
+        assert_eq!(store.load(&id).len(), 1);
+    }
+
+    #[test]
+    fn scratchpad_absent_id_falls_back_to_empty() {
+        let (store, _tmp) = store();
+        assert_eq!(store.load_scratchpad("s-missing"), "");
+    }
+
+    #[test]
+    fn save_scratchpad_bumps_updated() {
+        let (store, _tmp) = store();
+        let id = store.create("a");
+        let before = store.list()[0].updated;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        store.save_scratchpad(&id, "x");
+        assert!(store.list()[0].updated > before);
     }
 
     #[test]
