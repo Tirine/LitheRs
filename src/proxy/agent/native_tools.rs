@@ -233,18 +233,35 @@ pub struct RunCommandTool {
     workspace_root:       PathBuf,
     /// Optional allowed command prefixes; `None` means unrestricted.
     allowed_run_commands: Option<Vec<String>>,
+    /// Default timeout when the request omits `timeout_secs`.
+    default_timeout_secs: u64,
 }
 
 impl RunCommandTool {
-    pub fn new(workspace_root: PathBuf) -> Self { Self::with_allowlist(workspace_root, None) }
+    pub fn new(workspace_root: PathBuf) -> Self {
+        Self::with_config(workspace_root, None, DEFAULT_COMMAND_TIMEOUT_SECS)
+    }
 
     pub fn with_allowlist(
         workspace_root: PathBuf,
         allowed_run_commands: Option<Vec<String>>,
     ) -> Self {
+        Self::with_config(
+            workspace_root,
+            allowed_run_commands,
+            DEFAULT_COMMAND_TIMEOUT_SECS,
+        )
+    }
+
+    pub fn with_config(
+        workspace_root: PathBuf,
+        allowed_run_commands: Option<Vec<String>>,
+        default_timeout_secs: u64,
+    ) -> Self {
         Self {
             workspace_root,
             allowed_run_commands,
+            default_timeout_secs,
         }
     }
 }
@@ -282,7 +299,7 @@ impl Tool for RunCommandTool {
         let timeout_secs = args
             .get("timeout_secs")
             .and_then(|v| v.as_u64())
-            .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS);
+            .unwrap_or(self.default_timeout_secs);
 
         if let Some(allowed) = &self.allowed_run_commands {
             let first = command.split_whitespace().next().unwrap_or("");
@@ -445,6 +462,25 @@ mod tests {
         let res = tool.execute(&json!({"command": "sleep 5", "timeout_secs": 1}));
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("timed out"));
+    }
+
+    #[test]
+    fn run_command_uses_config_default_timeout() {
+        let tmp = TempDir::new().unwrap();
+        let tool = RunCommandTool::with_config(tmp.path().to_path_buf(), None, 1);
+        // No explicit timeout; the configured default (1s) should fire.
+        let res = tool.execute(&json!({"command": "sleep 5"}));
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("timed out"));
+    }
+
+    #[test]
+    fn run_command_explicit_timeout_overrides_default() {
+        let tmp = TempDir::new().unwrap();
+        let tool = RunCommandTool::with_config(tmp.path().to_path_buf(), None, 1);
+        let res = tool.execute(&json!({"command": "printf 'ok'", "timeout_secs": 10}));
+        assert!(res.is_ok());
+        assert!(res.unwrap().contains("stdout:\nok"));
     }
 
     #[test]

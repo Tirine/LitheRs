@@ -423,15 +423,11 @@ impl LitheApp {
 
         let (store, current_session_id, messages, visible) =
             Self::bootstrap_session_store(&PathBuf::from(HISTORY_FILE), visible_messages);
-        let allowed_run_commands = boot
-            .state
-            .0
-            .config
-            .read()
-            .unwrap()
-            .allowed_run_commands
-            .clone();
-        let (agent_state, skills) = Self::setup_agent_state(allowed_run_commands);
+        let cfg = boot.state.0.config.read().unwrap();
+        let allowed_run_commands = cfg.allowed_run_commands.clone();
+        let run_command_timeout_secs = cfg.run_command_timeout_secs;
+        let (agent_state, skills) =
+            Self::setup_agent_state(allowed_run_commands, run_command_timeout_secs);
 
         // Seed per-skill override editor drafts from config, covering both
         // loaded skills and any configured overrides for unloaded skills.
@@ -576,6 +572,7 @@ impl LitheApp {
     /// Register the built-in tools and load skills from `.agents/skills/`.
     fn setup_agent_state(
         allowed_run_commands: Option<Vec<String>>,
+        run_command_timeout_secs: u64,
     ) -> (AgentState, Vec<Arc<dyn Skill>>) {
         let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut agent_state = AgentState::new(workspace_root.clone());
@@ -583,9 +580,10 @@ impl LitheApp {
         agent_state.register(Arc::new(WriteFileTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(ListDirTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(SearchTool::new(workspace_root.clone())));
-        agent_state.register(Arc::new(RunCommandTool::with_allowlist(
+        agent_state.register(Arc::new(RunCommandTool::with_config(
             workspace_root,
             allowed_run_commands,
+            run_command_timeout_secs,
         )));
 
         let mut skills = Vec::new();
@@ -2248,32 +2246,30 @@ impl LitheApp {
             .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                if self.messages.len() > self.visible {
-                    ui.horizontal(|ui| {
-                        if ui
+                ui.horizontal(|ui| {
+                    if self.visible > self.visible_messages && ui.button("Hide older").clicked() {
+                        self.visible = lithe_proxy::proxy::paging::page_collapse(
+                            self.visible,
+                            self.visible_messages,
+                            self.messages.len(),
+                        );
+                    }
+                    if self.messages.len() > self.visible
+                        && ui
                             .button(format!(
                                 "See older… ({} more)",
                                 self.messages.len() - self.visible
                             ))
                             .clicked()
-                        {
-                            self.visible = lithe_proxy::proxy::paging::page_more(
-                                self.visible,
-                                self.show_more_increment,
-                                self.messages.len(),
-                            );
-                        }
-                        if self.visible > self.visible_messages && ui.button("Hide older").clicked()
-                        {
-                            self.visible = lithe_proxy::proxy::paging::page_collapse(
-                                self.visible,
-                                self.visible_messages,
-                                self.messages.len(),
-                            );
-                        }
-                    });
-                    ui.add_space(4.0);
-                }
+                    {
+                        self.visible = lithe_proxy::proxy::paging::page_more(
+                            self.visible,
+                            self.show_more_increment,
+                            self.messages.len(),
+                        );
+                    }
+                });
+                ui.add_space(4.0);
                 let start =
                     lithe_proxy::proxy::paging::visible_start(self.visible, self.messages.len());
                 for (i, msg) in self.messages[start..].iter().enumerate() {
@@ -2283,101 +2279,109 @@ impl LitheApp {
                         .current_match
                         .map(|c| self.search_results.get(c) == Some(&index))
                         .unwrap_or(false);
-                    let group_resp = ui.group(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.strong(&msg.role);
-                            if ui.small_button("Copy").clicked() {
-                                ui.ctx().copy_text(msg.content.clone());
-                            }
-                            // Retry regenerates the most recent completed
-                            // assistant reply (re-runs its turn).
-                            if !self.loading
-                                && msg.role == "assistant"
-                                && index == self.messages.len() - 1
-                                && ui.small_button("Retry").clicked()
-                            {
-                                retry_requested = true;
-                            }
-                        });
-                        if let Some(reasoning) = &msg.reasoning {
-                            ui.collapsing("Thinking", |ui| {
-                                ui.label(reasoning);
-                            });
-                        }
-                        if self.show_tool_calls && !msg.tool_calls.is_empty() {
-                            ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
-                                for call in &msg.tool_calls {
-                                    let name = call["function"]["name"].as_str().unwrap_or("?");
-                                    let arguments =
-                                        call["function"]["arguments"].as_str().unwrap_or("");
-                                    ui.monospace(format!("{name}({arguments})"));
-                                    if let Some(result) = call["result"].as_str() {
-                                        let snippet =
-                                            truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
-                                        ui.weak(format!("→ {snippet}"));
-                                    }
+                    let group_resp = ui.push_id(index, |ui| {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong(&msg.role);
+                                if ui.small_button("Copy").clicked() {
+                                    ui.ctx().copy_text(msg.content.clone());
+                                }
+                                // Retry regenerates the most recent completed
+                                // assistant reply (re-runs its turn).
+                                if !self.loading
+                                    && msg.role == "assistant"
+                                    && index == self.messages.len() - 1
+                                    && ui.small_button("Retry").clicked()
+                                {
+                                    retry_requested = true;
                                 }
                             });
-                        }
-                        if is_match {
-                            let ranges = lithe_proxy::proxy::search::match_ranges(
-                                &msg.content,
-                                &self.search_query,
-                                self.search_regex,
-                            );
-                            render_search_highlighted(ui, &msg.content, &ranges, is_current);
-                        } else {
-                            // Render content as markdown.
-                            for block in markdown::parse(&msg.content) {
-                                match block {
-                                    markdown::Block::Paragraph(spans) => {
-                                        ui.horizontal_wrapped(|ui| {
-                                            for span in spans {
-                                                match span {
-                                                    markdown::Span::Text(t) => {
-                                                        ui.label(t);
-                                                    },
-                                                    markdown::Span::InlineCode(c) => {
-                                                        ui.code(c);
-                                                    },
-                                                    markdown::Span::Bold(b) => {
-                                                        ui.strong(b);
-                                                    },
-                                                }
-                                            }
-                                        });
-                                    },
-                                    markdown::Block::CodeBlock { lang, code } => {
-                                        ui.add_space(4.0);
-                                        ui.group(|ui| {
-                                            ui.horizontal(|ui| {
-                                                let label =
-                                                    if lang.is_empty() { "text" } else { &lang };
-                                                ui.weak(format!("lang: {label}"));
-                                                if ui.button("Copy").clicked() {
-                                                    ui.ctx().copy_text(code.clone());
+                            if let Some(reasoning) = &msg.reasoning {
+                                ui.collapsing("Thinking", |ui| {
+                                    ui.label(reasoning);
+                                });
+                            }
+                            if self.show_tool_calls && !msg.tool_calls.is_empty() {
+                                ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
+                                    for call in &msg.tool_calls {
+                                        let name = call["function"]["name"].as_str().unwrap_or("?");
+                                        let arguments =
+                                            call["function"]["arguments"].as_str().unwrap_or("");
+                                        ui.monospace(format!("{name}({arguments})"));
+                                        if let Some(result) = call["result"].as_str() {
+                                            let snippet =
+                                                truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
+                                            ui.weak(format!("→ {snippet}"));
+                                        }
+                                    }
+                                });
+                            }
+                            if is_match {
+                                let ranges = lithe_proxy::proxy::search::match_ranges(
+                                    &msg.content,
+                                    &self.search_query,
+                                    self.search_regex,
+                                );
+                                render_search_highlighted(ui, &msg.content, &ranges, is_current);
+                            } else {
+                                // Render content as markdown.
+                                for block in markdown::parse(&msg.content) {
+                                    match block {
+                                        markdown::Block::Paragraph(spans) => {
+                                            ui.horizontal_wrapped(|ui| {
+                                                for span in spans {
+                                                    match span {
+                                                        markdown::Span::Text(t) => {
+                                                            ui.label(t);
+                                                        },
+                                                        markdown::Span::InlineCode(c) => {
+                                                            ui.code(c);
+                                                        },
+                                                        markdown::Span::Bold(b) => {
+                                                            ui.strong(b);
+                                                        },
+                                                    }
                                                 }
                                             });
-                                            ui.add(
-                                                egui::TextEdit::multiline(&mut code.as_str())
-                                                    .code_editor()
-                                                    .desired_width(f32::INFINITY),
-                                            );
-                                        });
-                                        ui.add_space(4.0);
-                                    },
-                                    markdown::Block::ListItem(item) => {
-                                        ui.horizontal(|ui| {
-                                            ui.label("•");
-                                            ui.label(item);
-                                        });
-                                    },
+                                        },
+                                        markdown::Block::CodeBlock { lang, code } => {
+                                            ui.add_space(4.0);
+                                            ui.group(|ui| {
+                                                ui.horizontal(|ui| {
+                                                    let label = if lang.is_empty() {
+                                                        "text"
+                                                    } else {
+                                                        &lang
+                                                    };
+                                                    ui.weak(format!("lang: {label}"));
+                                                    if ui.button("Copy").clicked() {
+                                                        ui.ctx().copy_text(code.clone());
+                                                    }
+                                                });
+                                                ui.add(
+                                                    egui::TextEdit::multiline(&mut code.as_str())
+                                                        .code_editor()
+                                                        .desired_width(f32::INFINITY),
+                                                );
+                                            });
+                                            ui.add_space(4.0);
+                                        },
+                                        markdown::Block::ListItem(item) => {
+                                            ui.horizontal(|ui| {
+                                                ui.label("•");
+                                                ui.label(item);
+                                            });
+                                        },
+                                    }
                                 }
                             }
-                        }
+                        })
                     });
                     if scroll_target == Some(index) {
-                        ui.scroll_to_rect(group_resp.response.rect, Some(egui::Align::Center));
+                        ui.scroll_to_rect(
+                            group_resp.inner.response.rect,
+                            Some(egui::Align::Center),
+                        );
                     }
                     ui.add_space(4.0);
                 }
@@ -2397,7 +2401,16 @@ impl LitheApp {
     fn agent_run_control(&mut self, ui: &mut egui::Ui) {
         // Agent run control: Continue after iteration cap, Try again after
         // error. Shown only when no run is active.
-        if !self.loading {
+        if self.loading {
+            if !self.queue.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "⏳ Queued: {} message(s) waiting for current turn to finish",
+                        self.queue.len()
+                    ));
+                });
+            }
+        } else {
             match self.last_agent_outcome {
                 Some(AgentOutcome::Cap) => {
                     ui.horizontal(|ui| {
@@ -2421,13 +2434,14 @@ impl LitheApp {
     }
 
     fn pending_sends_view(&mut self, ui: &mut egui::Ui) {
-        // Pending sends (send-later) overview.
-        if !self.pending_list.is_empty() {
+        // Pending sends (send-later) and user queue overview.
+        if !self.pending_list.is_empty() || !self.queue.is_empty() {
             ui.collapsing(
-                format!("Pending sends ({})", self.pending_list.len()),
+                format!("Pending ({})", self.pending_list.len() + self.queue.len()),
                 |ui| {
                     let due = lithe_proxy::proxy::scheduler::now_secs();
                     let mut to_cancel: Option<String> = None;
+
                     for send in self.pending_list.clone() {
                         ui.horizontal(|ui| {
                             ui.label(lithe_proxy::proxy::scheduler::format_utc(send.due_at_secs));
@@ -2444,6 +2458,21 @@ impl LitheApp {
                     }
                     if let Some(id) = to_cancel {
                         self.cancel_pending_send(&id);
+                    }
+
+                    // User queue.
+                    let mut queue_to_cancel: Option<usize> = None;
+                    for (i, prompt) in self.queue.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label("Queued:");
+                            ui.label(prompt);
+                            if ui.small_button("Cancel").clicked() {
+                                queue_to_cancel = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(index) = queue_to_cancel {
+                        self.queue.remove(index);
                     }
                 },
             );

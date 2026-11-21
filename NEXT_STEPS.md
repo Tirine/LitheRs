@@ -1465,46 +1465,48 @@ timeout. A later `git diff` command did time out. The reported egui Widget ID
 warning did not appear in this tracing log, so reproduce it in the UI and verify
 the fix there.
 
-- [ ] 61.1 — Keep "Hide older" available at the top of history
-  - [ ] 61.1.1 Render the collapse action whenever `visible > visible_messages`, even when every message is currently visible; keep "See older…" conditional on hidden messages.
-  - [ ] 61.1.2 Test collapse after paging all the way to the oldest message.
-- [ ] 61.2 — Make queued messages visible, cancelable, and discoverable while running
-  - [ ] 61.2.1 Show pending sends in an always-visible or clearly expanded UI area, with a cancel action for each queued message.
-  - [ ] 61.2.2 Show a concise queued-message hint while an agent run is active; confirm the queue survives the running turn and sends afterward.
+- [x] 61.1 — Keep "Hide older" available at the top of history
+  - [x] 61.1.1 Render the collapse action whenever `visible > visible_messages`, even when every message is currently visible; keep "See older…" conditional on hidden messages.
+  - [x] 61.1.2 Test collapse after paging all the way to the oldest message.
+- [x] 61.2 — Make queued messages visible, cancelable, and discoverable while running
+  - [x] 61.2.1 Show pending sends in an always-visible or clearly expanded UI area, with a cancel action for each queued message.
+  - [x] 61.2.2 Show a concise queued-message hint while an agent run is active; confirm the queue survives the running turn and sends afterward.
 - [ ] 61.3 — Make the default `run_command` timeout configurable
   - [ ] 61.3.1 Add a config setting for the default command timeout; preserve per-call `timeout_secs` override and document the precedence.
   - [ ] 61.3.2 Clarify in the config view/docs that `upstream_timeout_secs` controls proxy-to-provider calls, while the command timeout controls agent shell tools.
 - [ ] 61.4 — Bound and scroll panel contents
   - [ ] 61.4.1 Add vertical scrolling to all panel content that can exceed the available window height, including session search and config sections.
   - [ ] 61.4.2 Support horizontal scrolling or wrapping for long config/session content; manually verify narrow and short windows.
-- [ ] 61.5 — Fix duplicate egui widget IDs
-  - [ ] 61.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
+- [x] 61.5 — Fix duplicate egui widget IDs
+  - [x] 61.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
   - [ ] 61.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears with multiple messages/tool sections.
 - [ ] 61.6 — Show tools while running and make Stop terminate blocking commands
   - [ ] 61.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
   - [ ] 61.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
   - [ ] 61.6.3 Prevent late completion events from an aborted run appearing in a subsequent turn; cover the lifecycle with regression tests.
-- [ ] 61.7 — Manual verification
-  - [ ] 61.7.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
+- [ ] 61.7 — Automated UI test harness (`egui_kittest`)
+  - [ ] 61.7.1 Add `egui_kittest` 0.31 as a dev-dependency with `wgpu` + `snapshot` features (software Vulkan `lvp` is available, so snapshots render headless).
+  - [ ] 61.7.2 Extract the body of `LitheApp::update` into `fn ui(&mut self, ctx: &egui::Context)` so a `Harness::builder().build_state(...)` can drive the real UI code; `update` becomes a thin wrapper.
+  - [ ] 61.7.3 Make the UI storage paths injectable (`HISTORY_FILE` / `SESSION_DIR` currently consts) so tests run against a temp dir instead of the user's real session files; keep the proxy config separate (Phase 62 note).
+  - [ ] 61.7.4 Add a `tests/ui/` module with a minimal-config bootstrap helper (`127.0.0.1:0`, like `tests/integration/main.rs`) and starter tests: render idle, type+send, queue visibility/cancel, "Hide older" paging, panel scroll, widget-ID no-warning sanity.
+  - [ ] 61.7.5 Generate baseline snapshots (`tests/snapshots/*.png`) and verify a human/agent can inspect them; use them to close 61.5.2 and 61.6.1 visually.
+- [ ] 61.8 — Manual verification
+  - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
 
 ## Phase 62 — Centralize customization flags: messages, injections, conversions
 
-Goal: every user-facing customization of request/response content (prompts,
-injections, rewrites, conversions) should be controllable from `config.json`,
-not hardcoded.
+Goal: every user-facing customization of request/response content (prompts, injections, rewrites, conversions) should be controllable from `config.json`, not hardcoded.
 
-Audit (2026-11-21): already configurable are `remove_none_reasoning`,
-`fallback_thought_signature`, per-model `reasoning_effort`/`request_thinking`,
-`compaction_threshold_tokens`, sampling, capture, and retry/spacing flags.
-The following remain hardcoded and need flags:
+**Audit note (2026-11-21):** Lithe-UI configs should be separate from Lithe-proxy configs when they don't affect the proxy behavior. Shared auth and session flags can be unified, but per-session model selection and history settings should stay isolated.
+
+Audited (2026-11-21): already configurable are `remove_none_reasoning`, `fallback_thought_signature`, per-model `reasoning_effort`/`request_thinking`, `compaction_threshold_tokens`, sampling, capture, and retry/spacing flags. The following remain hardcoded and need flags:
 
 - [ ] 62.1 — Compaction prompt & placeholders
-  - [ ] 62.1.1 Add config `compaction_summarize_instruction` (string, default =
-        current hardcoded `SUMMARIZE_INSTRUCTION`).
+  - [ ] 62.1.1 Add config `compaction_summarize_instruction` (string, default = current hardcoded `SUMMARIZE_INSTRUCTION`).
   - [ ] 62.1.2 Add config `tool_elision_placeholder` (default "[tool result omitted]").
 - [ ] 62.2 — SSE finish_reason normalization toggle
   - [ ] 62.2.1 Add config `normalize_finish_reason` (bool, default true)
-        governing the stop → tool_calls rewrite (commit b0446b3).
+        governing the stop to tool_calls rewrite (commit b0446b3).
 - [ ] 62.3 — Content-filter refusal shortcut
   - [ ] 62.3.1 Add config `treat_content_filter_as_terminal` (bool, default true)
         to enable/disable the immediate 400 path instead of retry/cooldown.

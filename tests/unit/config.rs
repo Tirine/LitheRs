@@ -287,6 +287,25 @@ fn remove_none_reasoning_defaults_and_parses() {
 }
 
 #[test]
+fn validate_rejects_zero_run_command_timeout() {
+    let config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "run_command_timeout_secs": 0,
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [ { "id": "m" } ],
+                    },
+                ],
+            }"#,
+    );
+    let err = config.validate().unwrap_err().to_string();
+    assert!(err.contains("run_command_timeout_secs"), "got {err}");
+}
+
+#[test]
 fn validate_rejects_zero_workspace_refresh_interval() {
     let config = parse(
         r#"{

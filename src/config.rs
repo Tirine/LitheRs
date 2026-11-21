@@ -136,6 +136,11 @@ pub struct Config {
     /// denies every command.
     #[serde(default)]
     pub allowed_run_commands:            Option<Vec<String>>,
+    /// Default timeout (seconds) for the agent's `run_command` tool when a
+    /// request does not provide `timeout_secs`. Separate from
+    /// `upstream_timeout_secs` (proxy-to-provider). Default 30.
+    #[serde(default = "default_run_command_timeout_secs")]
+    pub run_command_timeout_secs:        u64,
     /// Interval in seconds to automatically refresh the workspace tree.
     /// Default 30s.
     #[serde(default = "default_workspace_refresh_interval")]
@@ -158,6 +163,8 @@ pub struct Config {
 }
 
 fn default_workspace_refresh_interval() -> u64 { 30 }
+
+fn default_run_command_timeout_secs() -> u64 { 30 }
 
 fn default_show_tool_calls_in_conversation() -> bool { false }
 
@@ -429,6 +436,9 @@ impl Config {
         }
         if self.workspace_refresh_interval_secs == 0 {
             anyhow::bail!("workspace_refresh_interval_secs must be positive");
+        }
+        if self.run_command_timeout_secs == 0 {
+            anyhow::bail!("run_command_timeout_secs must be positive");
         }
         if !self.retry_jitter_secs.is_finite() || self.retry_jitter_secs < 0.0 {
             anyhow::bail!("retry_jitter_secs must be finite and non-negative");
