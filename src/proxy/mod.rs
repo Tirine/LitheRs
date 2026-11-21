@@ -10,6 +10,7 @@ pub mod delta;
 pub mod forward;
 pub mod limits;
 pub mod markdown;
+pub mod openapi;
 pub mod paging;
 pub mod panels;
 pub mod reserve;
@@ -24,7 +25,6 @@ pub mod tools;
 pub mod ui_state;
 pub mod validate;
 
-pub use admin::{admin_dashboard, admin_signatures, admin_status, healthz, list_models};
 #[allow(unused_imports)]
 use {
     self::forward::*,
@@ -65,6 +65,10 @@ use {
     },
     tokio_stream::wrappers::ReceiverStream,
     tracing::Instrument,
+};
+pub use {
+    admin::{admin_dashboard, admin_signatures, admin_status, healthz, list_models},
+    openapi::openapi_json,
 };
 
 static REQ_COUNTER: AtomicU64 = AtomicU64::new(0);

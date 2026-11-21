@@ -1,0 +1,86 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "LitheRs API",
+    "version": "0.1.0",
+    "description": "OpenAI-compatible LLM proxy."
+  },
+  "servers": [{ "url": "http://127.0.0.1:8080" }],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "summary": "Health check",
+        "responses": { "200": { "description": "OK" } }
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "summary": "List models",
+        "responses": { "200": { "description": "List of models" } }
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "summary": "Chat completion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ChatRequest" }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Completion" } }
+      }
+    },
+    "/v1/admin/status": {
+      "get": {
+        "summary": "Proxy status",
+        "security": [{ "AdminToken": [] }],
+        "responses": { "200": { "description": "Proxy status" } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "AdminToken": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "ChatRequest": {
+        "type": "object",
+        "properties": {
+          "model": { "type": "string" },
+          "messages": { "type": "array", "items": { "type": "object" } },
+          "stream": { "type": "boolean" },
+          "temperature": { "type": "number" },
+          "top_p": { "type": "number" },
+          "n": { "type": "number" },
+          "seed": { "type": "number" },
+          "max_tokens": { "type": "number" },
+          "max_completion_tokens": { "type": "number" },
+          "stop": { "type": ["string", "array"] },
+          "presence_penalty": { "type": "number" },
+          "frequency_penalty": { "type": "number" },
+          "tools": { "type": "array" },
+          "tool_choice": { "type": ["string", "object"] },
+          "response_format": { "type": "object" },
+          "stream_options": { "type": "object" }
+        },
+        "required": ["model", "messages"]
+      }
+    }
+  },
+  "x-lithe-deviations": {
+    "finish_reason_normalization": "Streaming responses that carried tool calls may rewrite finish_reason \"stop\" -> \"tool_calls\" so clients wait for the tool-call payload (config normalize_finish_reason, default on).",
+    "tool_steering": "Tool-carrying requests are steered away from deployments that cannot repair echoed function calls (missing thought signature and no fallback), and stored Gemini thought signatures are re-injected on relayed calls (config enable_tool_steering, default on).",
+    "mix_mode": "\"model\": \"mix\" or \"any\" (or omitted) routes across deployments by rate-limit availability.",
+    "shared_quotas": "Rate limits (rpm/tpm/rpd/tpd) can be shared across deployments via quota_groups; blocks honor upstream reset times and long windows are probed.",
+    "compaction": "Oversized mix-mode histories are compacted with a compaction-only model before forwarding; explicit model requests are never rewritten onto another model.",
+    "content_filter_refusal": "Content-filter refusals return an immediate 400 unless treat_content_filter_as_terminal is disabled (then they retry/cooldown).",
+    "rate_limit_parsing": "Upstream 429s honor Retry-After/reset durations; non_blocking_429 returns 429 immediately instead of waiting.",
+    "validation_strictness": "Optional request fields are strictly validated by default; strict_request_validation=false ignores unknown/invalid optional fields (required fields are still enforced)."
+  }
+}

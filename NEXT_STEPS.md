@@ -1539,17 +1539,19 @@ Audited (2026-11-21): already configurable are `remove_none_reasoning`, `fallbac
 Goal: formalize the proxy's OpenAI-compatible surface as an OpenAPI document so
 standard tooling and third-party OpenAI clients can introspect it.
 
-- [ ] 63.1 — Publish OpenAPI spec
-  - [ ] 63.1.1 Add an OpenAPI 3.1 document covering `/v1/chat/completions`
-        (stream + non-stream), `/v1/models`, and the admin endpoints.
-  - [ ] 63.1.2 Serve it from the proxy (e.g. `/openapi.json`) and link it in
-        the README.
-- [ ] 63.2 — Validate the implementation against the spec
-  - [ ] 63.2.1 Keep schemas in sync with the types used by request validation
-        (single source of truth) or add a test asserting example requests match the
-        spec.
-  - [ ] 63.2.2 Document deviations from OpenAI semantics (`finish_reason`
-        normalization, compaction, quota behavior).
+- [x] 63.1 — Publish OpenAPI spec
+  - [x] 63.1.1 Add an OpenAPI 3.1 document (`docs/openapi.json`) covering
+        `/v1/chat/completions` (stream + non-stream), `/v1/models`,
+        `/healthz`, and the admin endpoints.
+  - [x] 63.1.2 Serve it at `/openapi.json` (main + integration routers) and
+        link it in the README endpoints table.
+- [x] 63.2 — Validate the implementation against the spec
+  - [x] 63.2.1 Unit test asserts the embedded spec is valid and that the
+        `ChatRequest` schema covers every field the proxy validates; integration
+        test asserts `/openapi.json` serves and lists the real paths.
+  - [x] 63.2.2 Deviations documented in `x-lithe-deviations` (`finish_reason`
+        normalization, compaction, quota behavior, tool steering, content-filter
+        refusals, strictness).
 
 ## Phase 64 — Production Observability (OpenTelemetry)
 

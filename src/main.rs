@@ -15,6 +15,7 @@ use {
             chat_completions,
             healthz,
             list_models,
+            openapi_json,
         },
     },
     std::{path::PathBuf, sync::Arc, time::Duration},
@@ -64,6 +65,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = AxumRouter::new()
         .route("/healthz", get(healthz))
+        .route("/openapi.json", get(openapi_json))
         .route("/v1/models", get(list_models))
         .route("/v1/admin/", get(admin_dashboard))
         .route("/v1/admin/status", get(admin_status))

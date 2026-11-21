@@ -24,6 +24,7 @@ use {
             chat_completions,
             healthz,
             list_models,
+            openapi_json,
         },
         router::Router,
     },
@@ -245,6 +246,7 @@ async fn start_proxy(config: Config) -> RunningProxy {
     }));
     let app = AxumRouter::new()
         .route("/healthz", axum::routing::get(healthz))
+        .route("/openapi.json", axum::routing::get(openapi_json))
         .route("/v1/models", axum::routing::get(list_models))
         .route("/v1/admin/", axum::routing::get(admin_dashboard))
         .route("/v1/admin/status", axum::routing::get(admin_status))
@@ -262,9 +264,7 @@ async fn start_proxy(config: Config) -> RunningProxy {
     }
 }
 
-/// Like [`start_proxy`] but also watches `path` for changes and hot-swaps the
-/// active router and top-level config (config hot-reload).
-async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy {
+async fn start_proxy_with_reload(config: Config, path: std::path::PathBuf) -> RunningProxy {
     let router = Arc::new(Router::from_config(&config));
     let http = reqwest::Client::builder().build().unwrap();
     let active_requests = Arc::new(tokio::sync::Semaphore::new(config.max_concurrent_requests));
@@ -283,6 +283,7 @@ async fn start_proxy_with_reload(config: Config, path: PathBuf) -> RunningProxy 
 
     let app = AxumRouter::new()
         .route("/healthz", axum::routing::get(healthz))
+        .route("/openapi.json", axum::routing::get(openapi_json))
         .route("/v1/models", axum::routing::get(list_models))
         .route("/v1/admin/", axum::routing::get(admin_dashboard))
         .route("/v1/admin/status", axum::routing::get(admin_status))
@@ -2556,6 +2557,39 @@ async fn models_endpoint_lists_ids() {
         .collect::<Vec<_>>();
     assert!(model_ids.contains(&"a"));
     assert!(model_ids.contains(&"mix"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn openapi_spec_is_served_and_covers_endpoints() {
+    let cfg = config_with(vec![model("a", "http://127.0.0.1:9/v1", None, None)], 5);
+    let proxy = start_proxy(cfg).await;
+    let resp = reqwest::Client::new()
+        .get(format!("{}/openapi.json", proxy.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let spec: Value = resp.json().await.unwrap();
+    assert_eq!(spec["openapi"], "3.1.0");
+    let paths = spec["paths"].as_object().expect("paths object");
+    for p in [
+        "/healthz",
+        "/v1/models",
+        "/v1/chat/completions",
+        "/v1/admin/status",
+    ] {
+        assert!(paths.contains_key(p), "missing path {p}");
+    }
+    // The chat request schema exposes the fields the proxy validates.
+    let props = spec["components"]["schemas"]["ChatRequest"]["properties"]
+        .as_object()
+        .expect("ChatRequest properties");
+    for field in ["model", "messages", "stream", "tools", "tool_choice"] {
+        assert!(
+            props.contains_key(field),
+            "ChatRequest schema missing {field}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

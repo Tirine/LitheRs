@@ -60,6 +60,7 @@ backend has headroom, and wait cleanly when everything is throttled.
 | Method | Path                   | Purpose                                                                    |
 | ------ | ---------------------- | -------------------------------------------------------------------------- |
 | GET    | `/healthz`             | liveness                                                                   |
+| GET    | `/openapi.json`        | OpenAPI 3.1 spec of this API surface                                       |
 | GET    | `/v1/models`           | list configured model ids                                                  |
 | GET    | `/v1/admin/status`     | per-deployment limit/cooldown/usage report (requires `admin_token`)        |
 | GET    | `/v1/admin/signatures` | thought-signature cache size + masked recent keys (requires `admin_token`) |
