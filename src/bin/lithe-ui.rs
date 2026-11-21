@@ -61,6 +61,62 @@ const GIT_UNTRACKED_COLOR: egui::Color32 = egui::Color32::from_rgb(150, 150, 160
 /// Truncate `s` to at most `max` characters without splitting a UTF-8 scalar.
 fn truncate_chars(s: &str, max: usize) -> String { s.chars().take(max).collect() }
 
+/// A file/line reference found in chat text (`path[:line]`). Byte offsets are
+/// into the original text so the UI can render it as a clickable link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileReference {
+    path:  String,
+    line:  Option<usize>,
+    start: usize,
+    end:   usize,
+}
+
+/// Source extensions considered for file references. Other extensions are
+/// unlikely to be code paths and would only add noise / false positives.
+const FILE_REF_EXTENSIONS: &[&str] = &[
+    "c", "cc", "cpp", "go", "h", "hpp", "html", "java", "js", "json", "lock", "lua", "md", "mod",
+    "py", "rb", "rs", "sh", "sql", "sum", "toml", "ts", "txt", "yaml", "yml", "zig",
+];
+
+static FILE_REF_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    let exts = FILE_REF_EXTENSIONS.join("|");
+    regex::Regex::new(&format!(
+        r"(?m)((?:/|\.{{0,2}}/)?[\w./\-]+\.(?:{exts}))(?::(\d+))?"
+    ))
+    .unwrap()
+});
+
+/// Find file/line references in `text` that resolve to existing regular files
+/// under `workspace_root` (or absolute paths). Results are ordered by byte
+/// offset in `text`.
+fn find_file_references(text: &str, workspace_root: &std::path::Path) -> Vec<FileReference> {
+    let mut refs = Vec::new();
+    for caps in FILE_REF_RE.captures_iter(text) {
+        let m = caps.get(0).expect("capture 0 always present");
+        let Some(path_m) = caps.get(1) else {
+            continue;
+        };
+        let path = path_m.as_str();
+        let candidate = PathBuf::from(path);
+        let resolved = if candidate.is_absolute() {
+            candidate
+        } else {
+            workspace_root.join(&candidate)
+        };
+        if !resolved.is_file() {
+            continue;
+        }
+        let line = caps.get(2).and_then(|g| g.as_str().parse::<usize>().ok());
+        refs.push(FileReference {
+            path: path.to_string(),
+            line,
+            start: m.start(),
+            end: m.end(),
+        });
+    }
+    refs
+}
+
 /// Build the conversation-visible JSON for a completed tool step, capping the
 /// stored result length so large tool outputs cannot bloat persisted sessions.
 fn build_tool_step(name: &str, arguments: &serde_json::Value, result: &str) -> serde_json::Value {
@@ -288,6 +344,8 @@ struct LitheApp {
     expanded_dirs:          HashSet<String>,
     open_file:              Option<String>,
     edited_content:         String,
+    /// Line to jump to after opening a file via a reference (66.1).
+    open_file_line:         Option<usize>,
     max_agent_iterations:   usize,
     visible_messages:       usize,
     show_more_increment:    usize,
@@ -503,6 +561,7 @@ impl LitheApp {
             expanded_dirs: HashSet::new(),
             open_file: None,
             edited_content: String::new(),
+            open_file_line: None,
             max_agent_iterations,
             visible_messages,
             show_more_increment,
@@ -724,10 +783,12 @@ impl LitheApp {
                             Ok(text) => {
                                 self.open_file = Some(key.clone());
                                 self.edited_content = text;
+                                self.open_file_line = None;
                             },
                             Err(e) => {
                                 self.open_file = Some(key);
                                 self.edited_content = format!("# Error reading file\n{e}");
+                                self.open_file_line = None;
                             },
                         }
                     }
@@ -1193,6 +1254,66 @@ impl LitheApp {
             .iter()
             .map(|m| serde_json::to_value(SessionMessage::from(m)).unwrap())
             .collect()
+    }
+
+    /// Render `text`, turning file/line references into clickable links that
+    /// request opening the file via `open_requested` (deferred because callers
+    /// often hold a borrow of `self`).
+    fn render_text_with_references(
+        &self,
+        ui: &mut egui::Ui,
+        text: &str,
+        open_requested: &mut Option<FileReference>,
+    ) {
+        let root = self.agent_state.lock().unwrap().workspace_root.clone();
+        let refs = find_file_references(text, &root);
+        if refs.is_empty() {
+            ui.label(text);
+            return;
+        }
+        let mut cursor = 0usize;
+        for r in refs {
+            if r.start > cursor {
+                ui.label(&text[cursor..r.start]);
+            }
+            if ui
+                .link(&text[r.start..r.end])
+                .on_hover_text("Open in editor")
+                .clicked()
+            {
+                *open_requested = Some(r.clone());
+            }
+            cursor = r.end;
+        }
+        if cursor < text.len() {
+            ui.label(&text[cursor..]);
+        }
+    }
+
+    /// Open a referenced file in the editor (resolving relative paths against
+    /// the workspace root) and remember the target line if one was given.
+    fn open_file_at(&mut self, reference: &FileReference) {
+        let root = self.agent_state.lock().unwrap().workspace_root.clone();
+        let candidate = PathBuf::from(&reference.path);
+        let resolved = if candidate.is_absolute() {
+            candidate
+        } else {
+            root.join(candidate)
+        };
+        match std::fs::read_to_string(&resolved) {
+            Ok(text) => {
+                self.open_file = Some(reference.path.clone());
+                self.edited_content = text;
+                self.open_file_line = reference.line;
+            },
+            Err(e) => {
+                tracing::warn!(
+                    path = %reference.path,
+                    error = %e,
+                    "failed to open referenced file"
+                );
+            },
+        }
     }
 
     fn start_summarize(&mut self) {
@@ -2292,7 +2413,11 @@ impl LitheApp {
                     lines.push("no events yet".to_string());
                 }
                 for line in lines {
-                    ui.monospace(line);
+                    let mut open_requested = None;
+                    self.render_text_with_references(ui, &line, &mut open_requested);
+                    if let Some(r) = open_requested {
+                        self.open_file_at(&r);
+                    }
                 }
             });
             ui.separator();
@@ -2336,6 +2461,7 @@ impl LitheApp {
     fn message_list(&mut self, ui: &mut egui::Ui) {
         // Message list.
         let mut retry_requested = false;
+        let mut open_requested: Option<FileReference> = None;
         let scroll_target = self.need_scroll_to.take();
         let search_active = !self.search_query.trim().is_empty() && !self.search_results.is_empty();
         egui::ScrollArea::vertical()
@@ -2466,7 +2592,11 @@ impl LitheApp {
                                                 for span in spans {
                                                     match span {
                                                         markdown::Span::Text(t) => {
-                                                            ui.label(t);
+                                                            self.render_text_with_references(
+                                                                ui,
+                                                                &t,
+                                                                &mut open_requested,
+                                                            );
                                                         },
                                                         markdown::Span::InlineCode(c) => {
                                                             ui.code(c);
@@ -2529,6 +2659,9 @@ impl LitheApp {
 
         if retry_requested {
             self.retry();
+        }
+        if let Some(r) = open_requested {
+            self.open_file_at(&r);
         }
     }
 
@@ -2618,9 +2751,15 @@ impl LitheApp {
         if self.open_file.is_some() {
             ui.separator();
             ui.horizontal(|ui| {
-                ui.strong(self.open_file.as_deref().unwrap_or(""));
+                let title = match (&self.open_file, self.open_file_line) {
+                    (Some(path), Some(line)) => format!("{path}:{line}"),
+                    (Some(path), None) => path.clone(),
+                    _ => String::new(),
+                };
+                ui.strong(title);
                 if ui.button("Close").clicked() {
                     self.open_file = None;
+                    self.open_file_line = None;
                     self.edited_content.clear();
                 }
                 if ui.button("Save").clicked() {

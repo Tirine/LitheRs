@@ -143,3 +143,48 @@ fn start_summarize_clears_preview_and_arms_background() {
     assert!(app.summarize_rx.is_some());
     assert!(app.summarize_status.is_empty());
 }
+
+#[test]
+fn find_file_references_finds_existing_relative_file_with_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("main.rs"), "// hi").unwrap();
+    let refs = super::find_file_references("check main.rs:12 please", root);
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].path, "main.rs");
+    assert_eq!(refs[0].line, Some(12));
+}
+
+#[test]
+fn find_file_references_finds_nested_and_absolute_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/lib.rs"), "").unwrap();
+    let abs = root.join("src/lib.rs");
+    std::fs::write(&abs, "").unwrap();
+    let text = format!("see src/lib.rs:3 and {}", abs.display());
+    let refs = super::find_file_references(&text, root);
+    assert_eq!(refs.len(), 2);
+    assert_eq!(refs[0].path, "src/lib.rs");
+    assert_eq!(refs[0].line, Some(3));
+    assert_eq!(refs[1].path, abs.to_string_lossy());
+    assert_eq!(refs[1].line, None);
+}
+
+#[test]
+fn find_file_references_skips_missing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let refs = super::find_file_references("nope.rs:3 and also.txt", root);
+    assert!(refs.is_empty());
+}
+
+#[test]
+fn find_file_references_returns_empty_for_plain_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("a.rs"), "").unwrap();
+    let refs = super::find_file_references("no references here", root);
+    assert!(refs.is_empty());
+}

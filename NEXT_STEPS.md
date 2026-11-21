@@ -1616,9 +1616,9 @@ window; the UI gives no visibility into how close a session is to that limit.
 Goal: the agent can read/write files, but the chat and the file view are decoupled;
 diffs and file references are plain text with no link between them.
 
-- [ ] 66.1 — Clickable file references
-  - [ ] 66.1.1 Render file/line references in chat and agent events as links that jump the file editor (or open a peek overlay) to that location.
-  - [ ] 66.1.2 Handle both workspace-relative and absolute paths.
+- [x] 66.1 — Clickable file references
+  - [x] 66.1.1 Render file/line references in chat and agent events as links that jump the file editor (or open a peek overlay) to that location.
+  - [x] 66.1.2 Handle both workspace-relative and absolute paths.
 - [ ] 66.2 — Multi-file diff view
   - [ ] 66.2.1 When a turn edits several files, render a unified/side-by-side diff view over all of them instead of raw text blobs.
   - [ ] 66.2.2 Reuse/derive from the existing git-status plumbing where possible.
