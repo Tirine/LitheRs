@@ -1568,6 +1568,32 @@ matched egui's lowercase warning text; it now matches `"use of widget ID"` and
 `🔥`. The `output-debug-ui.log` open-path debug traces (`open_file_by_path` /
 `open_file_at`) remain in place to record which open path was taken.
 
+### Resolved — file editor fills pane + toolbar wraps (2026-11-21)
+
+User report (manual smoke): opening a file showed a ~2-line strip above the
+message input instead of a readable editor, and the top toolbar overflowed the
+window width so Stop (and other controls) were unreachable unless the window was
+stretched very wide.
+
+Fixes (`src/bin/lithe-ui.rs`):
+
+- The open file editor now sizes its vertical scroll viewport to the central
+  panel height minus the input reserve and drives the `TextEdit`'s
+  `desired_rows` from it; the message list / run controls are hidden while a
+  file is open (`if self.open_file.is_none()`), so the editor gets the full
+  pane. Regression: `smoke_open_file_editor_fills_pane_height` asserts the
+  editor rect ≥ 250px at 900×700 and that Close/Send stay reachable.
+- The top toolbar now uses `ui.horizontal_wrapped` and the wrapping horizontal
+  `ScrollArea` was removed, so controls wrap onto additional rows at narrow
+  widths and every control (including Stop) stays reachable. Regression:
+  `smoke_toolbar_stop_reachable_at_narrow_width` drives a real run at 700px
+  and asserts Stop's rect is inside the window — locking in the narrow-width
+  reachability (the Phase 54.1.2 manual-smoke concern).
+
+Gate at commits `b081adf` (toolbar wrap) + `8a7e824` (editor fill) + the
+regression test above: fmt clean, clippy `-D warnings` clean, `cargo test
+--all-targets` 401 lib + 58 UI bin + 69 integration pass.
+
 - [ ] 61.8 — Manual verification
   - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
 

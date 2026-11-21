@@ -617,6 +617,51 @@ fn smoke_open_file_editor_fills_pane_height() {
 }
 
 #[test]
+fn smoke_toolbar_stop_reachable_at_narrow_width() {
+    // Regression (Phase 54 / manual-smoke follow-up): the top toolbar must wrap
+    // onto multiple rows when the window is narrow so every control (including
+    // Stop) stays inside the window instead of overflowing off the right edge.
+    let (_rt, addr) = start_mock();
+    let (_dir, mut app) = test_app_with_config(&format!(
+        r#"{{
+            "listen_addr": "127.0.0.1:0",
+            "models": [
+                {{ "id": "ep", "base_url": "http://{addr}/v1",
+                   "upstream_models": [ {{ "id": "m", "tool_calling": true }} ] }}
+            ]
+        }}"#
+    ));
+    app.mode = Mode::Agent;
+    app.model = "m".to_string();
+    app.input = "USE_RUN_COMMAND".to_string();
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(700.0, 640.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run();
+
+    harness
+        .query_by_label("Send")
+        .expect("Send button")
+        .click_accesskit();
+
+    // Wait until a blocking tool is visibly running so Stop is present.
+    pump_until(&mut harness, |st| !st.pending_tool_calls.is_empty());
+
+    let stop = harness.query_by_label("Stop").expect("Stop button").rect();
+    assert!(
+        stop.left() >= 0.0 && stop.right() <= 700.0,
+        "Stop should fit within the 700px window, got {stop:?}"
+    );
+}
+
+#[test]
 fn smoke_message_input_remains_visible_with_default_panels_at_900px() {
     let (_dir, app) = test_app();
     let mut harness = egui_kittest::Harness::builder()
