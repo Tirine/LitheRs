@@ -3203,21 +3203,11 @@ impl LitheApp {
         let mut open_requested: Option<FileReference> = None;
         let scroll_target = self.need_scroll_to.take();
         let search_active = !self.search_query.trim().is_empty() && !self.search_results.is_empty();
-        tracing::trace!(
-            available_width = ui.available_width(),
-            clip = ?ui.clip_rect(),
-            "message_list layout"
-        );
         let scroll_out = egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                tracing::trace!(
-                    scroll_available_width = ui.available_width(),
-                    scroll_clip = ?ui.clip_rect(),
-                    "message_list scroll content layout"
-                );
                 ui.horizontal(|ui| {
                     if self.visible > self.visible_messages && ui.button("Hide older").clicked() {
                         self.visible = lithe_proxy::proxy::paging::page_collapse(
@@ -3454,11 +3444,7 @@ impl LitheApp {
                                             // paragraph; a flat `ui.label`
                                             // keeps its natural width and
                                             // widens the scroll content.
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(
-                                                    ui.available_width(),
-                                                    ui.available_height(),
-                                                ),
+                                            ui.with_layout(
                                                 egui::Layout::left_to_right(egui::Align::Min)
                                                     .with_main_wrap(true),
                                                 |ui| {
@@ -3823,7 +3809,7 @@ impl LitheApp {
         let input_rows = draft_visual_rows(&self.input);
         let row_height = ui.text_style_height(&egui::TextStyle::Body);
         let max_input_height = CHAT_INPUT_MAX_ROWS as f32 * row_height + 6.0;
-        let input_scroll = egui::ScrollArea::vertical()
+        egui::ScrollArea::vertical()
             .id_salt("chat_input_scroll")
             .max_height(max_input_height)
             .auto_shrink([false, true])
@@ -3837,12 +3823,6 @@ impl LitheApp {
                         .desired_width(f32::INFINITY),
                 );
             });
-        tracing::trace!(
-            content_width = input_scroll.content_size.x,
-            inner_width = input_scroll.inner_rect.width(),
-            overflow = input_scroll.content_size.x - input_scroll.inner_rect.width(),
-            "chat_input scroll geometry"
-        );
         if submit_after {
             self.submit();
         }
