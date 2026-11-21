@@ -3531,6 +3531,7 @@ impl LitheApp {
 
             let mut selection: Option<String> = None;
             egui::ScrollArea::vertical()
+                .id_salt("file_editor_scroll")
                 .max_height(FILE_EDITOR_HEIGHT)
                 .show(ui, |ui| {
                     let output = egui::TextEdit::multiline(&mut content)

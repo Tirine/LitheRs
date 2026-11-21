@@ -1479,7 +1479,7 @@ the fix there.
   - [x] 61.4.2 Support horizontal scrolling or wrapping for long config/session content; manually verify narrow and short windows.
 - [x] 61.5 — Fix duplicate egui widget IDs
   - [x] 61.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
-  - [ ] 61.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears with multiple messages/tool sections. A baseline guard exists (`smoke_no_widget_id_clash_in_workspace_tree`, 61.7.4); the user-reported file-open overlay is not yet reproduced — see the "Open issue — file-open overlay" note below.
+  - [x] 61.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears. Root cause found and fixed: the message list and file editor each create a vertical `ScrollArea` on the same `CentralPanel` `Ui`; both default to the id salt `"scroll_area"`, so they share an `Id`. Fixed with `.id_salt("file_editor_scroll")`; `smoke_no_widget_id_clash_in_workspace_tree` now reproduces and passes (see "Resolved — file-open overlay" note).
 - [ ] 61.6 — Show tools while running and make Stop terminate blocking commands
   - [ ] 61.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
   - [ ] 61.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
@@ -1520,40 +1520,32 @@ Coverage:
   exercised, not run_command/git/MCP/skills), 58.4.2 (tool-step rendering yes;
   mid-tool abort no), 61.6.1 (lifecycle events + result update yes; pending-row
   intermediate state and cancellation no).
-- Still manual: 45.5.2, 59.3.2, 61.5.2 (visual repro), 61.6.2, 61.6.3,
-  61.7.5, 61.8.1.
+- Still manual: 45.5.2, 59.3.2, 61.6.2, 61.6.3, 61.7.5, 61.8.1.
 
-### Open issue — file-open overlay (egui widget-ID clash), 2026-11-21
+### Resolved — file-open overlay (egui widget-ID clash), 2026-11-21
 
 User report: clicking a file in the UI shows a red overlay box ("Second use of
-Widget ID …") instead of / over the file editor. Findings so far:
+Widget ID …") instead of / over the file editor.
 
-- The red overlay is egui's painted `check_for_id_clash` debug warning: two
-  interactive widgets share an `Id`. It is drawn on the Debug layer (topmost),
-  never logged, does not panic (unless the missing-glyph fallback is hit), and
-  does not affect hit-testing — the file may still open underneath.
-- `output-debug-ui.log` (17:07–17:08 run) contains no app-level error, panic,
-  or widget-ID warning, so runtime logs cannot detect it.
-- Added `smoke_no_widget_id_clash_in_workspace_tree` as a baseline guard (see
-  61.7.4): it renders the full UI (workspace tree, tool-step messages, open
-  `Cargo.toml`) and asserts zero painted clash warnings. It passes today, and a
-  shape-scan of the user's real session file also found none — so the exercised
-  states do not reproduce the report.
-- Added `tracing::debug!`/`warn!` to the two open paths (`open_file_by_path`,
-  `open_file_at`) so a run with `RUST_LOG=lithe_ui=debug` records which open
-  path was taken and whether the read failed.
+Root cause: the conversation message list and the file editor each create a
+vertical `ScrollArea::vertical()` on the **same** `CentralPanel` `Ui`. egui
+0.37's `ScrollArea` defaults to the id salt `"scroll_area"` and builds its id
+with `ui.make_persistent_id`, so two scroll areas on one `Ui` resolve to the
+same `Id` (`CEC7` in the repro). egui paints the "🔥 First/Second use of widget
+ID" debug text at each widget rect (right edge — the two scrollbars), with no
+log entry and no panic.
 
-Reproduction candidates still to try (pick these next):
+Fix: give the file editor's vertical `ScrollArea` an explicit salt
+(`.id_salt("file_editor_scroll")` in `file_editor`, `src/bin/lithe-ui.rs`).
+Use the same per-instance salt pattern when adding a second scroll area (or
+repeated widgets) to a `Ui`.
 
-- Open via a file-reference link (`open_file_at`, Phase 66.1) rather than the
-  tree button; open the same file both ways.
-- Render two drafts sharing a constant hint text (automation drafts, skill
-  overrides) or duplicate session titles in the sessions panel — both render
-  looped `TextEdit`/`selectable_label`s without explicit IDs.
-- Open a large file that overflows the editor area, or open while the message
-  list is scrolled / the paging window is small.
-- If a clash is found: fix with explicit per-row/per-instance IDs (pattern from
-  61.5.1). Do not disable `warn_on_id_clash` globally.
+Regression coverage: `smoke_no_widget_id_clash_in_workspace_tree` now reproduces
+the report and fails without the fix (4 clash warnings), passes with it. The
+detector previously searched for "use of Widget ID" (capital W) and never
+matched egui's lowercase warning text; it now matches `"use of widget ID"` and
+`🔥`. The `output-debug-ui.log` open-path debug traces (`open_file_by_path` /
+`open_file_at`) remain in place to record which open path was taken.
 
 - [ ] 61.8 — Manual verification
   - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
