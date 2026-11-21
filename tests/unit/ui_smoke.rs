@@ -662,6 +662,55 @@ fn smoke_toolbar_stop_reachable_at_narrow_width() {
 }
 
 #[test]
+fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
+    // Regression (2026-11-21 user report): typing past ~2-3 lines in the chat
+    // input was invisible — the fixed-height multiline TextEdit clips overflow
+    // without scrolling. The editor must auto-grow with the draft (up to a row
+    // cap) inside a stick-to-bottom scroll area, so content stays within the
+    // window and Send remains reachable.
+    let (_dir, mut app) = test_app();
+    app.input = (0..30)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(900.0, 700.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(8);
+
+    let editor = harness
+        .query_all_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .into_iter()
+        .find(|n| n.value().is_some_and(|v| !v.trim().is_empty()))
+        .expect("chat input TextEdit node");
+    // With 30 hard lines the editor must grow well past the old fixed 3-row
+    // box (pre-fix height was ~70px).
+    assert!(
+        editor.rect().height() >= 150.0,
+        "chat input should auto-grow with the draft, got height {:?}",
+        editor.rect().height()
+    );
+    assert!(
+        editor.rect().right() <= 900.0,
+        "chat input should stay within the window width, got {:?}",
+        editor.rect()
+    );
+    let send = harness.query_by_label("Send").expect("Send button");
+    assert!(
+        send.rect().top() >= 0.0 && send.rect().bottom() <= 700.0,
+        "Send stays reachable with a long draft, got {:?}",
+        send.rect()
+    );
+}
+
+#[test]
 fn smoke_message_input_remains_visible_with_default_panels_at_900px() {
     let (_dir, app) = test_app();
     let mut harness = egui_kittest::Harness::builder()

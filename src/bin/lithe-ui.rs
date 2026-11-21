@@ -46,13 +46,21 @@ const DEFAULT_MODEL: &str = "mix (default)";
 const MAX_GLOBAL_SEARCH_HITS: usize = 50;
 /// Upper bound on the in-memory agent-event ring buffer.
 const MAX_EVENT_LOG_LEN: usize = 500;
-/// Vertical space reserved below the message list (input area + footer).
-const MESSAGE_LIST_BOTTOM_RESERVE: f32 = 70.0;
+/// Vertical space reserved below the message list (input area + footer). This
+/// must cover the chat input's maximum grown height (see CHAT_INPUT_MAX_ROWS)
+/// plus its action buttons, so the input never pushes past the window bottom.
+const MESSAGE_LIST_BOTTOM_RESERVE: f32 = 180.0;
 /// Minimum height of the file editor scroll area.
 const FILE_EDITOR_HEIGHT: f32 = 160.0;
 /// Vertical space reserved below the open file editor for the input area
 /// (draft editor + action buttons + separators).
 const FILE_EDITOR_BOTTOM_RESERVE: f32 = 140.0;
+/// Maximum rows the chat input auto-grows to before its scroll area takes over.
+const CHAT_INPUT_MAX_ROWS: usize = 6;
+/// Assumed characters per row when estimating the chat input's wrapped-line
+/// count. Kept conservative (low) so the estimate never undercounts and hides
+/// text behind the editor's box.
+const CHAT_INPUT_CHARS_PER_ROW: usize = 60;
 /// Max characters of a tool-result snippet shown inline in the conversation.
 const TOOL_RESULT_SNIPPET_LEN: usize = 160;
 /// Max characters of a tool result persisted into session history.
@@ -93,6 +101,18 @@ fn reasoning_summary(reasoning: &str) -> String {
     } else {
         head
     }
+}
+
+/// Estimate the visual rows a chat draft occupies: one row per hard line plus
+/// an allowance for soft-wrapped continuation lines. Used to auto-grow the
+/// input editor with its content (conservative per-row width means the estimate
+/// over-counts rather than hiding text).
+fn draft_visual_rows(draft: &str) -> usize {
+    let mut rows = 0usize;
+    for line in draft.split('\n') {
+        rows += 1 + line.chars().count().saturating_sub(1) / CHAT_INPUT_CHARS_PER_ROW;
+    }
+    rows.max(1)
 }
 
 /// Byte index of the start of 1-based `line` in `content`, clamped to the end
@@ -3735,14 +3755,28 @@ impl LitheApp {
         }
 
         // The editor spans its own row so the action buttons below are never
-        // pushed past the window's right edge at narrow widths.
-        ui.add(
-            egui::TextEdit::multiline(&mut self.input)
-                .id(input_id)
-                .hint_text("Type a message… (Enter send, Shift+Enter newline)")
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
+        // pushed past the window's right edge at narrow widths. It auto-grows
+        // with the draft up to a row cap; beyond that the outer scroll area
+        // takes over and sticks to the bottom, so the newest lines and the
+        // caret stay visible (a bare multiline `TextEdit` clips overflow
+        // without scrolling).
+        let input_rows = draft_visual_rows(&self.input);
+        let row_height = ui.text_style_height(&egui::TextStyle::Body);
+        let max_input_height = CHAT_INPUT_MAX_ROWS as f32 * row_height + 6.0;
+        egui::ScrollArea::vertical()
+            .id_salt("chat_input_scroll")
+            .max_height(max_input_height)
+            .auto_shrink([false, true])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.input)
+                        .id(input_id)
+                        .hint_text("Type a message… (Enter send, Shift+Enter newline)")
+                        .desired_rows(input_rows)
+                        .desired_width(f32::INFINITY),
+                );
+            });
         if submit_after {
             self.submit();
         }
