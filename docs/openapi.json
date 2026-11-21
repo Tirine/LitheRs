@@ -13,6 +13,12 @@
         "responses": { "200": { "description": "OK" } }
       }
     },
+    "/openapi.json": {
+      "get": {
+        "summary": "This OpenAPI document",
+        "responses": { "200": { "description": "OpenAPI 3.1 JSON" } }
+      }
+    },
     "/v1/models": {
       "get": {
         "summary": "List models",
@@ -33,11 +39,25 @@
         "responses": { "200": { "description": "Completion" } }
       }
     },
+    "/v1/admin/": {
+      "get": {
+        "summary": "Admin dashboard (HTML)",
+        "security": [{ "AdminToken": [] }],
+        "responses": { "200": { "description": "Admin dashboard HTML" } }
+      }
+    },
     "/v1/admin/status": {
       "get": {
         "summary": "Proxy status",
         "security": [{ "AdminToken": [] }],
         "responses": { "200": { "description": "Proxy status" } }
+      }
+    },
+    "/v1/admin/signatures": {
+      "get": {
+        "summary": "Stored thought signatures",
+        "security": [{ "AdminToken": [] }],
+        "responses": { "200": { "description": "Thought signature cache" } }
       }
     }
   },

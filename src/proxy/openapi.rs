@@ -27,9 +27,12 @@ mod tests {
         let paths = v["paths"].as_object().expect("paths object");
         for p in [
             "/healthz",
+            "/openapi.json",
             "/v1/models",
             "/v1/chat/completions",
+            "/v1/admin/",
             "/v1/admin/status",
+            "/v1/admin/signatures",
         ] {
             assert!(paths.contains_key(p), "missing path {p}");
         }
