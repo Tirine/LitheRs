@@ -616,6 +616,18 @@ impl Router {
             .min()
     }
 
+    /// The smallest context-window cap among the non-compaction deployments
+    /// serving `model_id`. None when the model is unknown or has no cap.
+    /// Used by the UI to render conversation-window usage.
+    pub fn context_window_for_model(&self, model_id: &str) -> Option<u64> {
+        self.pools
+            .get(model_id)?
+            .iter()
+            .filter(|d| !d.compaction_only)
+            .filter_map(|d| d.context_window_tokens)
+            .min()
+    }
+
     /// All compaction-only deployments across pools, ordered smallest chunk
     /// budget first (ties by id). Cooled-down deployments are excluded; an
     /// empty result means every compactor is cooling down.

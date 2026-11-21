@@ -140,6 +140,27 @@ pub(super) fn plan_compaction(
     }
 }
 
+/// Counts-only preview of how a summarize/manual compaction would slice a
+/// conversation: head preserved verbatim, history summarized, tail retained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BufferPreview {
+    pub head:    usize,
+    pub history: usize,
+    pub tail:    usize,
+}
+
+/// Compute a [`BufferPreview`] for a message array using the same plan logic
+/// as `compact_history`. Pure and synchronous; the UI uses it to preview a
+/// manual "Summarize" action before applying it.
+pub fn buffer_preview(messages: &[Value], window_size_turns: usize) -> BufferPreview {
+    let plan = plan_compaction(messages, DEFAULT_COMPACTOR_BUDGET, window_size_turns);
+    BufferPreview {
+        head:    plan.head.len(),
+        history: plan.history.len(),
+        tail:    plan.tail.len(),
+    }
+}
+
 /// Strip tool machinery from chunk messages before sending them to a
 /// compactor: assistant `tool_calls` (and nonstandard extra fields) are
 /// removed, and `tool` role results become short user stubs. Compactors

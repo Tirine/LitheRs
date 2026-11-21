@@ -31,6 +31,8 @@ pub struct DeploymentStatus {
     pub cooldown_until:     Option<Instant>,
     /// Relay-failed exclusion end, if any.
     pub relay_failed_until: Option<Instant>,
+    /// Optional context window capacity (tokens) for this model.
+    pub context_window:     Option<u64>,
     /// Per-window usage (request + token limits).
     pub windows:            Vec<WindowStatus>,
 }
@@ -55,6 +57,7 @@ impl Router {
                     base_url:           d.base_url.clone(),
                     unlimited:          d.is_unlimited(),
                     quota_group:        d.quota_group.clone(),
+                    context_window:     d.context_window_tokens,
                     requests_served:    d
                         .requests_served
                         .load(std::sync::atomic::Ordering::Relaxed),

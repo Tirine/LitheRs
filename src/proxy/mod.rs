@@ -454,6 +454,12 @@ fn estimate_tokens(body: &Value) -> u64 {
     (chars as u64 / 4).saturating_add(reserve.min(4096))
 }
 
+/// Token estimate for an array of chat messages (all roles), using the proxy
+/// chars/4 heuristic. Public so the UI can render context-window usage.
+pub fn estimate_messages_tokens(messages: &[Value]) -> u64 {
+    messages.iter().map(|m| (message_chars(m) as u64) / 4).sum()
+}
+
 fn upstream_url(base: &str) -> String { format!("{}/chat/completions", base.trim_end_matches('/')) }
 
 fn error_response_with_retry(
