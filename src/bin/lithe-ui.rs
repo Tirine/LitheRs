@@ -3208,7 +3208,7 @@ impl LitheApp {
             clip = ?ui.clip_rect(),
             "message_list layout"
         );
-        egui::ScrollArea::vertical()
+        let scroll_out = egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
             .stick_to_bottom(true)
@@ -3482,6 +3482,12 @@ impl LitheApp {
                     });
                 }
             });
+        tracing::trace!(
+            content_width = scroll_out.content_size.x,
+            inner_width = scroll_out.inner_rect.width(),
+            overflow = scroll_out.content_size.x - scroll_out.inner_rect.width(),
+            "message_list scroll geometry"
+        );
 
         if retry_requested {
             self.retry();
@@ -3801,7 +3807,7 @@ impl LitheApp {
         let input_rows = draft_visual_rows(&self.input);
         let row_height = ui.text_style_height(&egui::TextStyle::Body);
         let max_input_height = CHAT_INPUT_MAX_ROWS as f32 * row_height + 6.0;
-        egui::ScrollArea::vertical()
+        let input_scroll = egui::ScrollArea::vertical()
             .id_salt("chat_input_scroll")
             .max_height(max_input_height)
             .auto_shrink([false, true])
@@ -3815,6 +3821,12 @@ impl LitheApp {
                         .desired_width(f32::INFINITY),
                 );
             });
+        tracing::trace!(
+            content_width = input_scroll.content_size.x,
+            inner_width = input_scroll.inner_rect.width(),
+            overflow = input_scroll.content_size.x - input_scroll.inner_rect.width(),
+            "chat_input scroll geometry"
+        );
         if submit_after {
             self.submit();
         }
