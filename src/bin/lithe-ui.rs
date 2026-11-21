@@ -67,6 +67,21 @@ const GIT_UNTRACKED_COLOR: egui::Color32 = egui::Color32::from_rgb(150, 150, 160
 /// Truncate `s` to at most `max` characters without splitting a UTF-8 scalar.
 fn truncate_chars(s: &str, max: usize) -> String { s.chars().take(max).collect() }
 
+/// Max characters shown in a folded Thinking-block summary line.
+const REASONING_SUMMARY_LEN: usize = 80;
+
+/// Compact one-line summary for a folded thinking block: the head of the
+/// reasoning text, with an ellipsis when it was truncated.
+fn reasoning_summary(reasoning: &str) -> String {
+    let total_chars = reasoning.chars().count();
+    let head = truncate_chars(reasoning, REASONING_SUMMARY_LEN);
+    if head.chars().count() < total_chars {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
 /// Byte index of the start of 1-based `line` in `content`, clamped to the end
 /// when the line does not exist.
 fn line_start_byte_index(content: &str, line: usize) -> usize {
@@ -473,6 +488,19 @@ struct LitheApp {
     /// Whether tool calls are rendered inside the conversation (persisted
     /// across restarts; falls back to the config default).
     show_tool_calls:               bool,
+    /// Whether reasoning/thinking blocks are rendered inside the conversation
+    /// (persisted across restarts; falls back to the config default).
+    show_reasoning:                bool,
+    /// When true, completed messages open with their Thinking block collapsed
+    /// to a summary line; while streaming the block stays open (config).
+    auto_fold_reasoning:           bool,
+    /// Per-run reasoning effort override for the active deployment (`minimal`/
+    /// `low`/`medium`/`high`/`xhigh`); `None` = off (let the proxy's config
+    /// apply). Persisted across restarts.
+    reasoning_effort:              Option<String>,
+    /// Message indices whose Thinking block the user has expanded (completed
+    /// messages); streaming messages are always expanded regardless.
+    expanded_thinking:             std::collections::HashSet<usize>,
     /// Tool calls started during an agent run but not yet finished, keyed by
     /// call id -> (name, arguments), so a Finished event can pair with its
     /// Started event to render a complete tool step.
@@ -581,6 +609,13 @@ impl LitheApp {
             .show_tool_calls_in_conversation;
         let show_tool_calls = ui_state.show_tool_calls.unwrap_or(default_show_tool_calls);
 
+        let cfg = boot.state.0.config.read().unwrap();
+        let default_show_reasoning = cfg.show_reasoning_in_conversation;
+        let show_reasoning = ui_state.show_reasoning.unwrap_or(default_show_reasoning);
+        let auto_fold_reasoning = cfg.auto_fold_reasoning;
+        let reasoning_effort = ui_state.reasoning_effort.clone();
+        drop(cfg);
+
         let mut app = Self {
             state: boot.state.clone(),
             session: ChatSession::new(boot.state.0.clone()),
@@ -657,6 +692,10 @@ impl LitheApp {
             last_workspace_refresh: std::time::Instant::now(),
             workspace_rx: None,
             show_tool_calls,
+            show_reasoning,
+            auto_fold_reasoning,
+            reasoning_effort,
+            expanded_thinking: HashSet::new(),
             pending_tool_calls: HashMap::new(),
             summarize_preview: None,
             summarize_rx: None,
@@ -2502,6 +2541,24 @@ impl LitheApp {
         }
     }
 
+    /// Persist the toolbar-scoped UI toggles (mode, tool calls, reasoning show,
+    /// per-run effort) into the session's `ui_state.json`.
+    fn persist_ui_state(&self) {
+        let mode_name = if self.mode == Mode::Agent {
+            "agent"
+        } else {
+            "chat"
+        };
+        let state = ui_state::UiState {
+            mode:             Some(mode_name.to_string()),
+            show_tool_calls:  Some(self.show_tool_calls),
+            show_reasoning:   Some(self.show_reasoning),
+            reasoning_effort: self.reasoning_effort.clone(),
+        };
+        let path = ui_state::ui_state_path(std::path::Path::new(&self.session_dir));
+        log_io_error("save_ui_state", ui_state::save_ui_state(&path, &state));
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         // Top toolbar. Panel-visibility selectors come first so they stay
         // reachable in narrow/portrait windows where the toolbar overflows.
@@ -2533,21 +2590,8 @@ impl LitheApp {
                     ui.selectable_value(&mut self.mode, Mode::Chat, "Chat");
                     ui.selectable_value(&mut self.mode, Mode::Agent, "Agent");
                 });
-            let ui_state_path = ui_state::ui_state_path(std::path::Path::new(&self.session_dir));
-            let mode_name = if self.mode == Mode::Agent {
-                "agent"
-            } else {
-                "chat"
-            };
             if self.mode != mode_before {
-                let state = ui_state::UiState {
-                    mode:            Some(mode_name.to_string()),
-                    show_tool_calls: Some(self.show_tool_calls),
-                };
-                log_io_error(
-                    "save_ui_state",
-                    ui_state::save_ui_state(&ui_state_path, &state),
-                );
+                self.persist_ui_state();
             }
             ui.separator();
             if ui
@@ -2555,14 +2599,14 @@ impl LitheApp {
                 .on_hover_text("Show tool calls from agent steps and chat-mode streams")
                 .changed()
             {
-                let state = ui_state::UiState {
-                    mode:            Some(mode_name.to_string()),
-                    show_tool_calls: Some(self.show_tool_calls),
-                };
-                log_io_error(
-                    "save_ui_state",
-                    ui_state::save_ui_state(&ui_state_path, &state),
-                );
+                self.persist_ui_state();
+            }
+            if ui
+                .checkbox(&mut self.show_reasoning, "Reasoning")
+                .on_hover_text("Show reasoning/thinking blocks in the conversation")
+                .changed()
+            {
+                self.persist_ui_state();
             }
             if self.loading {
                 ui.separator();
@@ -2737,6 +2781,9 @@ impl LitheApp {
                 ui.add_space(4.0);
                 let start =
                     lithe_proxy::proxy::paging::visible_start(self.visible, self.messages.len());
+                // Reasoning-block toggle clicks are collected here and applied
+                // after the loop, since the loop borrows `self.messages`.
+                let mut thinking_toggles: Vec<(usize, bool)> = Vec::new();
                 for (i, msg) in self.messages[start..].iter().enumerate() {
                     let index = start + i;
                     let is_match = search_active && self.search_results.contains(&index);
@@ -2761,10 +2808,21 @@ impl LitheApp {
                                     retry_requested = true;
                                 }
                             });
-                            if let Some(reasoning) = &msg.reasoning {
-                                ui.collapsing("Thinking", |ui| {
-                                    ui.label(reasoning);
-                                });
+                            if self.show_reasoning
+                                && let Some(reasoning) = &msg.reasoning
+                            {
+                                let is_streaming = self.loading
+                                    && index == self.messages.len() - 1
+                                    && msg.role == "assistant";
+                                if let Some(now_open) = render_reasoning_block(
+                                    ui,
+                                    is_streaming,
+                                    self.auto_fold_reasoning,
+                                    self.expanded_thinking.contains(&index),
+                                    reasoning,
+                                ) {
+                                    thinking_toggles.push((index, now_open));
+                                }
                             }
                             if self.show_tool_calls && !msg.tool_calls.is_empty() {
                                 ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
@@ -2853,6 +2911,13 @@ impl LitheApp {
                         );
                     }
                     ui.add_space(4.0);
+                }
+                for (index, now_open) in thinking_toggles {
+                    if now_open {
+                        self.expanded_thinking.insert(index);
+                    } else {
+                        self.expanded_thinking.remove(&index);
+                    }
                 }
                 if self.loading {
                     ui.horizontal(|ui| {
@@ -3260,6 +3325,43 @@ fn render_search_highlighted(
             ui.label(&content[cursor..]);
         }
     });
+}
+
+/// Render one message's Thinking block. While the trailing assistant message is
+/// still streaming the block stays open so deltas are visible live; completed
+/// messages fold to a summary line unless the user expanded them (or folding is
+/// disabled). Returns `Some(now_open)` when this block's toggle was clicked
+/// this frame, so the caller can mirror the new open state in its own expansion
+/// tracking after the render pass (avoids mutating shared state mid-borrow).
+fn render_reasoning_block(
+    ui: &mut egui::Ui,
+    is_streaming: bool,
+    auto_fold: bool,
+    user_expanded: bool,
+    reasoning: &str,
+) -> Option<bool> {
+    let default_open = !auto_fold;
+    let open = is_streaming || user_expanded || default_open;
+    let id = ui.make_persistent_id("thinking");
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        id,
+        default_open,
+    );
+    state.set_open(open);
+
+    let header = if is_streaming {
+        "Thinking…".to_string()
+    } else {
+        format!("Thinking · {}", reasoning_summary(reasoning))
+    };
+    let header_resp = state.show_header(ui, |ui| {
+        ui.strong(header);
+    });
+    let (toggle_resp, _, _body) = header_resp.body(|ui| {
+        ui.label(reasoning);
+    });
+    toggle_resp.clicked().then_some(!open)
 }
 
 impl LitheApp {

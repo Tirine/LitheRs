@@ -253,3 +253,55 @@ fn harness_renders_pending_changes_panel() {
     let mut harness = create_harness(app);
     harness.run_steps(5);
 }
+
+#[test]
+fn reasoning_summary_keeps_short_text_unchanged() {
+    assert_eq!(super::reasoning_summary("step-by-step"), "step-by-step");
+}
+
+#[test]
+fn reasoning_summary_truncates_long_text_with_ellipsis() {
+    let long = "x".repeat(super::REASONING_SUMMARY_LEN + 10);
+    let summary = super::reasoning_summary(&long);
+    assert!(summary.ends_with('…'), "expected ellipsis suffix");
+    assert_eq!(summary.chars().count(), super::REASONING_SUMMARY_LEN + 1);
+}
+
+#[test]
+fn harness_renders_reasoning_block_when_shown() {
+    let (_dir, mut app) = test_app();
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "hi".to_string(),
+        reasoning:  Some("step-by-step".to_string()),
+        tool_calls: vec![],
+    });
+    // Production submissions grow the visible window as messages are added; the
+    // harness must do the same so the message is rendered.
+    app.visible = app.messages.len();
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness.query_by_label("Thinking · step-by-step").is_some(),
+        "expected the reasoning block header to be rendered"
+    );
+}
+
+#[test]
+fn harness_hides_reasoning_block_when_toggle_off() {
+    let (_dir, mut app) = test_app();
+    app.show_reasoning = false;
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "hi".to_string(),
+        reasoning:  Some("step-by-step".to_string()),
+        tool_calls: vec![],
+    });
+    app.visible = app.messages.len();
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness.query_by_label("Thinking · step-by-step").is_none(),
+        "expected the reasoning block to be hidden when the toggle is off"
+    );
+}
