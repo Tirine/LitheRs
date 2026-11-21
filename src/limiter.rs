@@ -1,9 +1,7 @@
 use {
+    crate::utils::{budgets, deque::HybridDeque, vec::HybridVec},
     serde::{Deserialize, Serialize},
-    std::{
-        collections::VecDeque,
-        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-    },
+    std::time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// Current wall-clock time as milliseconds since the UNIX epoch.
@@ -92,6 +90,11 @@ impl QuotaGroup {
     }
 }
 
+/// One window's event list: inline up to the budgeted capacity, spilling to
+/// the heap beyond it (a fixed ring silently overwriting would corrupt
+/// rate-limit accounting under bursts).
+type WindowEvents = HybridDeque<(u64, u64), { budgets::proxy::LIMITER_WINDOW_EVENTS }>;
+
 /// A sliding window counting weighted events (requests weigh 1, tokens weigh n)
 /// over a fixed period. Events carry epoch-millis timestamps so the window
 /// survives restarts exactly (monotonic `Instant`s cannot represent time
@@ -102,7 +105,7 @@ struct SlidingWindow {
     value:  u64,
     period: Duration,
     /// (epoch_ms, amount), oldest first.
-    events: VecDeque<(u64, u64)>,
+    events: WindowEvents,
 }
 
 impl SlidingWindow {
@@ -110,7 +113,7 @@ impl SlidingWindow {
         Self {
             value:  limit.value,
             period: limit.period(),
-            events: VecDeque::new(),
+            events: WindowEvents::new(),
         }
     }
 
@@ -144,8 +147,8 @@ pub struct LimiterSnapshot {
 
 #[derive(Debug)]
 pub struct Limiter {
-    request_windows: Vec<SlidingWindow>,
-    token_windows:   Vec<SlidingWindow>,
+    request_windows: HybridVec<SlidingWindow, { budgets::proxy::LIMITER_WINDOWS }>,
+    token_windows:   HybridVec<SlidingWindow, { budgets::proxy::LIMITER_WINDOWS }>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -215,7 +218,7 @@ impl Limiter {
     /// Snapshot current windows for persistence. Events already carry epoch
     /// millis, so this is a direct copy.
     pub fn snapshot(&self) -> LimiterSnapshot {
-        let windows = |ws: &Vec<SlidingWindow>| {
+        let windows = |ws: &HybridVec<SlidingWindow, { budgets::proxy::LIMITER_WINDOWS }>| {
             ws.iter()
                 .map(|w| {
                     WindowSnapshot {

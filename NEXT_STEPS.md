@@ -1921,3 +1921,27 @@ correctness bug was found; these are robustness/perf/docs gaps.
       per frame (lithe-ui.rs:1272-1274). Cache per text span.
 - [x] R19 — Harness test `harness_ui_has_toolbar_heading` is a no-op TODO
       asserting nothing (tests/unit/ui.rs:67-74). Replace with a working query.
+
+## U-series — Embedded-friendly utils library (worktree `feat/lithe-utils`)
+
+Goal: build an embedded-friendly utils library where the build declares a fixed
+set of stack-resident objects; everything else lives on the heap. Config is
+Rust (`src/utils/budgets.rs`), not a build script; a cap of `0` means heap-only.
+Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
+(RingBuffer/ObjectPool/FixedHeap, overwrite vs reject per use).
+
+- [x] U1 — Scaffold: `src/utils/mod.rs`, `src/utils/budgets.rs` (budget manifest + test stub), `pub mod utils;` in `src/lib.rs`, `tests/unit/budgets.rs`
+      (positivity + 16 KiB stack-footprint guardrail). Flags: fmt --check,
+      clippy --all-targets -D warnings, test --all-targets, build --release all
+      pass. (include! path fixed to `../../tests/unit/budgets.rs`; positivity
+      checks are compile-time const assertions.)
+- [x] U2 — `HybridDeque`/`FixedDeque` (+ `HybridVec`/`FixedVec`) — storage layer,
+      unsafe isolated, tests, Miri. Verified with Miri (21 utils tests passed clean)
+      and full verification gates.
+- [x] U3 — `RingBuffer` (fixed; overwrite vs reject modes). Verified with Miri
+      (5 ring-buffer tests passed clean) and full verification gates.
+- [ ] U4 — Port hot sites: `SlidingWindow.events` (HybridDeque), window vectors,
+      SSE reassembly tail, UI `queue`/`search_results`/`pending_tool_calls`;
+      each port carries a regression test.
+- [ ] U5+ — `HybridMap`, `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList`
+      only when profiling justifies.
