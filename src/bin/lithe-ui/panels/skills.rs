@@ -1,0 +1,91 @@
+use crate::*;
+
+impl LitheApp {
+    pub(crate) fn skills_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Skills");
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut agent_state = self.agent_state.lock().unwrap();
+            for skill in &self.skills {
+                let mut active = agent_state
+                    .active_skills()
+                    .contains(&skill.name().to_string());
+                if ui.checkbox(&mut active, skill.name()).changed() {
+                    if active {
+                        agent_state.activate_skill(skill.name());
+                    } else {
+                        agent_state.deactivate_skill(skill.name());
+                    }
+                }
+            }
+        });
+        ui.separator();
+        ui.collapsing("Skill overrides", |ui| {
+            for (name, draft) in &mut self.skill_override_drafts {
+                ui.push_id(name, |ui| {
+                    ui.strong(name);
+                    ui.horizontal(|ui| {
+                        ui.label("Model:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.model)
+                                .hint_text("default")
+                                .desired_width(160.0),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Temp:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.temperature)
+                                .hint_text("unset")
+                                .desired_width(60.0),
+                        );
+                        ui.label("Max tokens:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.max_tokens)
+                                .hint_text("unset")
+                                .desired_width(80.0),
+                        );
+                    });
+                });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Apply skill overrides").clicked() {
+                    self.skill_override_status = self.save_skill_overrides();
+                }
+                if !self.skill_override_status.is_empty() {
+                    ui.label(&self.skill_override_status);
+                }
+            });
+        });
+        ui.separator();
+        ui.collapsing("Agent context", |ui| {
+            ui.label(format!("Model: {}", self.model));
+            ui.label(format!("Max iterations: {}", self.max_agent_iterations));
+            {
+                let agent_state = self.agent_state.lock().unwrap();
+                ui.label(format!("Workspace: {:?}", agent_state.workspace_root));
+                let tool_names: Vec<String> = agent_state
+                    .registry
+                    .iter()
+                    .map(|t| t.name().to_string())
+                    .collect();
+                ui.label(format!(
+                    "Tools ({}): {}",
+                    tool_names.len(),
+                    tool_names.join(", ")
+                ));
+                let active = agent_state.active_skills();
+                ui.label(format!(
+                    "Active skills ({}): {}",
+                    active.len(),
+                    if active.is_empty() {
+                        "none".to_string()
+                    } else {
+                        active.join(", ")
+                    }
+                ));
+            }
+            self.tool_test_section(ui);
+        });
+    }
+}

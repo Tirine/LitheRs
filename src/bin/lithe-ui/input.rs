@@ -1,0 +1,235 @@
+use crate::*;
+
+impl LitheApp {
+    pub(crate) fn input_area(&mut self, ui: &mut egui::Ui) {
+        // Input area.
+        ui.separator();
+        let input_id = ui.scope_id().with("chat_input");
+        let input_focused = ui.memory(|m| m.focused() == Some(input_id));
+
+        // Intercept plain Enter before the MultiEdit sees it. Shift+Enter
+        // passes through to the editor, which inserts a newline.
+        let mut submit_after = false;
+        if input_focused
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            && !ui.input(|i| i.modifiers.shift)
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+        {
+            submit_after = true;
+        }
+
+        // Agent-mode context buttons (70.1): inject explicit path/selection
+        // context into the draft prompt. Shown only in agent mode.
+        if self.mode == Mode::Agent {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        self.file_context_snippet().is_some(),
+                        egui::Button::new("+ File"),
+                    )
+                    .on_hover_text("Append the open file's path to the prompt")
+                    .clicked()
+                    && let Some(s) = self.file_context_snippet()
+                {
+                    self.append_context(s);
+                }
+                if ui
+                    .button("+ Directory")
+                    .on_hover_text("Append the directory of the open file (or the workspace root)")
+                    .clicked()
+                {
+                    self.append_context(self.directory_context_snippet());
+                }
+                if ui
+                    .add_enabled(
+                        self.selection_context_snippet().is_some(),
+                        egui::Button::new("+ Selection"),
+                    )
+                    .on_hover_text("Append the current editor selection")
+                    .clicked()
+                    && let Some(s) = self.selection_context_snippet()
+                {
+                    self.append_context(s);
+                }
+            });
+        }
+
+        // The editor spans its own row so the action buttons below are never
+        // pushed past the window's right edge at narrow widths. It auto-grows
+        // with the draft up to a row cap; beyond that the outer scroll area
+        // takes over and sticks to the bottom, so the newest lines and the
+        // caret stay visible (a bare multiline `TextEdit` clips overflow
+        // without scrolling).
+        let input_rows = draft_visual_rows(&self.input);
+        let row_height = ui.text_style_height(&egui::TextStyle::Body);
+        let max_input_height = CHAT_INPUT_MAX_ROWS as f32 * row_height + 6.0;
+        egui::ScrollArea::vertical()
+            .id_salt("chat_input_scroll")
+            .max_height(max_input_height)
+            .auto_shrink([false, true])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.input)
+                        .id(input_id)
+                        .hint_text("Type a message… (Enter send, Shift+Enter newline)")
+                        .desired_rows(input_rows)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+        if submit_after {
+            self.submit();
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Send").clicked() {
+                self.submit();
+            }
+            if !self.input.trim().is_empty() {
+                let est = self.pending_turn_token_estimate();
+                ui.weak(format!("≈ {est} tokens"));
+            }
+            if ui.button("Send later…").clicked() {
+                self.show_schedule_form = !self.show_schedule_form;
+            }
+        });
+    }
+
+    pub(crate) fn send_later_form(&mut self, ui: &mut egui::Ui) {
+        // Send-later schedule form.
+        if self.show_schedule_form {
+            ui.horizontal(|ui| {
+                ui.label("Delay:");
+                ui.add(
+                    egui::DragValue::new(&mut self.send_later_delay)
+                        .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
+                );
+                egui::ComboBox::from_id_salt("send_later_unit")
+                    .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
+                        self.send_later_unit,
+                    ))
+                    .show_ui(ui, |ui| {
+                        for unit in [
+                            lithe_proxy::proxy::delay::DelayUnit::Minutes,
+                            lithe_proxy::proxy::delay::DelayUnit::Hours,
+                            lithe_proxy::proxy::delay::DelayUnit::Days,
+                        ] {
+                            ui.selectable_value(
+                                &mut self.send_later_unit,
+                                unit,
+                                lithe_proxy::proxy::delay::delay_unit_label(unit),
+                            );
+                        }
+                    });
+                ui.label("or absolute UTC:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.send_later_datetime)
+                        .hint_text("YYYY-MM-DDTHH:MM[:SS]Z"),
+                );
+                if ui.button("Schedule").clicked() {
+                    let status = self.schedule_send_later();
+                    ui.horizontal(|ui| {
+                        ui.label(status);
+                    });
+                }
+            });
+            if !self.send_later_datetime.is_empty()
+                && lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime)
+                    .is_none()
+            {
+                ui.weak("datetime ignored: expected YYYY-MM-DDTHH:MM[:SS]Z");
+            }
+        }
+    }
+
+    pub(crate) fn status_footer(&mut self, ui: &mut egui::Ui) {
+        // Status footer: live proxy snapshot (model, tokens, headroom).
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            let snapshot = self
+                .state
+                .0
+                .router()
+                .status_snapshot(std::time::Instant::now());
+            let total_requests: u64 = snapshot.deployments.iter().map(|d| d.requests_served).sum();
+            let total_tokens: u64 = snapshot.deployments.iter().map(|d| d.tokens_served).sum();
+            ui.label(format!(
+                "Model: {} | requests: {} | tokens: {} | deployments: {}",
+                self.model,
+                total_requests,
+                total_tokens,
+                snapshot.deployments.len()
+            ));
+            ui.separator();
+            // Context-window usage indicator (token estimate cached across
+            // frames).
+            let tokens = self.conversation_tokens();
+            let model_id = if self.model == DEFAULT_MODEL {
+                "any"
+            } else {
+                &self.model
+            };
+            let window = if model_id == "any" {
+                self.state.0.router().min_response_context_any()
+            } else {
+                self.state.0.router().context_window_for_model(model_id)
+            };
+
+            if let Some(max_tokens) = window {
+                let frac = (tokens as f32) / (max_tokens as f32);
+                let color = if frac > 0.8 {
+                    egui::Color32::LIGHT_RED
+                } else {
+                    egui::Color32::LIGHT_GREEN
+                };
+                ui.add(
+                    egui::ProgressBar::new(frac.min(1.0))
+                        .desired_width(100.0)
+                        .fill(color)
+                        .text(format!("{}/{} ({:.0}%)", tokens, max_tokens, frac * 100.0)),
+                );
+            } else {
+                ui.label(format!("Tokens: {}", tokens));
+            }
+            ui.separator();
+            match self.last_served.as_deref() {
+                Some(key) => {
+                    ui.label(format!("last turn served by: {key}"));
+                },
+                None => {
+                    ui.label("last turn: not routed yet");
+                },
+            }
+            ui.separator();
+            // Headroom: first window of the most-recently-updated limited
+            // deployment.
+            let mut limited = snapshot
+                .deployments
+                .iter()
+                .filter(|d| !d.unlimited)
+                .collect::<Vec<_>>();
+            limited.sort_by_key(|d| std::cmp::Reverse(d.requests_served));
+            if let Some(d) = limited.first() {
+                let windows: Vec<String> = d
+                    .windows
+                    .iter()
+                    .map(|w| format!("{} {}/{}", w.kind, w.used, w.max))
+                    .collect();
+                ui.label(format!("limiter ({}): {}", d.model, windows.join(", ")));
+            } else {
+                ui.label("limiter: unlimited");
+            }
+            if !self.reload_status.is_empty() {
+                ui.separator();
+                ui.weak(&self.reload_status);
+            }
+            if !self.summarize_status.is_empty() {
+                ui.separator();
+                if self.summarize_status.starts_with("summarize failed") {
+                    ui.colored_label(egui::Color32::LIGHT_RED, &self.summarize_status);
+                } else {
+                    ui.weak(&self.summarize_status);
+                }
+            }
+        });
+    }
+}

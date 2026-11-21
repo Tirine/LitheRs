@@ -1,0 +1,196 @@
+use crate::*;
+
+mod context;
+mod events;
+
+impl LitheApp {
+    pub(crate) fn submit(&mut self) {
+        let prompt = self.input.clone();
+        if prompt.trim().is_empty() {
+            return;
+        }
+        self.input.clear();
+        self.queue.push_back(prompt);
+        self.drain_queue();
+    }
+
+    /// Re-run the last user turn: drop the trailing assistant response (and
+    /// any system messages after the last user prompt), then resend that
+    /// prompt through the normal submit path.
+    pub(crate) fn retry(&mut self) {
+        if self.loading {
+            return;
+        }
+        let snapshot: Vec<(String, String)> = self
+            .messages
+            .iter()
+            .map(|m| (m.role.clone(), m.content.clone()))
+            .collect();
+        let Some((prefix, prompt)) = lithe_proxy::proxy::retry::retry_target(&snapshot) else {
+            return;
+        };
+        self.messages.truncate(prefix);
+        self.mark_messages_changed();
+        self.save_history();
+        self.run_turn(prompt);
+    }
+
+    /// Resume the agent run from the preserved history of the last capped run,
+    /// with a fresh iteration budget. The history (assistant messages and tool
+    /// results) came from the `_lithe_agent` meta field of the previous run.
+    pub(crate) fn continue_agent(&mut self) {
+        if self.loading {
+            return;
+        }
+        let Some(history) = self.last_agent_history.take() else {
+            return;
+        };
+        self.resume_agent(history);
+    }
+
+    /// Retry a specific failed tool step: resume the agent from the history
+    /// truncated to just before the assistant message that issued that tool
+    /// call, so the model re-attempts it with prior context intact (70.2).
+    pub(crate) fn retry_tool_step(&mut self, call_id: &str) {
+        if self.loading {
+            return;
+        }
+        let Some(history) = self.last_agent_history.take() else {
+            return;
+        };
+        let Some(history) = truncated_history_for_retry(&history, call_id) else {
+            return;
+        };
+        self.resume_agent(history);
+    }
+
+    /// Spawn a fresh agent run from a preserved (or truncated) history, with
+    /// the scratchpad prefix, an appended assistant placeholder, and a fresh
+    /// iteration budget.
+    pub(crate) fn resume_agent(&mut self, mut history: Vec<Value>) {
+        if let Some(system) = self.scratchpad_system_message() {
+            history.insert(0, system);
+        }
+        self.messages.push(Message {
+            role:       "assistant".to_string(),
+            content:    String::new(),
+            reasoning:  None,
+            tool_calls: Vec::new(),
+        });
+        self.mark_messages_changed();
+        self.loading = true;
+        self.run_stopped = false;
+
+        let model = if self.model == DEFAULT_MODEL {
+            "any".to_string()
+        } else {
+            self.model.clone()
+        };
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.agent_events.clear();
+        // Keep pending (and interrupted) tool rows from the previous leg; a
+        // fresh call in this continuation adds its own row.
+        let cancel = tokio_util::sync::CancellationToken::new();
+        self.active_cancel = Some(cancel.clone());
+        self.agent_events_rx = Some(rx);
+        let abort = self.session.continue_agent_on_with_events(
+            &self.runtime.handle().clone(),
+            Arc::new(self.agent_state.lock().unwrap().clone()),
+            history,
+            model,
+            self.max_agent_iterations,
+            AgentRunOptions {
+                events:           Some(tx),
+                reasoning_effort: self.reasoning_effort.clone(),
+                cancel:           Some(cancel),
+            },
+        );
+        self.active_abort = Some(abort);
+    }
+
+    pub(crate) fn stop(&mut self) {
+        if let Some(cancel) = &self.active_cancel {
+            cancel.cancel();
+        }
+        if let Some(abort) = self.active_abort.take() {
+            abort.abort();
+        }
+        self.run_stopped = true;
+        // Keep started-but-unfinished tool calls visible, marked interrupted,
+        // so the user sees what Stop cut off instead of it silently
+        // disappearing. Late Finished events are dropped by
+        // `record_agent_tool_step` while `run_stopped` is set, so these
+        // rows stay interrupted.
+        let ids: Vec<String> = self
+            .pending_tool_calls
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            if let Some(call) = self.pending_tool_calls.get_mut(&id) {
+                call.interrupted = true;
+            }
+        }
+        self.loading = false;
+        self.drain_queue();
+    }
+
+    pub(crate) fn finish_turn(&mut self) {
+        self.loading = false;
+        self.active_abort = None;
+        self.active_cancel = None;
+        // Surface which deployment served this turn (routing visibility).
+        let route_model = if self.model == DEFAULT_MODEL {
+            "any"
+        } else {
+            &self.model
+        };
+        self.last_served = self.state.0.router().last_served(route_model);
+        self.save_history();
+
+        // Debug: summarize reasoning presence on the last assistant message.
+        if let Some(last) = self.messages.last()
+            && last.role == "assistant"
+        {
+            tracing::debug!(
+                role = %last.role,
+                has_reasoning = last.reasoning.is_some(),
+                reasoning_len = last.reasoning.as_ref().map_or(0, String::len),
+                "turn assistant message"
+            );
+        }
+
+        if !self.search_query.trim().is_empty() {
+            self.recompute_search();
+        }
+        self.drain_queue();
+    }
+
+    pub(crate) fn start_summarize(&mut self) {
+        self.summarize_preview = None;
+        self.summarize_status.clear();
+        let msgs = self.conversation_messages();
+        let body = serde_json::json!({"messages": msgs});
+        let tokens = lithe_proxy::proxy::estimate_messages_tokens(&msgs);
+        let state = self.state.0.clone();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.summarize_rx = Some(rx);
+        self.runtime.handle().spawn(async move {
+            let result = lithe_proxy::proxy::compaction::compact_history(
+                &state,
+                &body,
+                tokens,
+                "manual-summary",
+            )
+            .await;
+            let outcome = match result {
+                Ok(rebuilt) => {
+                    let msgs = rebuilt["messages"].as_array().cloned().unwrap_or_default();
+                    SummarizeOutcome::Done(msgs)
+                },
+                Err(e) => SummarizeOutcome::Failed(format!("compaction failed: {:?}", e)),
+            };
+            let _ = tx.send(outcome);
+        });
+    }
+}
