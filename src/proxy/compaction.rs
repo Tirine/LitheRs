@@ -29,10 +29,12 @@ pub(super) struct CompactionPlan {
 /// Bound on how much of the recent history is preserved verbatim in the tail.
 #[derive(Clone, Copy)]
 enum TailLimit {
-    /// Token budget (mix-mode compaction).
+    /// Pure token budget (mix-mode compaction).
     Tokens(u64),
-    /// Number of recent conversation turns (message-window buffering).
-    Turns(usize),
+    /// Message-window buffering: at most `max_turns` recent conversation turns
+    /// AND at most `budget` tokens. Both bounds apply; the strictest wins, so
+    /// a single oversized message cannot blow the response-model window.
+    Turns { max_turns: usize, budget: u64 },
 }
 
 /// Walk the tail backwards from the end, keeping complete exchanges intact:
@@ -55,7 +57,11 @@ fn collect_tail(history: &[Value], limit: TailLimit) -> Vec<Value> {
             TailLimit::Tokens(budget) => tail_cost.saturating_add(cost) <= budget,
             // Tool results do not count toward the turn budget; they ride
             // along only when their assistant `tool_calls` message is kept.
-            TailLimit::Turns(max_turns) => role == Some("tool") || kept_turns < max_turns,
+            // Both the turn count and the token budget must be respected.
+            TailLimit::Turns { max_turns, budget } => {
+                (role == Some("tool") || kept_turns < max_turns)
+                    && tail_cost.saturating_add(cost) <= budget
+            },
         };
 
         match role {
@@ -87,12 +93,15 @@ fn collect_tail(history: &[Value], limit: TailLimit) -> Vec<Value> {
                 tail_cost = tail_cost.saturating_add(cost);
             },
             _ => {
-                if !fits && pending.is_empty() {
+                // `forced` means this message is required to complete a kept
+                // tool exchange; it rides along without consuming a turn slot.
+                let forced = !pending.is_empty();
+                if !fits && !forced {
                     break;
                 }
                 tail.push(msg.clone());
                 tail_cost = tail_cost.saturating_add(cost);
-                if role == Some("user") {
+                if role == Some("user") && !forced {
                     kept_turns += 1;
                 }
             },
@@ -123,10 +132,13 @@ pub(super) fn plan_compaction(
     let head = messages[..head_end].to_vec();
     let history = &messages[head_end..];
 
+    let tail_budget = (response_budget / TAIL_BUDGET_FRACTION).min(TAIL_BUDGET_CAP);
     let limit = if window_size_turns > 0 {
-        TailLimit::Turns(window_size_turns)
+        TailLimit::Turns {
+            max_turns: window_size_turns,
+            budget:    tail_budget,
+        }
     } else {
-        let tail_budget = (response_budget / TAIL_BUDGET_FRACTION).min(TAIL_BUDGET_CAP);
         TailLimit::Tokens(tail_budget)
     };
     let tail = collect_tail(history, limit);
@@ -152,8 +164,12 @@ pub struct BufferPreview {
 /// Compute a [`BufferPreview`] for a message array using the same plan logic
 /// as `compact_history`. Pure and synchronous; the UI uses it to preview a
 /// manual "Summarize" action before applying it.
-pub fn buffer_preview(messages: &[Value], window_size_turns: usize) -> BufferPreview {
-    let plan = plan_compaction(messages, DEFAULT_COMPACTOR_BUDGET, window_size_turns);
+pub fn buffer_preview(
+    messages: &[Value],
+    window_size_turns: usize,
+    response_budget: u64,
+) -> BufferPreview {
+    let plan = plan_compaction(messages, response_budget, window_size_turns);
     BufferPreview {
         head:    plan.head.len(),
         history: plan.history.len(),

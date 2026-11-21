@@ -24,6 +24,7 @@ use {
             session_store::{SessionMessage, SessionStore},
             ui_state,
         },
+        router::DEFAULT_COMPACTOR_BUDGET,
     },
     serde::{Deserialize, Serialize},
     serde_json::json,
@@ -2534,8 +2535,17 @@ impl LitheApp {
                             .read()
                             .unwrap()
                             .context_buffer_size_turns;
-                        let preview =
-                            lithe_proxy::proxy::compaction::buffer_preview(&msgs, window_size);
+                        let budget = self
+                            .state
+                            .0
+                            .router()
+                            .min_response_context_any()
+                            .unwrap_or(DEFAULT_COMPACTOR_BUDGET);
+                        let preview = lithe_proxy::proxy::compaction::buffer_preview(
+                            &msgs,
+                            window_size,
+                            budget,
+                        );
                         self.summarize_preview = Some((preview, window_size));
                     }
                 });

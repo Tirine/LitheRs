@@ -257,3 +257,114 @@ fn plan_turn_window_keeps_tool_exchange_intact() {
     let roles: Vec<&str> = plan.tail.iter().map(|m| m["role"].as_str().unwrap()).collect();
     assert_eq!(roles, vec!["user", "assistant", "tool", "user", "assistant"]);
 }
+
+#[test]
+fn plan_empty_history_yields_empty_plan() {
+    let plan = plan_compaction(&[], 1000, 0);
+    assert!(plan.head.is_empty());
+    assert!(plan.history.is_empty());
+    assert!(plan.tail.is_empty());
+}
+
+#[test]
+fn plan_turn_window_larger_than_history_keeps_everything() {
+    let mut messages = vec![msg("system", "sys")];
+    for i in 0..3 {
+        messages.push(msg("user", &format!("q{i}")));
+        messages.push(msg("assistant", &format!("a{i}")));
+    }
+    let plan = plan_compaction(&messages, 100_000, 10);
+
+    assert_eq!(plan.head.len(), 1);
+    assert!(plan.history.is_empty());
+    assert_eq!(plan.tail.len(), 6); // all 3 turns kept verbatim
+}
+
+#[test]
+fn plan_turn_window_caps_oversized_message_in_history() {
+    // A single oversized user message inside the turn window must still fall to
+    // history when it alone exceeds the tail token budget, rather than being
+    // preserved verbatim regardless of budget (R6).
+    let messages = vec![
+        msg("system", "sys"),
+        msg("user", &"x".repeat(40_000)), // ~10k tokens > tail budget
+        msg("assistant", "ok"),
+        msg("user", "next"),
+        msg("assistant", "done"),
+    ];
+    // response_budget 32768 -> tail_budget 8192.
+    let plan = plan_compaction(&messages, 32_768, 4);
+
+    assert_eq!(plan.head.len(), 1);
+    // The oversized user message is chunked, not kept verbatim.
+    assert_eq!(plan.history.len(), 1);
+    assert_eq!(plan.history[0]["content"], "x".repeat(40_000));
+    assert_eq!(plan.tail.len(), 3); // final assistant/user/assistant exchange
+    assert_eq!(plan.tail[0]["role"], "assistant");
+}
+
+#[test]
+fn plan_forced_user_pull_does_not_consume_turn_slot() {
+    // A user message sitting between an assistant tool-call message and its
+    // tool result (a forced pull needed to keep the exchange intact) must not
+    // consume a turn slot; otherwise a multi-turn forced pull could inflate
+    // the retained window past `window_size_turns` (R7).
+    let messages = vec![
+        msg("system", "sys"),
+        msg("user", "u0"),
+        msg("assistant", "a0"),
+        msg("user", "tool now"),
+        json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{"id": "t1", "type": "function",
+                             "function": {"name": "f", "arguments": "{}"}}]
+        }),
+        msg("user", "interjection"),
+        json!({"role": "tool", "tool_call_id": "t1", "content": "42"}),
+        msg("assistant", "welcome"),
+    ];
+    let plan = plan_compaction(&messages, 100_000, 2);
+
+    assert_eq!(plan.head.len(), 1);
+    // All seven non-head messages are retained: the two real turns
+    // (u0/a0, tool now/welcome) plus the forced tool-exchange pull.
+    assert!(plan.history.is_empty());
+    let roles: Vec<&str> = plan.tail.iter().map(|m| m["role"].as_str().unwrap()).collect();
+    assert_eq!(
+        roles,
+        vec!["user", "assistant", "user", "assistant", "user", "tool", "assistant"]
+    );
+}
+
+#[test]
+fn plan_recompaction_stability_keeps_summary_verbatim() {
+    // Simulate one compaction round the way `compact_history` rebuilds: head +
+    // summary user message + tail. Planning the rebuilt conversation again must
+    // reproduce it exactly: the summary survives verbatim and nothing is lost
+    // or duplicated (R10).
+    let mut messages = vec![msg("system", "sys")];
+    for i in 0..8 {
+        messages.push(msg("user", &format!("q{i}")));
+        messages.push(msg("assistant", &format!("a{i}")));
+    }
+    let plan = plan_compaction(&messages, 100_000, 4);
+    let mut rebuilt = plan.head.clone();
+    rebuilt.push(msg("user", "SUMMARY OF EARLIER MESSAGES"));
+    rebuilt.extend(plan.tail);
+
+    // Window 10 >= non-head count (9): the summary and every retained message
+    // fall inside it, so the second plan must be a stable no-op.
+    let plan2 = plan_compaction(&rebuilt, 100_000, 10);
+    assert!(plan2.history.is_empty());
+    let mut rebuilt2 = plan2.head.clone();
+    rebuilt2.extend(plan2.tail);
+    assert_eq!(rebuilt2, rebuilt);
+    assert_eq!(
+        rebuilt2
+            .iter()
+            .filter(|m| m["content"] == "SUMMARY OF EARLIER MESSAGES")
+            .count(),
+        1
+    );
+}
