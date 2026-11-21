@@ -35,8 +35,6 @@ use {
 };
 
 const DEFAULT_MODEL: &str = "mix (default)";
-const HISTORY_FILE: &str = ".lithe_ui_history.json";
-const SESSION_DIR: &str = ".lithe_sessions";
 
 /// Upper bound on global search results shown at once.
 const MAX_GLOBAL_SEARCH_HITS: usize = 50;
@@ -108,6 +106,8 @@ fn main() -> eframe::Result<()> {
                 config.visible_messages,
                 config.show_more_increment,
                 config.session_list_page_size,
+                config.history_file.clone(),
+                config.session_dir.clone(),
                 config_path.clone(),
             )))
         }),
@@ -288,6 +288,7 @@ struct LitheApp {
     current_session_id:     Option<String>,
     session_list_page:      usize,
     session_list_page_size: usize,
+    session_dir:            String,
     renaming_session:       bool,
     rename_buffer:          String,
     /// deployment key that served the most recent completed turn (if any).
@@ -409,6 +410,7 @@ impl AutomationDraft {
 }
 
 impl LitheApp {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         boot: bootstrap::Bootstrapped,
         runtime: tokio::runtime::Runtime,
@@ -416,13 +418,18 @@ impl LitheApp {
         visible_messages: usize,
         show_more_increment: usize,
         session_list_page_size: usize,
+        history_file: String,
+        session_dir: String,
         config_path: PathBuf,
     ) -> Self {
         let mut models = boot.state.0.router().chat_model_ids();
         models.insert(0, DEFAULT_MODEL.to_string());
 
-        let (store, current_session_id, messages, visible) =
-            Self::bootstrap_session_store(&PathBuf::from(HISTORY_FILE), visible_messages);
+        let (store, current_session_id, messages, visible) = Self::bootstrap_session_store(
+            &PathBuf::from(&history_file),
+            &session_dir,
+            visible_messages,
+        );
         let cfg = boot.state.0.config.read().unwrap();
         let allowed_run_commands = cfg.allowed_run_commands.clone();
         let run_command_timeout_secs = cfg.run_command_timeout_secs;
@@ -450,7 +457,7 @@ impl LitheApp {
         // Restore persisted UI state: Chat/Agent mode and the tool-call
         // toggle (falls back to defaults for absent fields).
         let ui_state =
-            ui_state::load_ui_state(&ui_state::ui_state_path(std::path::Path::new(SESSION_DIR)));
+            ui_state::load_ui_state(&ui_state::ui_state_path(std::path::Path::new(&session_dir)));
         let mode = match ui_state.mode.as_deref() {
             Some("agent") => Mode::Agent,
             _ => Mode::Chat,
@@ -489,6 +496,7 @@ impl LitheApp {
             current_session_id,
             session_list_page: session_list_page_size,
             session_list_page_size,
+            session_dir,
             renaming_session: false,
             rename_buffer: String::new(),
             last_served: None,
@@ -543,9 +551,10 @@ impl LitheApp {
     /// and the initial number of visible messages.
     fn bootstrap_session_store(
         history_path: &PathBuf,
+        session_dir: &str,
         visible_messages: usize,
     ) -> (SessionStore, Option<String>, Vec<Message>, usize) {
-        let store = SessionStore::new(SESSION_DIR);
+        let store = SessionStore::new(session_dir);
         let metas = store.list();
         let current_session_id = if metas.is_empty() {
             let old_msgs = load_history(history_path);
@@ -613,7 +622,7 @@ impl LitheApp {
         self.pending_rx = Some(rx);
         let (auto_tx, auto_rx) = tokio::sync::mpsc::unbounded_channel();
         self.automation_rx = Some(auto_rx);
-        let session_dir = PathBuf::from(SESSION_DIR);
+        let session_dir = PathBuf::from(self.session_dir.clone());
         let runtime_handle = self.runtime.handle().clone();
         runtime_handle.spawn(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
@@ -905,7 +914,8 @@ impl LitheApp {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         );
-        let path = lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(SESSION_DIR));
+        let path =
+            lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
         let mut pending = lithe_proxy::proxy::scheduler::load_pending(&path);
         pending.push(lithe_proxy::proxy::scheduler::PendingSend {
             id,
@@ -928,13 +938,15 @@ impl LitheApp {
 
     /// Reload the pending-send list from disk.
     fn refresh_pending_list(&mut self) {
-        let path = lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(SESSION_DIR));
+        let path =
+            lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
         self.pending_list = lithe_proxy::proxy::scheduler::load_pending(&path);
     }
 
     /// Cancel a pending send by id and persist.
     fn cancel_pending_send(&mut self, id: &str) {
-        let path = lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(SESSION_DIR));
+        let path =
+            lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
         let mut pending = lithe_proxy::proxy::scheduler::load_pending(&path);
         if lithe_proxy::proxy::scheduler::cancel_pending(&mut pending, id) {
             log_io_error(
@@ -947,8 +959,9 @@ impl LitheApp {
 
     /// Reload automations from disk.
     fn refresh_automations(&mut self) {
-        let path =
-            lithe_proxy::proxy::automation::automations_path(std::path::Path::new(SESSION_DIR));
+        let path = lithe_proxy::proxy::automation::automations_path(std::path::Path::new(
+            &self.session_dir,
+        ));
         self.automations = lithe_proxy::proxy::automation::load_automations(&path);
         // Keep the editor's target dropdown in sync with live session ids.
         if let Some(draft) = &mut self.automation_editor {
@@ -963,8 +976,9 @@ impl LitheApp {
 
     /// Persist the current automation list to disk.
     fn save_automations_now(&mut self) {
-        let path =
-            lithe_proxy::proxy::automation::automations_path(std::path::Path::new(SESSION_DIR));
+        let path = lithe_proxy::proxy::automation::automations_path(std::path::Path::new(
+            &self.session_dir,
+        ));
         log_io_error(
             "save_automations",
             lithe_proxy::proxy::automation::save_automations(&path, &self.automations),
@@ -2122,7 +2136,7 @@ impl LitheApp {
                     ui.selectable_value(&mut self.mode, Mode::Chat, "Chat");
                     ui.selectable_value(&mut self.mode, Mode::Agent, "Agent");
                 });
-            let ui_state_path = ui_state::ui_state_path(std::path::Path::new(SESSION_DIR));
+            let ui_state_path = ui_state::ui_state_path(std::path::Path::new(&self.session_dir));
             let mode_name = if self.mode == Mode::Agent {
                 "agent"
             } else {
@@ -2714,8 +2728,10 @@ fn render_search_highlighted(
     });
 }
 
-impl eframe::App for LitheApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl LitheApp {
+    /// Render the full application UI. Extracted from `eframe::App::ui`
+    /// so an `egui_kittest` harness drives the exact real code path.
+    fn ui_body(&mut self, ui: &mut egui::Ui) {
         // Poll output channel non-blockingly.
         if self.poll_output_events() {
             self.finish_turn();
@@ -2768,6 +2784,10 @@ impl eframe::App for LitheApp {
             self.send_later_form(ui);
         });
     }
+}
+
+impl eframe::App for LitheApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) { self.ui_body(ui); }
 }
 
 #[cfg(test)]

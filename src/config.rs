@@ -125,6 +125,12 @@ pub struct Config {
     /// "Show more" button is clicked. Default 10.
     #[serde(default = "default_session_list_page_size")]
     pub session_list_page_size:          usize,
+    /// Path to the UI session history file.
+    #[serde(default = "default_history_file")]
+    pub history_file:                    String,
+    /// Directory for UI sessions.
+    #[serde(default = "default_session_dir")]
+    pub session_dir:                     String,
     /// Per-skill request overrides applied by the agent loop while the named
     /// skill is active, keyed by skill name.
     #[serde(default)]
@@ -322,6 +328,10 @@ fn default_visible_messages() -> usize { 30 }
 fn default_show_more_increment() -> usize { 30 }
 
 fn default_session_list_page_size() -> usize { 10 }
+
+fn default_history_file() -> String { ".lithe_ui_history.json".to_string() }
+fn default_session_dir() -> String { ".lithe_sessions".to_string() }
+
 fn default_capture_stream_cap_bytes() -> usize { DEFAULT_CAPTURE_STREAM_CAP_BYTES }
 
 impl ModelConfig {
