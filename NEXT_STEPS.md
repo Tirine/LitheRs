@@ -1743,8 +1743,8 @@ deployment.
         x86_64/aarch64 (plus macOS/Windows if cheap) attached to GitHub releases.
   - [x] 71.1.2 Provide a Dockerfile (multi-stage, distroless) and a
         docker-compose example.
-- [ ] 71.2 — Docs
-  - [ ] 71.2.1 Add a `DEPLOYMENT.md` covering Docker, systemd, config-first
+- [x] 71.2 — Docs
+  - [x] 71.2.1 Add a `DEPLOYMENT.md` covering Docker, systemd, config-first
         run, hot-reload caveats, and log filtering (`RUST_LOG`).
 
 ### Completed — Phase 71.1.1 (release CI)
@@ -1766,6 +1766,13 @@ deployment.
   `/etc/lithe/config.json`, mounts a `lithe-data` volume for state files, and
   exposes 31592. Compose YAML validated with a YAML parser; image build was
   not run here.
+
+### Completed — Phase 71.2.1 (deployment docs)
+
+- `docs/DEPLOYMENT.md` covers config-first runs, binary builds (native +
+  aarch64 cross), a systemd unit with hardening, Docker/compose usage, the
+  2-second mtime hot-reload mechanism and its startup-only fields
+  (`listen_addr`, `otel_exporter_otlp_endpoint`), and `RUST_LOG` filtering.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
