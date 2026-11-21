@@ -1485,7 +1485,7 @@ the fix there.
   - [ ] 61.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
   - [ ] 61.6.3 Prevent late completion events from an aborted run appearing in a subsequent turn; cover the lifecycle with regression tests.
 - [ ] 61.7 — Automated UI test harness (`egui_kittest`)
-  - [ ] 61.7.1 Add `egui_kittest` 0.31 as a dev-dependency with `wgpu` + `snapshot` features (software Vulkan `lvp` is available, so snapshots render headless).
+  - [ ] 61.7.1 Add `egui_kittest` 0.37 as a dev-dependency (matches `eframe`/`egui` 0.37); enable `wgpu` + `snapshot` features for headless snapshots (software Vulkan `lvp` is available).
   - [ ] 61.7.2 Extract the body of `LitheApp::update` into `fn ui(&mut self, ctx: &egui::Context)` so a `Harness::builder().build_state(...)` can drive the real UI code; `update` becomes a thin wrapper.
   - [ ] 61.7.3 Make the UI storage paths injectable (`HISTORY_FILE` / `SESSION_DIR` currently consts) so tests run against a temp dir instead of the user's real session files; keep the proxy config separate (Phase 62 note).
   - [ ] 61.7.4 Add a `tests/ui/` module with a minimal-config bootstrap helper (`127.0.0.1:0`, like `tests/integration/main.rs`) and starter tests: render idle, type+send, queue visibility/cancel, "Hide older" paging, panel scroll, widget-ID no-warning sanity.

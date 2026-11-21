@@ -2533,7 +2533,7 @@ impl LitheApp {
     fn input_area(&mut self, ui: &mut egui::Ui) {
         // Input area.
         ui.separator();
-        let input_id = ui.id().with("chat_input");
+        let input_id = ui.scope_id().with("chat_input");
         let input_focused = ui.memory(|m| m.focused() == Some(input_id));
 
         // Intercept plain Enter before the MultiEdit sees it. Shift+Enter
@@ -2713,7 +2713,7 @@ fn render_search_highlighted(
 }
 
 impl eframe::App for LitheApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // Poll output channel non-blockingly.
         if self.poll_output_events() {
             self.finish_turn();
@@ -2721,39 +2721,39 @@ impl eframe::App for LitheApp {
 
         self.drain_background();
 
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+        egui::Panel::top("toolbar").show(ui, |ui| {
             self.toolbar(ui);
         });
 
-        egui::TopBottomPanel::bottom("status_footer").show(ctx, |ui| {
+        egui::Panel::bottom("status_footer").show(ui, |ui| {
             self.status_footer(ui);
         });
 
         if self.panel_visibility.is_visible(panels::Panel::Sessions) {
-            egui::SidePanel::left("sessions_panel").show(ctx, |ui| {
+            egui::Panel::left("sessions_panel").show(ui, |ui| {
                 self.sessions_panel(ui);
             });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Workspace) {
-            egui::SidePanel::left("workspace_panel").show(ctx, |ui| {
+            egui::Panel::left("workspace_panel").show(ui, |ui| {
                 self.workspace_panel(ui);
             });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Skills) {
-            egui::SidePanel::left("skills_panel").show(ctx, |ui| {
+            egui::Panel::left("skills_panel").show(ui, |ui| {
                 self.skills_panel(ui);
             });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Automations) {
-            egui::SidePanel::left("automations_panel").show(ctx, |ui| {
+            egui::Panel::left("automations_panel").show(ui, |ui| {
                 self.automations_panel(ui);
             });
         }
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             self.agent_events_inspector(ui);
             self.conversation_search_bar(ui);
             self.message_list(ui);
