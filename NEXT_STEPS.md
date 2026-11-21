@@ -1953,8 +1953,8 @@ Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
       randomized differential tests vs `std::collections::HashMap` (2000 ops)
       and Miri-clean verification. Ported `lithe-ui.rs` `pending_tool_calls`
       to `HybridMap` and verified pairing logic with regression test.
-- [ ] U6+ — `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList`
-      only when profiling justifies.
+- [x] U6 — `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList` implemented and
+-      verified (Miri-clean; gates green); benchmarked under F5 below.
 
 Miri note: the crate uses `SystemTime::now()` (`src/limiter.rs`), so Miri goes
 run with `MIRIFLAGS=-Zmiri-disable-isolation`. The full-suite Miri run fails on
