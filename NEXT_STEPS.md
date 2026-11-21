@@ -1443,92 +1443,19 @@ before forwarding.
   - [x] 59.3.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (266 lib + 5 UI bin + 64 integration), release build.
   - [ ] 59.3.2 Manual: enable the flag in `config.json`, run the mix proxy from Zed, confirm no upstream 400 from `reasoning: "none"`.
 
-## Phase 60 — Intelligent Agent Context Buffering
+## Phase 60 — Tool-call toggle: clarify agent vs chat-mode source
 
-Goal: today the proxy forwards the full visible conversation history on every turn.
-As sessions grow this wastes tokens and eventually collides with a model's context
-window; the UI gives no visibility into how close a session is to that limit.
+Goal: the toolbar “Tool calls” checkbox currently governs two data sources
+(agent-generated steps vs chat-mode streamed tool calls); make the semantics
+explicit.
 
-- [ ] 60.1 — Sliding-window context buffer
-  - [ ] 60.1.1 Keep system prompt + last N turns + a running summary of older context (config-driven window size) instead of always sending the full history.
-  - [ ] 60.1.2 Implement in the proxy/agent layer so both Chat and Agent modes benefit; the UI keeps passing the same message list as today.
-- [ ] 60.2 — Token-usage vs context-limit indicator
-  - [ ] 60.2.1 Reuse the existing token-estimate path to show a color-coded progress bar in the toolbar against the active model's context window.
-  - [ ] 60.2.2 Warn near the threshold (e.g. >80%) and suggest compaction.
-- [ ] 60.3 — Manual "Summarize conversation" action
-  - [ ] 60.3.1 Toolbar/chat action that forces compacting the current history via the existing compactor, keeping the summary as the new context head.
-  - [ ] 60.3.2 Show a preview of what will be retained before applying.
+- [ ] 60.1 — Distinguish sources in rendering
+  - [ ] 60.1.1 Label/group tool-call entries by origin so the toggle's effect is
+        understandable; update the tooltip and docs accordingly.
+  - [ ] 60.1.2 Consider separate toggles or a tri-state if both sources need
+        independent control.
 
-## Phase 61 — Agent "Thinking" & Reasoning UI
-
-Goal: reasoning content is captured and rendered as a static collapsible block, but
-it is not yet a useful surface for watching an agent solve a problem in real time.
-
-- [ ] 61.1 — Live thought stream
-  - [ ] 61.1.1 Stream reasoning deltas into the Thinking block as they arrive (auto-expand while streaming, collapse on completion).
-  - [ ] 61.1.2 Respect the existing show/hide reasoning toggle.
-- [ ] 61.2 — Per-run thought-level selector
-  - [ ] 61.2.1 Toolbar selector (Quick/Medium/Deep, or off) mapped to the proxy's `reasoning_effort` injection, persisted like the other ui_state toggles.
-  - [ ] 61.2.2 Only shown/enabled when the active deployment supports reasoning effort.
-- [ ] 61.3 — Auto-fold completed reasoning
-  - [ ] 61.3.1 Completed assistant messages collapse their Thinking block to a compact summary line; expanding reveals full content.
-  - [ ] 61.3.2 Keep the behavior deterministic and configurable (default collapsed).
-
-## Phase 62 — Workspace-Aware File Inspector
-
-Goal: the agent can read/write files, but the chat and the file view are decoupled;
-diffs and file references are plain text with no link between them.
-
-- [ ] 62.1 — Clickable file references
-  - [ ] 62.1.1 Render file/line references in chat and agent events as links that jump the file editor (or open a peek overlay) to that location.
-  - [ ] 62.1.2 Handle both workspace-relative and absolute paths.
-- [ ] 62.2 — Multi-file diff view
-  - [ ] 62.2.1 When a turn edits several files, render a unified/side-by-side diff view over all of them instead of raw text blobs.
-  - [ ] 62.2.2 Reuse/derive from the existing git-status plumbing where possible.
-- [ ] 62.3 — Review-before-apply for edits
-  - [ ] 62.3.1 Tool-produced edits are staged as proposals; a Pending Changes panel lists them with Apply/Revert per file.
-  - [ ] 62.3.2 Only applied edits reach the disk/write tools.
-
-## Phase 63 — Workspace "State-of-Mind" (Navigation)
-
-Goal: the user has little visibility into which files the agent is currently focused
-on; the workspace tree is static, and the chat is strictly linear.
-
-- [ ] 63.1 — Active working-set panel
-  - [ ] 63.1.1 Sidebar shows the "Working Set": files opened/read/recently touched by the current agent run, updated live.
-  - [ ] 63.1.2 Clicking a file focuses the editor and highlights it in the workspace tree.
-- [ ] 63.2 — Click-to-navigate from chat
-  - [ ] 63.2.1 Paths in tool-call lines and results navigate the editor to the file/line (superset of 62.1 in agent context).
-- [ ] 63.3 — Persistent agent scratchpad
-  - [ ] 63.3.1 A dedicated side panel for plans/notes outside the linear chat flow; persisted per session and optionally fed to the agent as context.
-
-## Phase 64 — Agent Event "Timeline" (Observability)
-
-Goal: the agent-events inspector is a raw log dump — good for debugging, hard to
-scan during a run.
-
-- [ ] 64.1 — Live event timeline
-  - [ ] 64.1.1 Render agent events as a vertical timeline beside the chat (tool calls, reads, writes, finish/error markers in order).
-  - [ ] 64.1.2 Keep the raw log available behind a toggle.
-- [ ] 64.2 — Icon/color mapping
-  - [ ] 64.2.1 Map event kinds to distinct icons/colors (tool call, read, write, search, command, finish, error) for at-a-glance scanning.
-- [ ] 64.3 — Summary view for a turn
-  - [ ] 64.3.1 After a run, default to a condensed summary (N tool calls, X files touched, outcome) rather than the full event list; expandable to full detail.
-
-## Phase 65 — Intent-Based Prompting ("Agent-First" UX)
-
-Goal: the input area treats every query as a plain chat message; agent tasks that
-involve files, selection, or iteration are expressed by typing paths manually.
-
-- [ ] 65.1 — Contextual input affordances in Agent mode
-  - [ ] 65.1.1 Context buttons (+ File, + Directory, + Current Selection) that inject explicit path/selection context into the request body.
-  - [ ] 65.1.2 Show these only in agent mode; keep chat mode clean.
-- [ ] 65.2 — Retry vs regenerate differentiation
-  - [ ] 65.2.1 Separate actions: retry the whole turn vs retry a specific failed tool call/step (agent mode).
-- [ ] 65.3 — Token/cost estimator in the input footer
-  - [ ] 65.3.1 Show estimated tokens (and optionally USD cost from configured pricing) for the pending turn before sending, using the existing estimate path.
-
-## Phase 66 — Manual-smoke follow-ups: UI bugs and tool lifecycle (2026-11-20)
+## Phase 61 — Manual-smoke follow-ups: UI bugs and tool lifecycle (2026-11-20)
 
 Goal: address issues reported while manually testing the recent UI phases. The
 `output-debug.log` shows `run_command` Started/Finished events separated by the
@@ -1538,24 +1465,192 @@ timeout. A later `git diff` command did time out. The reported egui Widget ID
 warning did not appear in this tracing log, so reproduce it in the UI and verify
 the fix there.
 
-- [ ] 66.1 — Keep "Hide older" available at the top of history
-  - [ ] 66.1.1 Render the collapse action whenever `visible > visible_messages`, even when every message is currently visible; keep "See older…" conditional on hidden messages.
-  - [ ] 66.1.2 Test collapse after paging all the way to the oldest message.
-- [ ] 66.2 — Make queued messages visible, cancelable, and discoverable while running
-  - [ ] 66.2.1 Show pending sends in an always-visible or clearly expanded UI area, with a cancel action for each queued message.
-  - [ ] 66.2.2 Show a concise queued-message hint while an agent run is active; confirm the queue survives the running turn and sends afterward.
-- [ ] 66.3 — Make the default `run_command` timeout configurable
-  - [ ] 66.3.1 Add a config setting for the default command timeout; preserve per-call `timeout_secs` override and document the precedence.
-  - [ ] 66.3.2 Clarify in the config view/docs that `upstream_timeout_secs` controls proxy-to-provider calls, while the command timeout controls agent shell tools.
-- [ ] 66.4 — Bound and scroll panel contents
-  - [ ] 66.4.1 Add vertical scrolling to all panel content that can exceed the available window height, including session search and config sections.
-  - [ ] 66.4.2 Support horizontal scrolling or wrapping for long config/session content; manually verify narrow and short windows.
-- [ ] 66.5 — Fix duplicate egui widget IDs
-  - [ ] 66.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
-  - [ ] 66.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears with multiple messages/tool sections.
-- [ ] 66.6 — Show tools while running and make Stop terminate blocking commands
-  - [ ] 66.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
-  - [ ] 66.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
-  - [ ] 66.6.3 Prevent late completion events from an aborted run appearing in a subsequent turn; cover the lifecycle with regression tests.
-- [ ] 66.7 — Manual verification
-  - [ ] 66.7.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
+- [ ] 61.1 — Keep "Hide older" available at the top of history
+  - [ ] 61.1.1 Render the collapse action whenever `visible > visible_messages`, even when every message is currently visible; keep "See older…" conditional on hidden messages.
+  - [ ] 61.1.2 Test collapse after paging all the way to the oldest message.
+- [ ] 61.2 — Make queued messages visible, cancelable, and discoverable while running
+  - [ ] 61.2.1 Show pending sends in an always-visible or clearly expanded UI area, with a cancel action for each queued message.
+  - [ ] 61.2.2 Show a concise queued-message hint while an agent run is active; confirm the queue survives the running turn and sends afterward.
+- [ ] 61.3 — Make the default `run_command` timeout configurable
+  - [ ] 61.3.1 Add a config setting for the default command timeout; preserve per-call `timeout_secs` override and document the precedence.
+  - [ ] 61.3.2 Clarify in the config view/docs that `upstream_timeout_secs` controls proxy-to-provider calls, while the command timeout controls agent shell tools.
+- [ ] 61.4 — Bound and scroll panel contents
+  - [ ] 61.4.1 Add vertical scrolling to all panel content that can exceed the available window height, including session search and config sections.
+  - [ ] 61.4.2 Support horizontal scrolling or wrapping for long config/session content; manually verify narrow and short windows.
+- [ ] 61.5 — Fix duplicate egui widget IDs
+  - [ ] 61.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
+  - [ ] 61.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears with multiple messages/tool sections.
+- [ ] 61.6 — Show tools while running and make Stop terminate blocking commands
+  - [ ] 61.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
+  - [ ] 61.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
+  - [ ] 61.6.3 Prevent late completion events from an aborted run appearing in a subsequent turn; cover the lifecycle with regression tests.
+- [ ] 61.7 — Manual verification
+  - [ ] 61.7.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
+
+## Phase 62 — Centralize customization flags: messages, injections, conversions
+
+Goal: every user-facing customization of request/response content (prompts,
+injections, rewrites, conversions) should be controllable from `config.json`,
+not hardcoded.
+
+Audit (2026-11-21): already configurable are `remove_none_reasoning`,
+`fallback_thought_signature`, per-model `reasoning_effort`/`request_thinking`,
+`compaction_threshold_tokens`, sampling, capture, and retry/spacing flags.
+The following remain hardcoded and need flags:
+
+- [ ] 62.1 — Compaction prompt & placeholders
+  - [ ] 62.1.1 Add config `compaction_summarize_instruction` (string, default =
+    current hardcoded `SUMMARIZE_INSTRUCTION`).
+  - [ ] 62.1.2 Add config `tool_elision_placeholder` (default "[tool result omitted]").
+- [ ] 62.2 — SSE finish_reason normalization toggle
+  - [ ] 62.2.1 Add config `normalize_finish_reason` (bool, default true)
+    governing the stop → tool_calls rewrite (commit b0446b3).
+- [ ] 62.3 — Content-filter refusal shortcut
+  - [ ] 62.3.1 Add config `treat_content_filter_as_terminal` (bool, default true)
+    to enable/disable the immediate 400 path instead of retry/cooldown.
+- [ ] 62.4 — Tool steering / signature injection master switch
+  - [ ] 62.4.1 Add config `enable_tool_steering` (bool, default true)
+    controlling relay-failed exclusion and thought-signature re-injection.
+  - [ ] 62.4.2 Keep per-model `fallback_thought_signature` as-is; document precedence.
+- [ ] 62.5 — Agent skill-instruction injection
+  - [ ] 62.5.1 Add config `inject_active_skill_instructions` (bool, default true)
+    for the `[Skills]` system message in the agent loop.
+- [ ] 62.6 — Validation strictness
+  - [ ] 62.6.1 Add config `strict_request_validation` (bool, default true);
+    when false, unknown/invalid optional fields are ignored instead of 400.
+- [ ] 62.7 — Verification
+  - [ ] 62.7.1 Unit tests for each new flag's default and effect; integration test
+    for at least one opt-out case.
+  - [ ] 62.7.2 Update README config docs, `config.example.json`, and the config
+    view in lithe-ui.
+## Phase 63 — API Specification (OpenAPI)
+
+Goal: formalize the proxy's OpenAI-compatible surface as an OpenAPI document so
+standard tooling and third-party OpenAI clients can introspect it.
+
+- [ ] 63.1 — Publish OpenAPI spec
+  - [ ] 63.1.1 Add an OpenAPI 3.1 document covering `/v1/chat/completions`
+        (stream + non-stream), `/v1/models`, and the admin endpoints.
+  - [ ] 63.1.2 Serve it from the proxy (e.g. `/openapi.json`) and link it in
+        the README.
+- [ ] 63.2 — Validate the implementation against the spec
+  - [ ] 63.2.1 Keep schemas in sync with the types used by request validation
+        (single source of truth) or add a test asserting example requests match the
+        spec.
+  - [ ] 63.2.2 Document deviations from OpenAI semantics (`finish_reason`
+        normalization, compaction, quota behavior).
+
+## Phase 64 — Production Observability (OpenTelemetry)
+
+Goal: trace request flows across proxy components (receive → reserve → route →
+upstream → SSE) to debug agentic multi-step chains.
+
+- [ ] 64.1 — OTel tracing SDK
+  - [ ] 64.1.1 Add the OpenTelemetry crate plus an OTLP exporter behind a config
+        flag, default off.
+  - [ ] 64.1.2 Create spans for chat-completion handling, model selection,
+        upstream call, and SSE stream lifecycle; attach `request_id`/model/
+        deployment attributes.
+- [ ] 64.2 — Metrics
+  - [ ] 64.2.1 Export counters/gauges for in-flight requests, upstream status
+        codes, rate-limit blocks, and compaction triggers.
+
+## Phase 65 — Intelligent Agent Context Buffering
+
+Goal: today the proxy forwards the full visible conversation history on every turn.
+As sessions grow this wastes tokens and eventually collides with a model's context
+window; the UI gives no visibility into how close a session is to that limit.
+
+- [ ] 65.1 — Sliding-window context buffer
+  - [ ] 65.1.1 Keep system prompt + last N turns + a running summary of older context (config-driven window size) instead of always sending the full history.
+  - [ ] 65.1.2 Implement in the proxy/agent layer so both Chat and Agent modes benefit; the UI keeps passing the same message list as today.
+- [ ] 65.2 — Token-usage vs context-limit indicator
+  - [ ] 65.2.1 Reuse the existing token-estimate path to show a color-coded progress bar in the toolbar against the active model's context window.
+  - [ ] 65.2.2 Warn near the threshold (e.g. >80%) and suggest compaction.
+- [ ] 65.3 — Manual "Summarize conversation" action
+  - [ ] 65.3.1 Toolbar/chat action that forces compacting the current history via the existing compactor, keeping the summary as the new context head.
+  - [ ] 65.3.2 Show a preview of what will be retained before applying.
+
+## Phase 66 — Workspace-Aware File Inspector
+
+Goal: the agent can read/write files, but the chat and the file view are decoupled;
+diffs and file references are plain text with no link between them.
+
+- [ ] 66.1 — Clickable file references
+  - [ ] 66.1.1 Render file/line references in chat and agent events as links that jump the file editor (or open a peek overlay) to that location.
+  - [ ] 66.1.2 Handle both workspace-relative and absolute paths.
+- [ ] 66.2 — Multi-file diff view
+  - [ ] 66.2.1 When a turn edits several files, render a unified/side-by-side diff view over all of them instead of raw text blobs.
+  - [ ] 66.2.2 Reuse/derive from the existing git-status plumbing where possible.
+- [ ] 66.3 — Review-before-apply for edits
+  - [ ] 66.3.1 Tool-produced edits are staged as proposals; a Pending Changes panel lists them with Apply/Revert per file.
+  - [ ] 66.3.2 Only applied edits reach the disk/write tools.
+
+## Phase 67 — Agent "Thinking" & Reasoning UI
+
+Goal: reasoning content is captured and rendered as a static collapsible block, but
+it is not yet a useful surface for watching an agent solve a problem in real time.
+
+- [ ] 67.1 — Live thought stream
+  - [ ] 67.1.1 Stream reasoning deltas into the Thinking block as they arrive (auto-expand while streaming, collapse on completion).
+  - [ ] 67.1.2 Respect the existing show/hide reasoning toggle.
+- [ ] 67.2 — Per-run thought-level selector
+  - [ ] 67.2.1 Toolbar selector (Quick/Medium/Deep, or off) mapped to the proxy's `reasoning_effort` injection, persisted like the other ui_state toggles.
+  - [ ] 67.2.2 Only shown/enabled when the active deployment supports reasoning effort.
+- [ ] 67.3 — Auto-fold completed reasoning
+  - [ ] 67.3.1 Completed assistant messages collapse their Thinking block to a compact summary line; expanding reveals full content.
+  - [ ] 67.3.2 Keep the behavior deterministic and configurable (default collapsed).
+
+## Phase 68 — Agent Event "Timeline" (Observability)
+
+Goal: the agent-events inspector is a raw log dump — good for debugging, hard to
+scan during a run.
+
+- [ ] 68.1 — Live event timeline
+  - [ ] 68.1.1 Render agent events as a vertical timeline beside the chat (tool calls, reads, writes, finish/error markers in order).
+  - [ ] 68.1.2 Keep the raw log available behind a toggle.
+- [ ] 68.2 — Icon/color mapping
+  - [ ] 68.2.1 Map event kinds to distinct icons/colors (tool call, read, write, search, command, finish, error) for at-a-glance scanning.
+- [ ] 68.3 — Summary view for a turn
+  - [ ] 68.3.1 After a run, default to a condensed summary (N tool calls, X files touched, outcome) rather than the full event list; expandable to full detail.
+
+## Phase 69 — Workspace "State-of-Mind" (Navigation)
+
+Goal: the user has little visibility into which files the agent is currently focused
+on; the workspace tree is static, and the chat is strictly linear.
+
+- [ ] 69.1 — Active working-set panel
+  - [ ] 69.1.1 Sidebar shows the "Working Set": files opened/read/recently touched by the current agent run, updated live.
+  - [ ] 69.1.2 Clicking a file focuses the editor and highlights it in the workspace tree.
+- [ ] 69.2 — Click-to-navigate from chat
+  - [ ] 69.2.1 Paths in tool-call lines and results navigate the editor to the file/line (superset of 62.1 in agent context).
+- [ ] 69.3 — Persistent agent scratchpad
+  - [ ] 69.3.1 A dedicated side panel for plans/notes outside the linear chat flow; persisted per session and optionally fed to the agent as context.
+
+## Phase 70 — Intent-Based Prompting ("Agent-First" UX)
+
+Goal: the input area treats every query as a plain chat message; agent tasks that
+involve files, selection, or iteration are expressed by typing paths manually.
+
+- [ ] 70.1 — Contextual input affordances in Agent mode
+  - [ ] 70.1.1 Context buttons (+ File, + Directory, + Current Selection) that inject explicit path/selection context into the request body.
+  - [ ] 70.1.2 Show these only in agent mode; keep chat mode clean.
+- [ ] 70.2 — Retry vs regenerate differentiation
+  - [ ] 70.2.1 Separate actions: retry the whole turn vs retry a specific failed tool call/step (agent mode).
+- [ ] 70.3 — Token/cost estimator in the input footer
+  - [ ] 70.3.1 Show estimated tokens (and optionally USD cost from configured pricing) for the pending turn before sending, using the existing estimate path.
+
+## Phase 71 — Release Readiness (Packaging)
+
+Goal: lower the barrier to entry with reproducible builds and documented
+deployment.
+
+- [ ] 71.1 — Release artifacts
+  - [ ] 71.1.1 Add a CI workflow building release binaries for linux
+        x86_64/aarch64 (plus macOS/Windows if cheap) attached to GitHub releases.
+  - [ ] 71.1.2 Provide a Dockerfile (multi-stage, distroless) and a
+        docker-compose example.
+- [ ] 71.2 — Docs
+  - [ ] 71.2.1 Add a `DEPLOYMENT.md` covering Docker, systemd, config-first
+        run, hot-reload caveats, and log filtering (`RUST_LOG`).
+
