@@ -1987,21 +1987,24 @@ harder here than in the proxy's module layout.
 Goal: break `lithe-ui.rs` into focused modules with zero behavior change, so the
 UI is as easy to work with as the rest of the repo.
 
-- [ ] 72.1 — Convert `src/bin/lithe-ui.rs` into a `src/bin/lithe-ui/` package
-      (`main.rs` + submodules). Update harness/test include paths and any path
-      references to the single-file binary.
-- [ ] 72.2 — Extract egui-free helpers and types (markdown rendering, file-ref
-      scanning, truncation, geometry/draft-row helpers, constants) into
-      `src/bin/lithe-ui/util.rs`, or lib modules when shared with the proxy.
-- [ ] 72.3 — Move each panel/section impl into its own module under
-      `src/bin/lithe-ui/`: `panels.rs`, `message_list.rs`, `input.rs`,
-      `tools.rs`, `file_editor.rs`, `config_view.rs`, `agent.rs`, `scheduler.rs`.
-      `LitheApp` stays a thin coordinator with `impl` blocks grouped by concern.
-- [ ] 72.4 — No module exceeds ~1500 lines; no helper is duplicated across
-      modules after extraction (grep before/after).
-- [ ] 72.5 — Verification: fmt clean, clippy `-D warnings` clean, `cargo test
-      --all-targets` green including every `tests/unit/ui*` smoke test; manual
-      spot-check the conversation view (render, scroll, tool calls, chat input).
+- [x] 72.1 — Convert `src/bin/lithe-ui.rs` into a `src/bin/lithe-ui/` package
+      (`main.rs` + submodules). Harness/test include paths updated to
+      `../../../tests/unit/ui.rs` (include! is relative to the source file).
+- [x] 72.2 — Extract egui-free helpers and types (file-ref scanning,
+      truncation, geometry/draft-row helpers, constants) into
+      `src/bin/lithe-ui/util.rs`; data types/drafts into `types.rs`.
+- [x] 72.3 — Move each panel/section impl into its own module under
+      `src/bin/lithe-ui/`: `panels/` (sessions, workspace, skills, tool_test,
+      automations, scratchpad, header, events), `conversation.rs`, `input.rs`,
+      `editor.rs`, `agent/` (mod, context, events), `scheduler.rs`,
+      `setup.rs`, `layout.rs`. `LitheApp` stays a thin coordinator; `main.rs`
+      holds entry, fonts, the struct, and `impl eframe::App`.
+- [x] 72.4 — No module exceeds ~1500 lines (largest: `conversation.rs` ~770);
+      no helper duplicated across modules after extraction.
+- [x] 72.5 — Automated verification: fmt clean, clippy `-D warnings` clean,
+      `cargo test --all-targets` green (401 lib + 63 UI + 69 integration),
+      including every `tests/unit/ui*` smoke test. Manual spot-check of the
+      conversation view (render, scroll, tool calls, chat input) remains open.
 
 ## Phase 73 — Full clean-code review of the UI
 
