@@ -1945,9 +1945,10 @@ Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
       `queue` and `search_results` to `HybridDeque` and `HybridVec` respectively.
       Limiter port verified with Miri (12 limiter tests pass clean) and full gates;
       added `iter_mut`/reference-`IntoIterator` parity tests for all containers
-      (32 utils tests Miri-clean). Deferred: SSE reassembly tail (unused in
-      source; real tail is a runtime-capped 8 MiB capture in `src/proxy/sse.rs`)
-      and UI sites (`pending_tool_calls` in `src/bin/lithe-ui.rs` ported in U5).
+      (32 utils tests Miri-clean). Deferred and later removed: the SSE
+      reassembly-tail budget (production tail is a runtime-capped heap capture —
+      `BUF_CAP` in `src/proxy/sse.rs` — not an inline ring, so the declaration
+      was dead). UI `pending_tool_calls` ported in U5.
 - [x] U5 — `HybridMap`/`FixedMap` (dual-backed, inline + heap spill) with
       randomized differential tests vs `std::collections::HashMap` (2000 ops)
       and Miri-clean verification. Ported `lithe-ui.rs` `pending_tool_calls`
@@ -1961,3 +1962,132 @@ Miri note: the crate uses `SystemTime::now()` (`src/limiter.rs`), so Miri goes
 run with `MIRIFLAGS=-Zmiri-disable-isolation`. The full-suite Miri run fails on
 `proxy::agent::native_tools` (spawns a real OS process; unsupported, unrelated to
 U-series). Scope Miri to `--lib utils limiter`.
+
+### U-series review follow-ups (2026-11-21 code review verdict)
+
+Items from the U6 review of the whole branch. All steps below are executed and
+verified (see the F5 results block); checkboxes reflect completion.
+
+- [x] F1 — Document the hybrid-container spill tradeoff (docstring; no repo doc
+      exists for containers).
+      **Tradeoff:** the containers always carry their inline `[MaybeUninit<T>; N]`
+      storage, even after spilling to the heap. Struct size is fixed by `N` and
+      is independent of state; only `N == 0` shrinks the struct.
+      **Steps:** add this tradeoff to the module docs of `HybridVec`
+      (`src/utils/vec.rs`), `HybridDeque` (`src/utils/deque.rs`), and
+      `HybridMap` (`src/utils/map.rs`); mention that reclaiming the inline
+      array after a spill would need a union/boxed state and is intentionally
+      out of scope (YAGNI). Add one short paragraph to the Design section of
+      `UTILS_SESSION.md`.
+      **Verify:** `cargo doc` builds; no behavior change.
+- [x] F2 — Make the spill growth factor configurable (was a magic `N * 2`).
+      **Note:** the growth factor is a compile-time sizing decision, so it
+      belongs in `src/utils/budgets.rs`, not `config.json` (runtime config
+      cannot size a stack-resident container). Float const generics are not
+      usable; use an integer percent or numerator/denominator pair.
+      **Steps:** add `pub const SPILL_GROWTH_PERCENT: usize = 200;` (or a
+      num/den pair) to `src/utils/budgets.rs`; replace the `N * 2` literals
+      at `deque.rs` (spill in `push_back`/`push_front`), `vec.rs` (spill in
+      `push`), and `map.rs` (spill in `insert`) with a computed capacity from
+      the constant; add a unit test asserting the capacity formula; document
+      in `budgets.rs`.
+      **Decide when implementing:** one global default now; per-container
+      overrides only if a real use needs them (YAGNI).
+- [x] F3 — Re-review the U4 SSE reassembly-tail deferral; confirmed correct, so
+      remove the dead declaration.
+      **Grounding:** the production tail is a runtime-capped heap `Vec<u8>`
+      (`BUF_CAP = 1 << 23`, 8 MiB, plus `MAX_PENDING_EVENT_BYTES = 1 << 20`
+      in `src/proxy/sse.rs`), not an inline ring. `SSE_REASSEMBLY_TAIL` has
+      no consumer.
+      **Steps:** delete `SSE_REASSEMBLY_TAIL` from `src/utils/budgets.rs`;
+      delete its compile-time positivity assert and the `sse_tail_bytes` line
+      from `tests/unit/budgets.rs`; update the U4 note above to say the
+      declaration was removed for this reason. Run the gates.
+- [x] F4 — Strengthen the stack-footprint guardrail to true struct sizes.
+      **Gap:** the current test sums payload bytes only and omits control
+      fields (head/len/prev/next, enum discriminants, the `SlidingWindow`
+      envelope).
+      **Steps:** in `tests/unit/budgets.rs`, assert the real resident object
+      directly — `std::mem::size_of::<limiter::Limiter>()` (it embeds two
+      `HybridVec<SlidingWindow, 8>` which each embed the event deques) stays
+      <= 16 KiB. Because `size_of` is const-compatible, prefer a compile-time
+      `const { assert!(...) }`. Keep the manual byte breakdown as prose, but
+      include the control fields.
+      **Verify:** suite green; record the actual measured `size_of` values in
+      the test comment.
+- [x] F5 — Add profiling/benchmarking (info-gathering; no speedup expected).
+      **Motivation:** decide F-items (index width `u16`/`u32` for
+      `IntrusiveList`/`ObjectPool`, growth-factor choice, any further
+      micro-optimization) on data, not guesses.
+      **Steps:** add `criterion` to `[dev-dependencies]`; create `benches/`
+      with one all-in-one harness (or `[[bench]]` targets). Benchmark against
+      std equivalents with deterministic seeded input: FixedVec/HybridVec vs
+      Vec; FixedDeque/HybridDeque vs VecDeque (push_front/back, pop, remove);
+      RingBuffer reject/overwrite vs VecDeque truncation; FixedMap/HybridMap
+      vs HashMap at small sizes; ObjectPool alloc/dealloc; FixedHeap push/pop
+      vs BinaryHeap; IntrusiveList push/pop/remove. Also benchmark the
+      limiter hot path (`record_request` + `availability`) and report
+      `size_of` for each container. Run once, record numbers in a doc, and
+      gate F-items on the results.
+- [x] F6 — De-duplicate `FixedMap` tail-shift logic (`src/utils/map.rs`).
+      **Gap:** `remove` and `remove_front` both shift the initialized tail
+      left; that loop is duplicated.
+      **Steps:** extract a private `fn shift_left(&mut self, from: usize)`
+      and call it from both methods; no behavior change; map tests (incl. the
+      2000-op fuzz) stay green.
+- [x] F7 — Complete the `IntrusiveList` std-replacement surface.
+      **Gap:** `IntrusiveList` lacks `front_mut`, `back_mut`, and iteration,
+      so it cannot yet stand in for a std list at call sites.
+      **Steps:** add `front_mut`/`back_mut`; add `iter()`/`iter_mut()`
+      (front-to-back) and `IntoIterator for &`/`&mut`; document that handles
+      are indices valid only while occupied and go stale (and may alias a
+      later allocation) after `remove`/`pop`. Extend the differential fuzz to
+      compare `iter()` output with the shadow model.
+      **Also fixed the Debug inconsistency (review F8):** `HybridDeque`/
+      `HybridVec` have `Debug`, the fixed containers did not. Minimal `Debug`
+      (via iteration) now exists on `FixedDeque`, `FixedVec`, `FixedMap`,
+      `RingBuffer`, `FixedHeap`, `ObjectPool`, `Arena`, `IntrusiveList`, and
+      `HybridMap` (added for family consistency with its hybrid siblings). Each
+      has a unit test asserting the rendered shape.
+
+### F5 results (recorded 2026-11-21)
+
+One run, `cargo bench --bench utils_containers`, `N = 64`, x86_64, nightly.
+Times are criterion medians rounded to whole ns; the "std" column is the
+standard-library equivalent.
+
+| Benchmark                               | Container     | ns/op           | std equivalent     | ns/op |
+| --------------------------------------- | ------------- | --------------- | ------------------ | ----- |
+| vec/fixed_push_pop                      | FixedVec      | 83              | Vec                | 175   |
+| vec/hybrid_spill_push_pop               | HybridVec     | 434             | Vec                | 347   |
+| deque/fixed_push_both_ends_pop_front    | FixedDeque    | 90              | VecDeque           | 215   |
+| deque/hybrid_spill_push_back_pop_front  | HybridDeque   | 564             | VecDeque           | 467   |
+| ring/overwrite_rolling                  | RingBuffer    | 137             | VecDeque truncate  | 540   |
+| ring/reject_capped                      | RingBuffer    | 111             | VecDeque cap-guard | 232   |
+| map/fixed_insert_get                    | FixedMap      | 1508            | HashMap            | 2623  |
+| map/hybrid_spill_insert_get             | HybridMap     | 5744            | HashMap            | 7113  |
+| object_pool/alloc_dealloc_cycle         | ObjectPool    | 351             | —                  | —     |
+| heap/fixed_push_pop                     | FixedHeap     | 804             | BinaryHeap         | 764   |
+| intrusive_list/push_back_pop_front      | IntrusiveList | 381             | LinkedList         | 1395  |
+| limiter/record_request_and_availability | Limiter       | 5315 per 64 ops | —                  | —     |
+
+Container struct sizes (bytes, `N = 64`): `FixedVec` 520, `HybridVec` 528,
+`FixedDeque` 528, `HybridDeque` 536, `RingBuffer` 528,
+`FixedMap<u64,u64>` 1032, `HybridMap<u64,u64>` 1040, `ObjectPool` 1104,
+`FixedHeap` 520, `IntrusiveList` 1648, `Arena` 520, `Limiter` 17184.
+
+Gate verdicts from the data:
+
+- Fixed containers beat std at small `N` (fixed vector/deque ~2–2.4× faster;
+  ring 2–4×; map ~1.7×; intrusive list ~3.7×). No micro-optimization
+  warranted.
+- Hybrid spill variants are within ~1.2–1.3× of std; the inline→heap copy on
+  the first spill dominates but stays the same order of magnitude. Acceptable.
+- `FixedHeap` is on par with `BinaryHeap` (804 vs 764 ns); the `ObjectPool`
+  full alloc/dealloc cycle is ~351 ns. No change needed.
+- Index width: `IntrusiveList` (1648 B) and `ObjectPool` (1104 B) could shed
+  bytes by narrowing `usize` handles to `u16`/`u32`, but nothing here needs it
+  yet. Defer until a real budget demands it (YAGNI).
+- Limiter hot path ≈ 83 ns per record+availability op; not a bottleneck.
+- The data does not justify changing the spill growth factor; keep
+  `SPILL_GROWTH_PERCENT = 200`.

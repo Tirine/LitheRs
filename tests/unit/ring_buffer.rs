@@ -127,3 +127,14 @@ fn ring_buffer_iter_mut_mutates_logical_order() {
     }
     assert_eq!(rb.iter().copied().collect::<Vec<_>>(), vec![20, 30, 40]);
 }
+
+#[test]
+fn ring_buffer_debug_lists_logical_order() {
+    let mut rb: RingBuffer<i32, 3> = RingBuffer::new();
+    rb.push_reject(1).unwrap();
+    rb.push_reject(2).unwrap();
+    rb.push_reject(3).unwrap();
+    assert_eq!(rb.pop(), Some(1));
+    rb.push_reject(4).unwrap();
+    assert_eq!(format!("{:?}", rb), "[2, 3, 4]");
+}

@@ -238,3 +238,19 @@ fn hybrid_vec_search_results_pattern_matches_std() {
     assert!(hv.is_empty());
     assert_eq!(hv.len(), 0);
 }
+
+#[test]
+fn fixed_vec_debug_lists_elements_front_to_back() {
+    let mut fv: FixedVec<i32, 4> = FixedVec::new();
+    fv.push(1).unwrap();
+    fv.push(2).unwrap();
+    assert_eq!(format!("{:?}", fv), "[1, 2]");
+}
+
+#[test]
+fn hybrid_vec_debug_lists_elements_inline_and_spill() {
+    let inline: HybridVec<i32, 4> = [1, 2].into_iter().collect();
+    assert_eq!(format!("{:?}", inline), "[1, 2]");
+    let spilled: HybridVec<i32, 4> = (1..=8).collect();
+    assert_eq!(format!("{:?}", spilled), "[1, 2, 3, 4, 5, 6, 7, 8]");
+}

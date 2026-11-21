@@ -166,3 +166,29 @@ fn hybrid_map_pending_tool_call_pairing_matches_std_map() {
         assert_eq!(hm.len(), sm.len(), "len mismatch at step {step}");
     }
 }
+
+#[test]
+fn fixed_map_debug_lists_entries_in_insertion_order() {
+    let mut fm: FixedMap<&str, i32, 4> = FixedMap::new();
+    fm.insert("a", 1).unwrap();
+    fm.insert("b", 2).unwrap();
+    assert_eq!(format!("{:?}", fm), "{\"a\": 1, \"b\": 2}");
+}
+
+#[test]
+fn hybrid_map_debug_lists_entries_inline_and_spill() {
+    let mut inline: HybridMap<&str, i32, 2> = HybridMap::new();
+    inline.insert("a", 1);
+    inline.insert("b", 2);
+    assert_eq!(format!("{:?}", inline), "{\"a\": 1, \"b\": 2}");
+
+    let mut spilled: HybridMap<String, i32, 2> = HybridMap::new();
+    for i in 0..6 {
+        spilled.insert(format!("k{i}"), i);
+    }
+    let s = format!("{:?}", spilled);
+    assert!(s.starts_with('{') && s.ends_with('}'));
+    for i in 0..6 {
+        assert!(s.contains(&format!("\"k{i}\": {i}")));
+    }
+}

@@ -166,6 +166,12 @@ impl<T, const N: usize> Drop for RingBuffer<T, N> {
     fn drop(&mut self) { self.clear(); }
 }
 
+impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for RingBuffer<T, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
 /// Iterator over a `RingBuffer`.
 pub struct RingIter<'a, T, const N: usize> {
     ring:  &'a RingBuffer<T, N>,

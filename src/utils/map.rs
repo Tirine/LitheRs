@@ -5,7 +5,14 @@
 //!   the heap. Unsafe is strictly isolated to storage management.
 //! - `HybridMap<K, V, const N: usize>` uses stack storage while `len <= N`,
 //!   spilling to `std::collections::HashMap<K, V>` on the heap when `len > N`.
-//!   When `N == 0`, it acts as a heap-only map.
+//!   When `N == 0`, it acts as a heap-only map. Spill growth follows
+//!   [`crate::utils::budgets::spill_capacity`].
+//!
+//! Tradeoff: hybrid containers always carry their inline `[MaybeUninit<(K, V)>;
+//! N]` storage, even after spilling. Struct size is fixed by `N` and
+//! independent of state; only `N == 0` shrinks the struct. Reclaiming the
+//! inline array after a spill would need a union/boxed representation and is
+//! intentionally out of scope.
 
 use std::{collections::HashMap, hash::Hash, mem::MaybeUninit};
 
@@ -97,14 +104,9 @@ impl<K: Eq, V, const N: usize> FixedMap<K, V, N> {
     /// Removes a key, returning its value if present.
     pub fn remove(&mut self, key: &K) -> Option<V> {
         let i = self.position(key)?;
-        // Safety: the entry at `i` is initialized; shift the tail left so the
-        // initialized prefix `0..len` stays contiguous.
+        // Safety: the entry at `i` is initialized.
         let (_, value) = unsafe { self.buf[i].assume_init_read() };
-        for j in i..self.len - 1 {
-            let next = unsafe { self.buf[j + 1].assume_init_read() };
-            self.buf[j].write(next);
-        }
-        self.len -= 1;
+        self.shift_left(i);
         Some(value)
     }
 
@@ -123,6 +125,12 @@ impl<K, V, const N: usize> Default for FixedMap<K, V, N> {
 
 impl<K, V, const N: usize> Drop for FixedMap<K, V, N> {
     fn drop(&mut self) { self.clear(); }
+}
+
+impl<K: std::fmt::Debug, V: std::fmt::Debug, const N: usize> std::fmt::Debug for FixedMap<K, V, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
 }
 
 /// Iterator over a `FixedMap`, yielding `(&K, &V)`.
@@ -166,6 +174,18 @@ impl<K, V, const N: usize> IntoIterator for FixedMap<K, V, N> {
 }
 
 impl<K, V, const N: usize> FixedMap<K, V, N> {
+    /// Moves entries `from+1..len` one slot left, dropping the entry at
+    /// `from`, and decrements `len`. The caller must have read out the entry at
+    /// `from` first.
+    fn shift_left(&mut self, from: usize) {
+        for j in from..self.len - 1 {
+            // Safety: `j + 1 < len`, so that entry is initialized.
+            let next = unsafe { self.buf[j + 1].assume_init_read() };
+            self.buf[j].write(next);
+        }
+        self.len -= 1;
+    }
+
     /// Removes and returns the front entry, used by the consuming iterator.
     fn remove_front(&mut self) -> Option<(K, V)> {
         if self.len == 0 {
@@ -173,11 +193,7 @@ impl<K, V, const N: usize> FixedMap<K, V, N> {
         }
         // Safety: entry 0 is initialized.
         let (k, v) = unsafe { self.buf[0].assume_init_read() };
-        for j in 0..self.len - 1 {
-            let next = unsafe { self.buf[j + 1].assume_init_read() };
-            self.buf[j].write(next);
-        }
-        self.len -= 1;
+        self.shift_left(0);
         Some((k, v))
     }
 }
@@ -270,7 +286,7 @@ impl<K: Eq + Hash, V, const N: usize> HybridMap<K, V, N> {
             HybridMapState::Spill(hm) => return hm.insert(key, value),
         };
         let (inline, k, v) = spilled.expect("spill carries the inline map and key");
-        let mut hm = HashMap::with_capacity(N * 2);
+        let mut hm = HashMap::with_capacity(crate::utils::budgets::spill_capacity(N));
         for (ik, iv) in inline {
             hm.insert(ik, iv);
         }
@@ -290,6 +306,17 @@ impl<K: Eq + Hash, V, const N: usize> HybridMap<K, V, N> {
 
 impl<K, V, const N: usize> Default for HybridMap<K, V, N> {
     fn default() -> Self { Self::new() }
+}
+
+impl<K: std::fmt::Debug, V: std::fmt::Debug, const N: usize> std::fmt::Debug
+    for HybridMap<K, V, N>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.state {
+            HybridMapState::Inline(fm) => f.debug_map().entries(fm.iter()).finish(),
+            HybridMapState::Spill(hm) => f.debug_map().entries(hm.iter()).finish(),
+        }
+    }
 }
 
 #[cfg(test)]

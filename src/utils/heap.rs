@@ -149,6 +149,17 @@ impl<T, const N: usize> Drop for FixedHeap<T, N> {
     fn drop(&mut self) { self.clear(); }
 }
 
+impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for FixedHeap<T, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut list = f.debug_list();
+        for slot in self.buf.iter().take(self.len) {
+            // Safety: elements `0..len` are initialized.
+            list.entry(unsafe { slot.assume_init_ref() });
+        }
+        list.finish()
+    }
+}
+
 /// Consuming iterator over a `FixedHeap`, yielding elements in descending
 /// order.
 pub struct FixedHeapIntoIter<T, const N: usize> {

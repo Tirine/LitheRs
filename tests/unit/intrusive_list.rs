@@ -144,6 +144,26 @@ fn intrusive_list_out_of_capacity() {
 }
 
 #[test]
+fn intrusive_list_iter_and_iter_mut() {
+    let mut list: IntrusiveList<i32, 5> = IntrusiveList::new();
+    list.push_back(1).unwrap();
+    list.push_back(2).unwrap();
+    list.push_front(0).unwrap();
+
+    let vals: Vec<i32> = list.iter().copied().collect();
+    assert_eq!(vals, vec![0, 1, 2]);
+    assert_eq!(format!("{:?}", list), "[0, 1, 2]");
+
+    for v in &mut list {
+        *v += 10;
+    }
+    let vals: Vec<i32> = list.iter().copied().collect();
+    assert_eq!(vals, vec![10, 11, 12]);
+    assert_eq!(list.front_mut(), Some(&mut 10));
+    assert_eq!(list.back_mut(), Some(&mut 12));
+}
+
+#[test]
 fn intrusive_list_randomized_differential_vs_std_vecdeque() {
     const N: usize = 8;
     let mut rng = Lcg::new(0x0017_5EED_5EED);
@@ -180,6 +200,9 @@ fn intrusive_list_randomized_differential_vs_std_vecdeque() {
             shadow.len(),
             "alive len mismatch at step {step}"
         );
+        let real_vals: Vec<i64> = list.iter().copied().collect();
+        let shadow_vals: Vec<i64> = shadow.iter().map(|&(_, v)| v).collect();
+        assert_eq!(real_vals, shadow_vals, "iter mismatch at step {step}");
     };
 
     for step in 0..1500 {

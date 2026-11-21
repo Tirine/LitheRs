@@ -32,6 +32,12 @@ tokio-util = "0.7.20"
 name = "mcp-echo-server"
 path = "src/bin/mcp-echo-server.rs"
 
+[[bench]]
+name = "utils_containers"
+harness = false
+test = false
+
 [dev-dependencies]
 tempfile = "3.27.0"
 egui_kittest = "0.37"
+criterion = "0.8"

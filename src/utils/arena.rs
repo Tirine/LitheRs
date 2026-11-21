@@ -66,6 +66,17 @@ impl<T, const N: usize> Drop for Arena<T, N> {
     fn drop(&mut self) { self.reset(); }
 }
 
+impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for Arena<T, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut list = f.debug_list();
+        for slot in self.buf.iter().take(self.len) {
+            // Safety: elements `0..len` are initialized.
+            list.entry(unsafe { slot.assume_init_ref() });
+        }
+        list.finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     include!("../../tests/unit/arena.rs");

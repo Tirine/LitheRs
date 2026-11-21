@@ -119,3 +119,16 @@ fn fixed_heap_randomized_differential_vs_std_binary_heap() {
         );
     }
 }
+
+#[test]
+fn fixed_heap_debug_lists_stored_elements() {
+    let mut heap: FixedHeap<i32, 8> = FixedHeap::new();
+    for v in [3, 1, 4, 1, 5] {
+        heap.push(v).unwrap();
+    }
+    let s = format!("{:?}", heap);
+    assert!(s.starts_with('[') && s.ends_with(']'));
+    for v in [3, 1, 4, 1, 5] {
+        assert!(s.contains(&format!("{v}")));
+    }
+}

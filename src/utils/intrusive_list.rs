@@ -3,11 +3,19 @@
 //! `IntrusiveList<T, const N: usize>` stores nodes in inline stack storage
 //! `[MaybeUninit<T>; N]`; each node's links are indices into the same
 //! storage, so no heap allocation is ever performed.
+//!
+//! Push/pop/remove return node handles: indices into the backing storage.
+//! A handle is valid only while the node is occupied; after `remove`/`pop` it
+//! goes stale and may silently alias a later allocation, so callers must not
+//! use a handle again once the node is freed.
 
 use std::mem::MaybeUninit;
 
 /// A fixed-capacity intrusive doubly-linked list backed by inline stack storage
 /// `[MaybeUninit<T>; N]`.
+///
+/// Node handles are indices into the backing storage; they are valid only while
+/// the node is occupied (see module docs).
 pub struct IntrusiveList<T, const N: usize> {
     buf:       [MaybeUninit<T>; N],
     prev:      [usize; N],
@@ -187,6 +195,40 @@ impl<T, const N: usize> IntrusiveList<T, N> {
         Some(unsafe { self.buf[t].assume_init_ref() })
     }
 
+    /// Returns a mutable reference to the node at the front of the list, or
+    /// `None` if empty.
+    pub fn front_mut(&mut self) -> Option<&mut T> {
+        let h = self.head?;
+        // Safety: `h` is occupied, so `buf[h]` is initialized.
+        Some(unsafe { self.buf[h].assume_init_mut() })
+    }
+
+    /// Returns a mutable reference to the node at the back of the list, or
+    /// `None` if empty.
+    pub fn back_mut(&mut self) -> Option<&mut T> {
+        let t = self.tail?;
+        // Safety: `t` is occupied, so `buf[t]` is initialized.
+        Some(unsafe { self.buf[t].assume_init_mut() })
+    }
+
+    /// Returns an iterator over the nodes from front to back.
+    pub fn iter(&self) -> IntrusiveIter<'_, T, N> {
+        IntrusiveIter {
+            list: self,
+            cur:  self.head,
+        }
+    }
+
+    /// Returns a mutable iterator over the nodes from front to back.
+    pub fn iter_mut(&mut self) -> IntrusiveIterMut<'_, T, N> {
+        IntrusiveIterMut {
+            buf:     self.buf.as_mut_ptr().cast::<T>(),
+            next:    self.next.as_ptr(),
+            cur:     self.head.unwrap_or(NONE),
+            _marker: std::marker::PhantomData,
+        }
+    }
+
     /// Clears the list, dropping all nodes.
     pub fn clear(&mut self) { while self.pop_front().is_some() {} }
 }
@@ -197,6 +239,75 @@ impl<T, const N: usize> Default for IntrusiveList<T, N> {
 
 impl<T, const N: usize> Drop for IntrusiveList<T, N> {
     fn drop(&mut self) { self.clear(); }
+}
+
+/// Iterator over an `IntrusiveList`, yielding `&T` from front to back.
+pub struct IntrusiveIter<'a, T, const N: usize> {
+    list: &'a IntrusiveList<T, N>,
+    cur:  Option<usize>,
+}
+
+impl<'a, T, const N: usize> Iterator for IntrusiveIter<'a, T, N> {
+    type Item = &'a T;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let idx = self.cur?;
+        self.cur = if self.list.next[idx] == NONE {
+            None
+        } else {
+            Some(self.list.next[idx])
+        };
+        // Safety: `idx` is occupied while the list is borrowed immutably, so
+        // `buf[idx]` is initialized.
+        Some(unsafe { self.list.buf[idx].assume_init_ref() })
+    }
+}
+
+/// Mutable iterator over an `IntrusiveList`, yielding `&mut T` from front to
+/// back.
+pub struct IntrusiveIterMut<'a, T, const N: usize> {
+    buf:     *mut T,
+    next:    *const usize,
+    cur:     usize,
+    _marker: std::marker::PhantomData<&'a mut T>,
+}
+
+impl<'a, T: 'a, const N: usize> Iterator for IntrusiveIterMut<'a, T, N> {
+    type Item = &'a mut T;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.cur == NONE {
+            return None;
+        }
+        let idx = self.cur;
+        // Safety: `idx` is occupied; the link chain is walked without aliasing
+        // previously yielded elements (each index yields at most once), and
+        // `buf`/`next` alias the exclusively-owned storage for the iterator's
+        // lifetime.
+        let nxt = unsafe { *self.next.add(idx) };
+        self.cur = if nxt == NONE { NONE } else { nxt };
+        Some(unsafe { &mut *self.buf.add(idx) })
+    }
+}
+
+impl<'a, T, const N: usize> IntoIterator for &'a IntrusiveList<T, N> {
+    type IntoIter = IntrusiveIter<'a, T, N>;
+    type Item = &'a T;
+
+    fn into_iter(self) -> Self::IntoIter { self.iter() }
+}
+
+impl<'a, T, const N: usize> IntoIterator for &'a mut IntrusiveList<T, N> {
+    type IntoIter = IntrusiveIterMut<'a, T, N>;
+    type Item = &'a mut T;
+
+    fn into_iter(self) -> Self::IntoIter { self.iter_mut() }
+}
+
+impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for IntrusiveList<T, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
 }
 
 #[cfg(test)]

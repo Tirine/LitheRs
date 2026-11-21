@@ -6,7 +6,14 @@
 //!   heap. Unsafe is strictly isolated to its ring-buffer storage management.
 //! - `HybridDeque<T, const N: usize>` uses stack storage while `len <= N`,
 //!   spilling to `std::collections::VecDeque<T>` on the heap when `len > N`.
-//!   When `N == 0`, it acts as a heap-only deque.
+//!   When `N == 0`, it acts as a heap-only deque. Spill growth follows
+//!   [`crate::utils::budgets::spill_capacity`].
+//!
+//! Tradeoff: hybrid containers always carry their inline `[MaybeUninit<T>; N]`
+//! storage, even after spilling. Struct size is fixed by `N` and independent of
+//! state; only `N == 0` shrinks the struct. Reclaiming the inline array after a
+//! spill would need a union/boxed representation and is intentionally out of
+//! scope.
 
 use std::{collections::VecDeque, mem::MaybeUninit};
 
@@ -265,6 +272,12 @@ impl<T, const N: usize> IntoIterator for FixedDeque<T, N> {
     fn into_iter(self) -> Self::IntoIter { FixedIntoIter { deque: self } }
 }
 
+impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for FixedDeque<T, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
 // ============================================================================
 // HybridDeque
 // ============================================================================
@@ -334,7 +347,8 @@ impl<T, const N: usize> HybridDeque<T, N> {
                 match fd.push_back(value) {
                     Ok(()) => {},
                     Err(val) => {
-                        let mut vd = VecDeque::with_capacity(N * 2);
+                        let mut vd =
+                            VecDeque::with_capacity(crate::utils::budgets::spill_capacity(N));
                         while let Some(v) = fd.pop_front() {
                             vd.push_back(v);
                         }
@@ -357,7 +371,8 @@ impl<T, const N: usize> HybridDeque<T, N> {
                 match fd.push_front(value) {
                     Ok(()) => {},
                     Err(val) => {
-                        let mut vd = VecDeque::with_capacity(N * 2);
+                        let mut vd =
+                            VecDeque::with_capacity(crate::utils::budgets::spill_capacity(N));
                         while let Some(v) = fd.pop_front() {
                             vd.push_back(v);
                         }

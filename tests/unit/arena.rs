@@ -37,3 +37,11 @@ fn arena_out_of_capacity() {
     assert!(arena.alloc(2).is_ok());
     assert_eq!(arena.alloc(3), Err(3));
 }
+
+#[test]
+fn arena_debug_lists_allocated_elements() {
+    let mut arena: Arena<i32, 8> = Arena::new();
+    arena.alloc(1).unwrap();
+    arena.alloc(2).unwrap();
+    assert_eq!(format!("{:?}", arena), "[1, 2]");
+}

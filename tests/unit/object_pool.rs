@@ -41,3 +41,14 @@ fn object_pool_clear() {
     let k = pool.alloc(42).unwrap();
     assert_eq!(pool.get(k), Some(&42));
 }
+
+#[test]
+fn object_pool_debug_lists_only_allocated_objects() {
+    let mut pool: ObjectPool<i32, 4> = ObjectPool::new();
+    let key = pool.alloc(10).unwrap();
+    pool.alloc(20).unwrap();
+    pool.dealloc(key);
+    let s = format!("{:?}", pool);
+    assert!(s.contains("20"));
+    assert!(!s.contains("10"));
+}

@@ -5,7 +5,14 @@
 //!   strictly isolated to its storage management.
 //! - `HybridVec<T, const N: usize>` uses stack storage while `len <= N`,
 //!   spilling to `std::vec::Vec<T>` on the heap when `len > N`. When `N == 0`,
-//!   it acts as a heap-only vector.
+//!   it acts as a heap-only vector. Spill growth follows
+//!   [`crate::utils::budgets::spill_capacity`].
+//!
+//! Tradeoff: hybrid containers always carry their inline `[MaybeUninit<T>; N]`
+//! storage, even after spilling. Struct size is fixed by `N` and independent of
+//! state; only `N == 0` shrinks the struct. Reclaiming the inline array after a
+//! spill would need a union/boxed representation and is intentionally out of
+//! scope.
 
 use std::{
     mem::MaybeUninit,
@@ -98,6 +105,12 @@ impl<T, const N: usize> Default for FixedVec<T, N> {
 
 impl<T, const N: usize> Drop for FixedVec<T, N> {
     fn drop(&mut self) { self.clear(); }
+}
+
+impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for FixedVec<T, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
 }
 
 impl<T, const N: usize> Deref for FixedVec<T, N> {
@@ -229,7 +242,7 @@ impl<T, const N: usize> HybridVec<T, N> {
             },
         };
         if let Some((inline, value)) = spilled {
-            let mut v = std::vec::Vec::with_capacity(N * 2);
+            let mut v = std::vec::Vec::with_capacity(crate::utils::budgets::spill_capacity(N));
             v.extend(inline);
             v.push(value);
             self.state = HybridState::Spill(v);

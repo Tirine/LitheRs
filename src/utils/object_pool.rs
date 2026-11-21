@@ -128,6 +128,19 @@ impl<T, const N: usize> Drop for ObjectPool<T, N> {
     fn drop(&mut self) { self.clear(); }
 }
 
+impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for ObjectPool<T, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut list = f.debug_list();
+        for (i, slot) in self.buf.iter().enumerate() {
+            if self.allocated[i] {
+                // Safety: slot `i` is allocated, so it is initialized.
+                list.entry(unsafe { slot.assume_init_ref() });
+            }
+        }
+        list.finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     include!("../../tests/unit/object_pool.rs");
