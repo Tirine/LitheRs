@@ -236,6 +236,14 @@ impl AgentOutcome {
     }
 }
 
+/// Outcome of a background manual-summarize (Phase 65.3).
+enum SummarizeOutcome {
+    /// The rebuilt message array (head + summary + retained tail).
+    Done(Vec<serde_json::Value>),
+    /// The compactor rejected the request (e.g. no compactor configured).
+    Failed(String),
+}
+
 /// Editable per-skill override draft. Empty strings mean "unset".
 #[derive(Clone, Default)]
 struct SkillOverrideDraft {
@@ -373,6 +381,12 @@ struct LitheApp {
     /// call id -> (name, arguments), so a Finished event can pair with its
     /// Started event to render a complete tool step.
     pending_tool_calls:     std::collections::HashMap<String, (String, serde_json::Value)>,
+    /// Preview of a manual compaction: (plan, window_size_turns).
+    summarize_preview:      Option<(lithe_proxy::proxy::compaction::BufferPreview, usize)>,
+    /// Receiver for the result of an in-flight manual summarize (65.3).
+    summarize_rx:           Option<tokio::sync::mpsc::UnboundedReceiver<SummarizeOutcome>>,
+    /// Status line from the last summarize attempt (empty when clean).
+    summarize_status:       String,
 }
 
 /// Draft for the automation editor; built into an `Automation` on save.
@@ -540,6 +554,9 @@ impl LitheApp {
             last_workspace_refresh: std::time::Instant::now(),
             show_tool_calls,
             pending_tool_calls: HashMap::new(),
+            summarize_preview: None,
+            summarize_rx: None,
+            summarize_status: String::new(),
         };
 
         app.spawn_background_tickers();
@@ -1169,6 +1186,43 @@ impl LitheApp {
         self.store.save(&id, &msgs);
     }
 
+    /// OpenAI-style message values for the visible conversation, used for
+    /// token estimation and manual summarization.
+    fn conversation_messages(&self) -> Vec<serde_json::Value> {
+        self.messages
+            .iter()
+            .map(|m| serde_json::to_value(SessionMessage::from(m)).unwrap())
+            .collect()
+    }
+
+    fn start_summarize(&mut self) {
+        self.summarize_preview = None;
+        self.summarize_status.clear();
+        let msgs = self.conversation_messages();
+        let body = serde_json::json!({"messages": msgs});
+        let tokens = lithe_proxy::proxy::estimate_messages_tokens(&msgs);
+        let state = self.state.0.clone();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.summarize_rx = Some(rx);
+        self.runtime.handle().spawn(async move {
+            let result = lithe_proxy::proxy::compaction::compact_history(
+                &state,
+                &body,
+                tokens,
+                "manual-summary",
+            )
+            .await;
+            let outcome = match result {
+                Ok(rebuilt) => {
+                    let msgs = rebuilt["messages"].as_array().cloned().unwrap_or_default();
+                    SummarizeOutcome::Done(msgs)
+                },
+                Err(e) => SummarizeOutcome::Failed(format!("compaction failed: {:?}", e)),
+            };
+            let _ = tx.send(outcome);
+        });
+    }
+
     /// Persist current session and load another one (lazily: only the selected
     /// session's messages are loaded).
     fn switch_session(&mut self, id: &str) {
@@ -1367,6 +1421,32 @@ impl LitheApp {
         }
         while let Some(run) = self.automation_fire.pop_front() {
             self.fire_automation(run);
+        }
+
+        // Drain manual summarize result (Phase 65.3).
+        if let Some(rx) = &mut self.summarize_rx
+            && let Ok(outcome) = rx.try_recv()
+        {
+            self.summarize_rx = None;
+            match outcome {
+                SummarizeOutcome::Done(msgs) => {
+                    self.messages = msgs
+                        .iter()
+                        .map(|v| {
+                            Message::from(
+                                serde_json::from_value::<SessionMessage>(v.clone()).unwrap(),
+                            )
+                        })
+                        .collect();
+                    let retained = self.messages.len();
+                    self.save_history();
+                    self.summarize_status = format!("summarized; {retained} messages retained");
+                },
+                SummarizeOutcome::Failed(err) => {
+                    self.summarize_status = format!("summarize failed: {err}");
+                    tracing::error!(%err, "summarize failed");
+                },
+            }
         }
 
         // Refresh the pending-send list at most once per second.
@@ -2284,7 +2364,45 @@ impl LitheApp {
                             self.messages.len(),
                         );
                     }
+                    ui.separator();
+                    if ui.button("Summarize").clicked() {
+                        let msgs = self.conversation_messages();
+                        let window_size = self
+                            .state
+                            .0
+                            .config
+                            .read()
+                            .unwrap()
+                            .context_buffer_size_turns;
+                        let preview =
+                            lithe_proxy::proxy::compaction::buffer_preview(&msgs, window_size);
+                        self.summarize_preview = Some((preview, window_size));
+                    }
                 });
+                if let Some((preview, _turns)) = self.summarize_preview {
+                    ui.add_space(4.0);
+                    ui.group(|ui| {
+                        ui.label(format!(
+                            "Preview: Head: {} msgs | Summarized: {} msgs | Retained: {} msgs",
+                            preview.head, preview.history, preview.tail
+                        ));
+                        ui.horizontal(|ui| {
+                            if preview.history == 0 {
+                                ui.weak("nothing to summarize");
+                                if ui.button("Close").clicked() {
+                                    self.summarize_preview = None;
+                                }
+                            } else {
+                                if ui.button("Apply").clicked() {
+                                    self.start_summarize();
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    self.summarize_preview = None;
+                                }
+                            }
+                        });
+                    });
+                }
                 ui.add_space(4.0);
                 let start =
                     lithe_proxy::proxy::paging::visible_start(self.visible, self.messages.len());
@@ -2649,6 +2767,37 @@ impl LitheApp {
                 snapshot.deployments.len()
             ));
             ui.separator();
+            // Context-window usage indicator.
+            let msgs = self.conversation_messages();
+            let tokens = lithe_proxy::proxy::estimate_messages_tokens(&msgs);
+            let model_id = if self.model == DEFAULT_MODEL {
+                "any"
+            } else {
+                &self.model
+            };
+            let window = if model_id == "any" {
+                self.state.0.router().min_response_context_any()
+            } else {
+                self.state.0.router().context_window_for_model(model_id)
+            };
+
+            if let Some(max_tokens) = window {
+                let frac = (tokens as f32) / (max_tokens as f32);
+                let color = if frac > 0.8 {
+                    egui::Color32::LIGHT_RED
+                } else {
+                    egui::Color32::LIGHT_GREEN
+                };
+                ui.add(
+                    egui::ProgressBar::new(frac.min(1.0))
+                        .desired_width(100.0)
+                        .fill(color)
+                        .text(format!("{}/{} ({:.0}%)", tokens, max_tokens, frac * 100.0)),
+                );
+            } else {
+                ui.label(format!("Tokens: {}", tokens));
+            }
+            ui.separator();
             match self.last_served.as_deref() {
                 Some(key) => {
                     ui.label(format!("last turn served by: {key}"));
@@ -2679,6 +2828,14 @@ impl LitheApp {
             if !self.reload_status.is_empty() {
                 ui.separator();
                 ui.weak(&self.reload_status);
+            }
+            if !self.summarize_status.is_empty() {
+                ui.separator();
+                if self.summarize_status.starts_with("summarize failed") {
+                    ui.colored_label(egui::Color32::LIGHT_RED, &self.summarize_status);
+                } else {
+                    ui.weak(&self.summarize_status);
+                }
             }
         });
     }

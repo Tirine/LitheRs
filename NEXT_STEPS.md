@@ -1604,12 +1604,12 @@ window; the UI gives no visibility into how close a session is to that limit.
 - [x] 65.1 — Sliding-window context buffer
   - [x] 65.1.1 Keep system prompt + last N turns + a running summary of older context (config-driven window size) instead of always sending the full history. Implementation: `config.context_buffer_size_turns` (default 0/disabled) and updated `compaction.rs` to split history at `(tail_len + window_size_turns)` boundary.
   - [x] 65.1.2 Implement in the proxy/agent layer so both Chat and Agent modes benefit; the UI keeps passing the same message list as today.
-- [ ] 65.2 — Token-usage vs context-limit indicator
-  - [ ] 65.2.1 Reuse the existing token-estimate path to show a color-coded progress bar in the toolbar against the active model's context window.
-  - [ ] 65.2.2 Warn near the threshold (e.g. >80%) and suggest compaction.
-- [ ] 65.3 — Manual "Summarize conversation" action
-  - [ ] 65.3.1 Toolbar/chat action that forces compacting the current history via the existing compactor, keeping the summary as the new context head.
-  - [ ] 65.3.2 Show a preview of what will be retained before applying.
+- [x] 65.2 — Token-usage vs context-limit indicator
+  - [x] 65.2.1 Reuse the existing token-estimate path to show a color-coded progress bar in the status footer against the active model's context window.
+  - [x] 65.2.2 Warn near the threshold (e.g. >80%) and suggest compaction.
+- [x] 65.3 — Manual "Summarize conversation" action
+  - [x] 65.3.1 Toolbar/chat action that forces compacting the current history via the existing compactor, keeping the summary as the new context head.
+  - [x] 65.3.2 Show a preview of what will be retained before applying.
 
 ## Phase 66 — Workspace-Aware File Inspector
 

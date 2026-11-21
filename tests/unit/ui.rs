@@ -108,3 +108,38 @@ fn build_tool_step_preserves_short_results() {
     let step = build_tool_step("search", &json!([1]), "done");
     assert_eq!(step["result"], "done");
 }
+
+#[test]
+fn conversation_messages_includes_extra_fields() {
+    let (_dir, mut app) = test_app();
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "hi".to_string(),
+        reasoning:  Some("think".to_string()),
+        tool_calls: vec![json!({"id": "x", "function": {"name": "f", "arguments": "{}"}})],
+    });
+    let vals = app.conversation_messages();
+    assert_eq!(vals.len(), 1);
+    assert_eq!(vals[0]["role"], "assistant");
+    assert_eq!(vals[0]["content"], "hi");
+    assert_eq!(vals[0]["reasoning"], "think");
+    assert_eq!(vals[0]["tool_calls"][0]["id"], "x");
+}
+
+#[test]
+fn start_summarize_clears_preview_and_arms_background() {
+    let (_dir, mut app) = test_app();
+    app.summarize_preview = Some((
+        lithe_proxy::proxy::compaction::BufferPreview {
+            head:    0,
+            history: 1,
+            tail:    0,
+        },
+        0,
+    ));
+    app.summarize_status = "previous failure".to_string();
+    app.start_summarize();
+    assert!(app.summarize_preview.is_none());
+    assert!(app.summarize_rx.is_some());
+    assert!(app.summarize_status.is_empty());
+}
