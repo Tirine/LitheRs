@@ -66,6 +66,14 @@ pub fn config_snapshot_lines(config: &Config) -> Vec<String> {
         config.show_tool_calls_in_conversation
     ));
     lines.push(format!(
+        "show_reasoning_in_conversation: {}",
+        config.show_reasoning_in_conversation
+    ));
+    lines.push(format!(
+        "auto_fold_reasoning: {}",
+        config.auto_fold_reasoning
+    ));
+    lines.push(format!(
         "context_buffer_size_turns: {}",
         if config.context_buffer_size_turns == 0 {
             "disabled".to_string()

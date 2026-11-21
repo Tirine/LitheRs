@@ -552,6 +552,23 @@ impl Router {
         ids
     }
 
+    /// Whether any deployment in `model`'s pool (or any model across all pools
+    /// when `model` is `None`, i.e. mix/"any" mode) requests or supports
+    /// reasoning effort. The UI uses this to enable its per-run effort
+    /// selector. `None` is returned as `false` for an unknown model id.
+    pub fn model_supports_reasoning(&self, model: Option<&str>) -> bool {
+        let mut deployments: Box<dyn Iterator<Item = &Arc<Deployment>>> = match model {
+            Some(m) => {
+                match self.pools.get(m) {
+                    Some(pool) => Box::new(pool.iter()),
+                    None => return false,
+                }
+            },
+            None => Box::new(self.pools.values().flatten()),
+        };
+        deployments.any(|d| d.reasoning_effort.is_some() || d.request_thinking)
+    }
+
     /// Model ids that can serve normal chat completions: those with at least
     /// one deployment that is not `compaction_only` in their pool. Compaction-
     /// only models are hidden from the public model list.

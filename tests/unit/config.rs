@@ -287,6 +287,31 @@ fn remove_none_reasoning_defaults_and_parses() {
 }
 
 #[test]
+fn show_reasoning_defaults_and_parses() {
+    // Missing fields default to true.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert!(cfg.show_reasoning_in_conversation);
+    assert!(cfg.auto_fold_reasoning);
+
+    // Explicit false is honored.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "show_reasoning_in_conversation": false,
+                "auto_fold_reasoning": false,
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert!(!cfg.show_reasoning_in_conversation);
+    assert!(!cfg.auto_fold_reasoning);
+}
+
+#[test]
 fn validate_rejects_zero_run_command_timeout() {
     let config = parse(
         r#"{

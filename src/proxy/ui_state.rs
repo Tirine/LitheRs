@@ -17,9 +17,14 @@ pub fn ui_state_path(session_dir: &Path) -> std::path::PathBuf { session_dir.joi
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiState {
     /// Active mode ("chat" | "agent").
-    pub mode:            Option<String>,
+    pub mode:             Option<String>,
     /// Whether tool calls are rendered inside the conversation.
-    pub show_tool_calls: Option<bool>,
+    pub show_tool_calls:  Option<bool>,
+    /// Whether reasoning/thinking blocks are rendered inside the conversation.
+    pub show_reasoning:   Option<bool>,
+    /// Per-run reasoning effort override (`minimal`/`low`/`medium`/`high`/
+    /// `xhigh`); `None` means off (let the proxy's per-model config apply).
+    pub reasoning_effort: Option<String>,
 }
 
 /// Write `state` to `path`.
@@ -30,6 +35,12 @@ pub fn save_ui_state(path: &Path, state: &UiState) -> std::io::Result<()> {
     }
     if let Some(show) = state.show_tool_calls {
         obj.insert("show_tool_calls".to_string(), serde_json::json!(show));
+    }
+    if let Some(show) = state.show_reasoning {
+        obj.insert("show_reasoning".to_string(), serde_json::json!(show));
+    }
+    if let Some(effort) = &state.reasoning_effort {
+        obj.insert("reasoning_effort".to_string(), serde_json::json!(effort));
     }
     std::fs::write(path, serde_json::to_vec(&serde_json::Value::Object(obj))?)
 }
@@ -44,11 +55,16 @@ pub fn load_ui_state(path: &Path) -> UiState {
         return UiState::default();
     };
     UiState {
-        mode:            value
+        mode:             value
             .get("mode")
             .and_then(|m| m.as_str())
             .map(str::to_string),
-        show_tool_calls: value.get("show_tool_calls").and_then(|t| t.as_bool()),
+        show_tool_calls:  value.get("show_tool_calls").and_then(|t| t.as_bool()),
+        show_reasoning:   value.get("show_reasoning").and_then(|r| r.as_bool()),
+        reasoning_effort: value
+            .get("reasoning_effort")
+            .and_then(|e| e.as_str())
+            .map(str::to_string),
     }
 }
 
@@ -71,16 +87,37 @@ mod tests {
         save_ui_state(
             &path,
             &UiState {
-                mode:            Some("agent".to_string()),
-                show_tool_calls: Some(true),
+                mode:             Some("agent".to_string()),
+                show_tool_calls:  Some(true),
+                show_reasoning:   Some(false),
+                reasoning_effort: Some("high".to_string()),
             },
         )
         .unwrap();
         assert_eq!(
             load_ui_state(&path),
             UiState {
-                mode:            Some("agent".to_string()),
-                show_tool_calls: Some(true),
+                mode:             Some("agent".to_string()),
+                show_tool_calls:  Some(true),
+                show_reasoning:   Some(false),
+                reasoning_effort: Some("high".to_string()),
+            }
+        );
+    }
+
+    #[test]
+    fn old_format_file_yields_defaults_for_new_fields() {
+        // A file written before the reasoning fields existed loads with those
+        // fields as `None` (so callers fall back to their defaults).
+        let path = temp_path("old");
+        std::fs::write(&path, r#"{"mode": "agent", "show_tool_calls": true}"#).unwrap();
+        assert_eq!(
+            load_ui_state(&path),
+            UiState {
+                mode:             Some("agent".to_string()),
+                show_tool_calls:  Some(true),
+                show_reasoning:   None,
+                reasoning_effort: None,
             }
         );
     }
@@ -106,8 +143,10 @@ mod tests {
         assert_eq!(
             load_ui_state(&path),
             UiState {
-                mode:            Some("chat".to_string()),
-                show_tool_calls: None,
+                mode:             Some("chat".to_string()),
+                show_tool_calls:  None,
+                show_reasoning:   None,
+                reasoning_effort: None,
             }
         );
     }

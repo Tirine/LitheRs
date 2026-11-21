@@ -156,6 +156,16 @@ pub struct Config {
     /// at runtime from the toolbar (the toggle is persisted across restarts).
     #[serde(default = "default_show_tool_calls_in_conversation")]
     pub show_tool_calls_in_conversation:  bool,
+    /// Whether `lithe-ui` renders reasoning/thinking blocks inside the
+    /// conversation. Default on; can be toggled at runtime from the toolbar
+    /// (the toggle is persisted across restarts).
+    #[serde(default = "default_show_reasoning_in_conversation")]
+    pub show_reasoning_in_conversation:   bool,
+    /// When true (default), completed assistant messages collapse their
+    /// Thinking block to a compact summary line; expanding reveals the full
+    /// content. While a turn is streaming the block is always expanded.
+    #[serde(default = "default_auto_fold_reasoning")]
+    pub auto_fold_reasoning:              bool,
     /// Optional size (in conversation turns) of the sliding-window context
     /// buffer. When set, only the system prompt + this many recent turns + a
     /// running summary are sent. 0 disables (forward full history).
@@ -215,6 +225,10 @@ fn default_workspace_refresh_interval() -> u64 { 30 }
 fn default_run_command_timeout_secs() -> u64 { 30 }
 
 fn default_show_tool_calls_in_conversation() -> bool { false }
+
+fn default_show_reasoning_in_conversation() -> bool { true }
+
+fn default_auto_fold_reasoning() -> bool { true }
 
 fn default_remove_none_reasoning() -> bool { false }
 

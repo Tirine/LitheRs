@@ -1029,3 +1029,46 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
         let key = router.last_served("m").unwrap();
         assert_eq!(key, pool[0].key);
     }
+
+    /// Like [`test_model`] but with reasoning support set per the arguments.
+    fn test_model_with_reasoning(id: &str, effort: Option<&str>, thinking: Option<bool>) -> ModelConfig {
+        let mut m = test_model(id, id, None, None);
+        m.upstream_models[0].reasoning_effort = effort.map(str::to_string);
+        m.upstream_models[0].request_thinking = thinking;
+        m
+    }
+
+    #[test]
+    fn model_supports_reasoning_false_when_nothing_requests_it() {
+        let router = Router::new(&[
+            test_model_with_reasoning("m", None, None),
+            test_model_with_reasoning("n", None, None),
+        ]);
+        assert!(!router.model_supports_reasoning(Some("m")));
+        assert!(!router.model_supports_reasoning(Some("n")));
+        assert!(!router.model_supports_reasoning(None));
+    }
+
+    #[test]
+    fn model_supports_reasoning_true_for_configured_effort() {
+        let router = Router::new(&[
+            test_model_with_reasoning("m", Some("high"), None),
+            test_model_with_reasoning("n", None, None),
+        ]);
+        assert!(router.model_supports_reasoning(Some("m")));
+        assert!(!router.model_supports_reasoning(Some("n")));
+        assert!(router.model_supports_reasoning(None));
+    }
+
+    #[test]
+    fn model_supports_reasoning_true_for_request_thinking() {
+        let router = Router::new(&[test_model_with_reasoning("m", None, Some(true))]);
+        assert!(router.model_supports_reasoning(Some("m")));
+        assert!(router.model_supports_reasoning(None));
+    }
+
+    #[test]
+    fn model_supports_reasoning_unknown_model_false() {
+        let router = Router::new(&[test_model_with_reasoning("m", Some("low"), None)]);
+        assert!(!router.model_supports_reasoning(Some("missing")));
+    }
