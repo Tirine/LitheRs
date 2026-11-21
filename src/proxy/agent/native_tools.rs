@@ -7,6 +7,7 @@ use {
         thread,
         time::{Duration, Instant},
     },
+    tokio_util::sync::CancellationToken,
 };
 
 const DEFAULT_LIST_DEPTH: usize = 2;
@@ -291,7 +292,23 @@ impl Tool for RunCommandTool {
         })
     }
 
-    fn execute(&self, args: &Value) -> Result<String, String> {
+    fn execute(&self, args: &Value) -> Result<String, String> { self.run_command(args, &None) }
+
+    fn execute_cancellable(
+        &self,
+        args: &Value,
+        cancel: &Option<CancellationToken>,
+    ) -> Result<String, String> {
+        self.run_command(args, cancel)
+    }
+}
+
+impl RunCommandTool {
+    fn run_command(
+        &self,
+        args: &Value,
+        cancel: &Option<CancellationToken>,
+    ) -> Result<String, String> {
         let command = args
             .get("command")
             .and_then(|v| v.as_str())
@@ -311,7 +328,7 @@ impl Tool for RunCommandTool {
             }
         }
 
-        run_command_with_timeout(command, &self.workspace_root, timeout_secs)
+        run_command_with_timeout(command, &self.workspace_root, timeout_secs, cancel)
     }
 }
 
@@ -319,6 +336,7 @@ fn run_command_with_timeout(
     command: &str,
     cwd: &Path,
     timeout_secs: u64,
+    cancel: &Option<CancellationToken>,
 ) -> Result<String, String> {
     let mut process = Command::new("sh");
     process
@@ -337,7 +355,7 @@ fn run_command_with_timeout(
     let child = process
         .spawn()
         .map_err(|e| format!("failed to run command: {e}"))?;
-    let output = wait_for_command(child, timeout_secs)?;
+    let output = wait_for_command(child, timeout_secs, cancel)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let status = output.status.code().unwrap_or(-1);
@@ -351,9 +369,17 @@ fn run_command_with_timeout(
     Ok(text)
 }
 
-fn wait_for_command(mut child: Child, timeout_secs: u64) -> Result<std::process::Output, String> {
+fn wait_for_command(
+    mut child: Child,
+    timeout_secs: u64,
+    cancel: &Option<CancellationToken>,
+) -> Result<std::process::Output, String> {
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     loop {
+        if cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+            kill_command(&mut child);
+            return Err("command cancelled".to_string());
+        }
         if let Some(status) = child
             .try_wait()
             .map_err(|e| format!("failed waiting for command: {e}"))?
@@ -545,5 +571,26 @@ mod tests {
         // `git` is allowed; the trailing command is not checked.
         let res = tool.execute(&json!({"command": "git --version"})).unwrap();
         assert!(res.contains("exit code: 0"));
+    }
+
+    #[test]
+    fn cancel_terminates_blocking_command_promptly() {
+        let tmp = TempDir::new().unwrap();
+        let tool = RunCommandTool::new(tmp.path().to_path_buf());
+        let cancel = CancellationToken::new();
+        let thread_cancel = cancel.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            thread_cancel.cancel();
+        });
+        let start = Instant::now();
+        let res = tool.execute_cancellable(&json!({"command": "sleep 30"}), &Some(cancel));
+        let elapsed = start.elapsed();
+        canceller.join().unwrap();
+        assert_eq!(res, Err("command cancelled".to_string()));
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "cancel should kill the command promptly, took {elapsed:?}"
+        );
     }
 }

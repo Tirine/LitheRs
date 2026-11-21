@@ -24,6 +24,9 @@ pub struct AgentRunOptions {
     /// Per-run reasoning-effort override; `None` lets the proxy's per-model
     /// config injection apply.
     pub reasoning_effort: Option<String>,
+    /// Per-run cancellation token; cancelling it stops blocking tools (e.g.
+    /// `run_command`) promptly. `None` spawns a fresh, uncancelled token.
+    pub cancel:           Option<tokio_util::sync::CancellationToken>,
 }
 
 impl ChatSession {
@@ -108,6 +111,7 @@ impl ChatSession {
     ) -> tokio::task::AbortHandle {
         let state = self.state.clone();
         let tx = self.tx.clone();
+        let cancel = options.cancel.clone().unwrap_or_default();
         rt.spawn(async move {
             let mut messages = messages;
             let mut agent = AgentLoop::new(state, agent_state, model, max_iterations);
@@ -115,7 +119,7 @@ impl ChatSession {
             if let Some(events) = options.events {
                 agent = agent.with_events(events);
             }
-            let outcome = match agent.run(&mut messages, None).await {
+            let outcome = match agent.run(&mut messages, Some(cancel)).await {
                 Ok(answer) => {
                     serde_json::json!({
                         "choices": [{

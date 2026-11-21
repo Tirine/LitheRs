@@ -1,4 +1,4 @@
-use serde_json::Value;
+use {serde_json::Value, tokio_util::sync::CancellationToken};
 
 /// A tool the agent can execute.
 pub trait Tool: Send + Sync {
@@ -13,6 +13,18 @@ pub trait Tool: Send + Sync {
 
     /// Execute the tool with the given arguments.
     fn execute(&self, args: &Value) -> Result<String, String>;
+
+    /// Execute the tool with an optional cancellation token. Tools that can
+    /// block for a long time (e.g. `run_command`) override this to stop
+    /// promptly when the user hits Stop. The default ignores the token.
+    fn execute_cancellable(
+        &self,
+        args: &Value,
+        cancel: &Option<CancellationToken>,
+    ) -> Result<String, String> {
+        let _ = cancel;
+        self.execute(args)
+    }
 }
 
 /// Build the OpenAI-compatible `tools` array entry for a tool.

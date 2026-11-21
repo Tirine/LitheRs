@@ -1404,7 +1404,7 @@ source.
 - [x] 57.3 — Kill orphaned process on `run_command` timeout
   - [x] 57.3.1 Replaced the detached worker with a child process deadline; timeout kills and reaps the child, and Unix kills its process group. A regression test proves the timed-out command cannot write afterward.
 - [ ] 57.4 — Agent-loop cancellation behavior
-  - [ ] 57.4.1 `ChatSession::run_agent_on_with_events` currently passes no CancellationToken, while the UI Stop aborts the Tokio task. Verify cancellation during a long upstream request and a blocking tool call; document the actual guarantees or add cooperative cancellation where task abort cannot interrupt the operation.
+  - [ ] 57.4.1 Cooperative cancellation now covers blocking tools (61.6.2): `AgentRunOptions.cancel` is threaded into the loop and `run_command` kills the child promptly. Still open: cooperative cancellation of a long upstream request (Stop still aborts the Tokio task there).
 - [x] 57.5 — Validate `workspace_refresh_interval_secs > 0`
   - [x] 57.5.1 `Config::validate` rejects zero; the focused regression test passes.
 - [x] 57.6 — Markdown unclosed-fence edge case
@@ -1480,10 +1480,10 @@ the fix there.
 - [x] 61.5 — Fix duplicate egui widget IDs
   - [x] 61.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
   - [x] 61.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears. Root cause found and fixed: the message list and file editor each create a vertical `ScrollArea` on the same `CentralPanel` `Ui`; both default to the id salt `"scroll_area"`, so they share an `Id`. Fixed with `.id_salt("file_editor_scroll")`; `smoke_no_widget_id_clash_in_workspace_tree` now reproduces and passes (see "Resolved — file-open overlay" note).
-- [ ] 61.6 — Show tools while running and make Stop terminate blocking commands
-  - [ ] 61.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
-  - [ ] 61.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
-  - [ ] 61.6.3 Prevent late completion events from an aborted run appearing in a subsequent turn; cover the lifecycle with regression tests.
+- [x] 61.6 — Show tools while running and make Stop terminate blocking commands
+  - [x] 61.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
+  - [x] 61.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
+  - [x] 61.6.3 Prevent late completion events from an aborted run appearing in a subsequent turn; cover the lifecycle with regression tests.
 - [ ] 61.7 — Automated UI test harness (`egui_kittest`)
   - [x] 61.7.1 Add `egui_kittest` 0.37 as a dev-dependency (matches `eframe`/`egui` 0.37); enable `wgpu` + `snapshot` features for headless snapshots (software Vulkan `lvp` is available).
   - [x] 61.7.2 Extract the body of `LitheApp::update` into `fn ui(&mut self, ctx: &egui::Context)` so a `Harness::builder().build_state(...)` can drive the real UI code; `update` becomes a thin wrapper.

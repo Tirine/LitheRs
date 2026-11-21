@@ -272,7 +272,7 @@ impl AgentLoop {
 
                 let tool_result = match self.agent_state.registry.get(&call.name) {
                     Some(tool) => {
-                        match tool.execute(&call.arguments) {
+                        match tool.execute_cancellable(&call.arguments, &cancel) {
                             Ok(res) => res,
                             Err(err) => format!("Error executing tool '{}': {}", call.name, err),
                         }

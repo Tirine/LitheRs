@@ -61,6 +61,9 @@ const TIMELINE_RESULT_SNIPPET_LEN: usize = 120;
 const REFERENCE_CACHE_MAX: usize = 256;
 /// Max characters of the editor selection injected by the "+ Selection" button.
 const SELECTION_CONTEXT_MAX_LEN: usize = 4000;
+/// Max width of the left side panels; keeps the conversation area usable at
+/// narrow window sizes (the panels are resizable up to this bound).
+const SIDE_PANEL_MAX_WIDTH: f32 = 300.0;
 
 /// Background for non-current search matches.
 const SEARCH_MATCH_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(110, 95, 60);
@@ -426,6 +429,8 @@ struct LitheApp {
     >,
     visible:                       usize,
     active_abort:                  Option<tokio::task::AbortHandle>,
+    active_cancel:                 Option<tokio_util::sync::CancellationToken>,
+    run_stopped:                   bool,
     mode:                          Mode,
     agent_state:                   Arc<Mutex<AgentState>>,
     skills:                        Vec<Arc<dyn Skill>>,
@@ -708,6 +713,8 @@ impl LitheApp {
             queue: lithe_proxy::utils::deque::HybridDeque::new(),
             visible,
             active_abort: None,
+            active_cancel: None,
+            run_stopped: false,
             mode,
             agent_state: Arc::new(Mutex::new(agent_state)),
             skills,
@@ -1046,6 +1053,7 @@ impl LitheApp {
         });
         self.mark_messages_changed();
         self.loading = true;
+        self.run_stopped = false;
 
         let abort = match self.mode {
             Mode::Chat => {
@@ -1062,6 +1070,8 @@ impl LitheApp {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 self.agent_events.clear();
                 self.pending_tool_calls.clear();
+                let cancel = tokio_util::sync::CancellationToken::new();
+                self.active_cancel = Some(cancel.clone());
                 self.agent_events_rx = Some(rx);
                 self.session.run_agent_on_with_events(
                     &self.runtime.handle().clone(),
@@ -1072,6 +1082,7 @@ impl LitheApp {
                     AgentRunOptions {
                         events:           Some(tx),
                         reasoning_effort: self.reasoning_effort.clone(),
+                        cancel:           Some(cancel),
                     },
                 )
             },
@@ -1229,6 +1240,7 @@ impl LitheApp {
         });
         self.mark_messages_changed();
         self.loading = true;
+        self.run_stopped = false;
 
         let model = if self.model == DEFAULT_MODEL {
             "any".to_string()
@@ -1238,6 +1250,8 @@ impl LitheApp {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.agent_events.clear();
         self.pending_tool_calls.clear();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        self.active_cancel = Some(cancel.clone());
         self.agent_events_rx = Some(rx);
         let abort = self.session.continue_agent_on_with_events(
             &self.runtime.handle().clone(),
@@ -1248,6 +1262,7 @@ impl LitheApp {
             AgentRunOptions {
                 events:           Some(tx),
                 reasoning_effort: self.reasoning_effort.clone(),
+                cancel:           Some(cancel),
             },
         );
         self.active_abort = Some(abort);
@@ -1514,9 +1529,14 @@ impl LitheApp {
     }
 
     fn stop(&mut self) {
+        if let Some(cancel) = &self.active_cancel {
+            cancel.cancel();
+        }
         if let Some(abort) = self.active_abort.take() {
             abort.abort();
         }
+        self.run_stopped = true;
+        self.pending_tool_calls.clear();
         self.loading = false;
         self.drain_queue();
     }
@@ -1524,6 +1544,7 @@ impl LitheApp {
     fn finish_turn(&mut self) {
         self.loading = false;
         self.active_abort = None;
+        self.active_cancel = None;
         // Surface which deployment served this turn (routing visibility).
         let route_model = if self.model == DEFAULT_MODEL {
             "any"
@@ -2003,6 +2024,13 @@ impl LitheApp {
     /// event; the rendered step includes the call name, arguments, and result.
     fn record_agent_tool_step(&mut self, ev: &AgentEvent) {
         if !self.show_tool_calls {
+            return;
+        }
+        // An aborted run may still emit a late ToolCallFinished after Stop;
+        // drop it (and any stale pending state) so it can't land in the next
+        // turn's assistant message (61.6.3).
+        if self.run_stopped {
+            self.pending_tool_calls.clear();
             return;
         }
         match ev {
@@ -3185,6 +3213,19 @@ impl LitheApp {
                         });
                     });
                 }
+                if self.show_tool_calls && !self.pending_tool_calls.is_empty() {
+                    ui.add_space(4.0);
+                    ui.group(|ui| {
+                        ui.label("Running tools");
+                        for (_call_id, (name, arguments)) in self.pending_tool_calls.iter() {
+                            let (badge, color) = tool_badge(name);
+                            ui.horizontal(|ui| {
+                                ui.colored_label(color, badge);
+                                ui.monospace(format!("{name}({arguments})"));
+                            });
+                        }
+                    });
+                }
                 ui.add_space(4.0);
                 let start =
                     lithe_proxy::proxy::paging::visible_start(self.visible, self.messages.len());
@@ -3529,8 +3570,7 @@ impl LitheApp {
                 just_jumped = true;
             }
 
-            let mut selection: Option<String> = None;
-            egui::ScrollArea::vertical()
+            let selection = egui::ScrollArea::vertical()
                 .id_salt("file_editor_scroll")
                 .max_height(FILE_EDITOR_HEIGHT)
                 .show(ui, |ui| {
@@ -3540,16 +3580,6 @@ impl LitheApp {
                         .desired_rows(8)
                         .desired_width(f32::INFINITY)
                         .show(ui);
-                    // Remember the current selection for the "+ Selection"
-                    // context button (70.1).
-                    selection = output.cursor_range.and_then(|range| {
-                        let (a, b) = (range.primary.index, range.secondary.index);
-                        (a != b).then(|| {
-                            let lo: usize = a.min(b).into();
-                            let hi: usize = a.max(b).into();
-                            content.chars().skip(lo).take(hi - lo).collect()
-                        })
-                    });
                     if just_jumped && let Some(cursor) = output.cursor_range {
                         let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
                         let rect = egui::text_selection::text_cursor_state::cursor_rect(
@@ -3560,9 +3590,32 @@ impl LitheApp {
                         .translate(output.galley_pos.to_vec2());
                         ui.scroll_to_rect(rect, None);
                     }
-                });
+                    // The current selection for the "+ Selection" context
+                    // button (70.1): `None` when the editor
+                    // reports no cursor range
+                    // yet, `Some(None)` when the cursor is a caret, and
+                    // `Some(Some(_))` for a real selection.
+                    output.cursor_range.map(|range| {
+                        let (a, b) = (range.primary.index, range.secondary.index);
+                        if a == b {
+                            None
+                        } else {
+                            let lo: usize = a.min(b).into();
+                            let hi: usize = a.max(b).into();
+                            Some(content.chars().skip(lo).take(hi - lo).collect())
+                        }
+                    })
+                })
+                .inner;
             self.edited_content = content;
-            self.editor_selection = selection;
+            // Carry the previous selection across frames: replace it only when
+            // the editor reports a real (non-collapsed) selection, clear it
+            // when the selection collapses to a caret, and leave it untouched
+            // while the editor has no cursor state (e.g. while the user is
+            // interacting with the toolbar and context buttons).
+            if let Some(sel) = selection {
+                self.editor_selection = sel;
+            }
             ui.separator();
         }
     }
@@ -3620,17 +3673,19 @@ impl LitheApp {
             });
         }
 
+        // The editor spans its own row so the action buttons below are never
+        // pushed past the window's right edge at narrow widths.
+        ui.add(
+            egui::TextEdit::multiline(&mut self.input)
+                .id(input_id)
+                .hint_text("Type a message… (Enter send, Shift+Enter newline)")
+                .desired_rows(3)
+                .desired_width(f32::INFINITY),
+        );
+        if submit_after {
+            self.submit();
+        }
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut self.input)
-                    .id(input_id)
-                    .hint_text("Type a message… (Enter send, Shift+Enter newline)")
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            );
-            if submit_after {
-                self.submit();
-            }
             if ui.button("Send").clicked() {
                 self.submit();
             }
@@ -3887,33 +3942,43 @@ impl LitheApp {
         });
 
         if self.panel_visibility.is_visible(panels::Panel::Sessions) {
-            egui::Panel::left("sessions_panel").show(ui, |ui| {
-                self.sessions_panel(ui);
-            });
+            egui::Panel::left("sessions_panel")
+                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .show(ui, |ui| {
+                    self.sessions_panel(ui);
+                });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Workspace) {
-            egui::Panel::left("workspace_panel").show(ui, |ui| {
-                self.workspace_panel(ui);
-            });
+            egui::Panel::left("workspace_panel")
+                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .show(ui, |ui| {
+                    self.workspace_panel(ui);
+                });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Skills) {
-            egui::Panel::left("skills_panel").show(ui, |ui| {
-                self.skills_panel(ui);
-            });
+            egui::Panel::left("skills_panel")
+                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .show(ui, |ui| {
+                    self.skills_panel(ui);
+                });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Automations) {
-            egui::Panel::left("automations_panel").show(ui, |ui| {
-                self.automations_panel(ui);
-            });
+            egui::Panel::left("automations_panel")
+                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .show(ui, |ui| {
+                    self.automations_panel(ui);
+                });
         }
 
         if self.panel_visibility.is_visible(panels::Panel::Scratchpad) {
-            egui::Panel::left("scratchpad_panel").show(ui, |ui| {
-                self.scratchpad_panel(ui);
-            });
+            egui::Panel::left("scratchpad_panel")
+                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .show(ui, |ui| {
+                    self.scratchpad_panel(ui);
+                });
         }
 
         if self.show_agent_events {

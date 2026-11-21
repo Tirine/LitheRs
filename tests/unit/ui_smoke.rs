@@ -70,6 +70,24 @@ async fn mock_handler(
                 .any(|m| m.get("role").and_then(|r| r.as_str()) == Some("tool"))
         })
         .unwrap_or(false);
+    // Tests signal a blocking `run_command` tool call by putting this marker in
+    // the user prompt; it exercises the pending-tool row while the command runs.
+    let wants_run_command = !has_tool_result
+        && body["messages"]
+            .as_array()
+            .map(|msgs| {
+                msgs.iter()
+                    .rev()
+                    .find_map(|m| {
+                        if m.get("role").and_then(|r| r.as_str()) == Some("user") {
+                            m.get("content").and_then(|c| c.as_str())
+                        } else {
+                            None
+                        }
+                    })
+                    .is_some_and(|c| c.contains("USE_RUN_COMMAND"))
+            })
+            .unwrap_or(false);
     let value = if has_tool_result {
         json!({
             "id": "c",
@@ -79,6 +97,25 @@ async fn mock_handler(
             "choices": [{
                 "index": 0,
                 "message": {"role": "assistant", "content": "Agent finished ok"}
+            }]
+        })
+    } else if wants_run_command {
+        json!({
+            "id": "c",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "m",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call_rc",
+                        "type": "function",
+                        "function": {"name": "run_command", "arguments": "{\"command\":\"sleep 5\"}"}
+                    }]
+                }
             }]
         })
     } else {
@@ -418,5 +455,224 @@ fn smoke_tool_calls_toggle_gates_visibility() {
     assert!(
         !harness.state().show_tool_calls,
         "expected toggle to disable tool calls"
+    );
+}
+
+#[test]
+fn smoke_pending_tool_row_visible_while_running() {
+    let (_rt, addr) = start_mock();
+    let (_dir, mut app) = test_app_with_config(&format!(
+        r#"{{
+            "listen_addr": "127.0.0.1:0",
+            "show_tool_calls_in_conversation": true,
+            "models": [
+                {{ "id": "ep", "base_url": "http://{addr}/v1",
+                   "upstream_models": [ {{ "id": "m", "tool_calling": true }} ] }}
+            ]
+        }}"#
+    ));
+    app.mode = Mode::Agent;
+    app.model = "m".to_string();
+    app.input = "USE_RUN_COMMAND".to_string();
+
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("Send")
+        .expect("Send button")
+        .click_accesskit();
+
+    // The `run_command` (sleep 5) starts; the pending row must be visible
+    // before it finishes (61.6.1).
+    pump_until(&mut harness, |st| !st.pending_tool_calls.is_empty());
+    assert!(
+        harness.query_by_label("Running tools").is_some(),
+        "expected a pending 'Running tools' row while the tool is executing"
+    );
+
+    // Let the turn finish so the spawned sleep process is reaped.
+    pump_until(&mut harness, |st| !st.loading);
+}
+
+#[test]
+fn smoke_stop_terminates_blocking_tool_and_suppresses_late_step() {
+    let (_rt, addr) = start_mock();
+    let (_dir, mut app) = test_app_with_config(&format!(
+        r#"{{
+            "listen_addr": "127.0.0.1:0",
+            "show_tool_calls_in_conversation": true,
+            "models": [
+                {{ "id": "ep", "base_url": "http://{addr}/v1",
+                   "upstream_models": [ {{ "id": "m", "tool_calling": true }} ] }}
+            ]
+        }}"#
+    ));
+    app.mode = Mode::Agent;
+    app.model = "m".to_string();
+    app.input = "USE_RUN_COMMAND".to_string();
+
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("Send")
+        .expect("Send button")
+        .click_accesskit();
+
+    // Wait until the blocking tool is visibly running, then Stop it.
+    pump_until(&mut harness, |st| !st.pending_tool_calls.is_empty());
+    harness
+        .query_by_label("Stop")
+        .expect("Stop button")
+        .click_accesskit();
+
+    // Drain frames so a late ToolCallFinished from the aborted run would have
+    // been processed by now.
+    for _ in 0..20 {
+        harness.run_steps(4);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let app = harness.into_state();
+    assert!(app.run_stopped, "expected the run to be marked stopped");
+    assert!(
+        app.pending_tool_calls.is_empty(),
+        "expected pending tool rows to be cleared on Stop"
+    );
+    let last = app.messages.last().expect("assistant placeholder");
+    assert_eq!(last.role, "assistant");
+    assert!(
+        last.tool_calls.is_empty(),
+        "no late tool step should land after Stop, got {:?}",
+        last.tool_calls
+    );
+}
+
+#[test]
+fn smoke_open_file_keeps_editor_controls_and_message_input_visible_at_900px() {
+    let (_dir, mut app) = test_app();
+    app.open_file_by_path("Cargo.toml");
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(900.0, 700.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(8);
+
+    for label in ["Close", "Save", "Send"] {
+        let control = harness
+            .query_by_label(label)
+            .unwrap_or_else(|| panic!("{label} control should be visible with a file open"));
+        let rect = control.rect();
+        assert!(
+            rect.left() >= 0.0 && rect.right() <= 900.0,
+            "{label} control should fit horizontally in the window, got {rect:?}"
+        );
+        assert!(
+            rect.top() >= 0.0 && rect.bottom() <= 700.0,
+            "{label} control should fit vertically in the window, got {rect:?}"
+        );
+    }
+}
+
+#[test]
+fn smoke_message_input_remains_visible_with_default_panels_at_900px() {
+    let (_dir, app) = test_app();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(900.0, 700.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(8);
+
+    let send = harness.query_by_label("Send").expect("Send button");
+    assert!(
+        send.rect().right() <= 900.0,
+        "Send button should fit in the 900px window with default panels, got {:?}",
+        send.rect()
+    );
+}
+
+#[test]
+fn smoke_selection_button_appends_selected_text_to_input() {
+    // User report (2026-11-21): in agent mode with a file open, the
+    // "+ Selection" button becomes clickable but appends nothing to the
+    // draft input. The button's enabled state depends on `editor_selection`
+    // being populated, so seed that exactly as `file_editor` does and verify
+    // the click path appends the snippet.
+    let (_dir, mut app) = test_app();
+    app.mode = Mode::Agent;
+    app.open_file_by_path("Cargo.toml");
+    app.editor_selection = Some("fn main() {}".to_string());
+
+    let mut harness = create_harness(app);
+    harness.run();
+
+    let btn = harness
+        .query_by_label("+ Selection")
+        .expect("+ Selection button should be present in agent mode with a file open");
+    btn.click_accesskit();
+    harness.run();
+
+    let app = harness.into_state();
+    assert!(
+        app.input.contains("fn main() {}"),
+        "expected the editor selection to be appended to the draft input, got {:?}",
+        app.input
+    );
+}
+
+#[test]
+fn smoke_selection_button_appends_real_editor_selection() {
+    // Faithful reproduction of the user report (2026-11-21): open a file in
+    // agent mode, select text in the editor (focus + Ctrl+A), then click the
+    // "+ Selection" button. The selection must be captured and appended to
+    // the draft input.
+    use egui_kittest::kittest::Queryable;
+
+    let (_dir, mut app) = test_app();
+    app.mode = Mode::Agent;
+    app.open_file_by_path("Cargo.toml");
+    let mut harness = create_harness(app);
+    harness.run();
+
+    // Focus the editor and select its whole content.
+    let editor = harness
+        .query_all_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .into_iter()
+        .find(|n| n.value().is_some_and(|v| !v.trim().is_empty()))
+        .expect("file editor TextEdit node");
+    editor.focus();
+    harness.key_combination_modifiers(eframe::egui::Modifiers::COMMAND, &[eframe::egui::Key::A]);
+    harness.run();
+
+    // The live selection must have been captured by `file_editor`.
+    let captured = harness.state().editor_selection.clone();
+    assert!(
+        captured.as_ref().is_some_and(|s| !s.trim().is_empty()),
+        "expected the editor selection to be captured, got {captured:?}"
+    );
+
+    // Click the "+ Selection" button with a real pointer click (press +
+    // release), which exercises egui's pointer/focus pipeline the same way a
+    // user's click does.
+    harness
+        .query_by_label("+ Selection")
+        .expect("+ Selection button")
+        .click();
+    harness.run();
+
+    let app = harness.into_state();
+    assert!(
+        app.input.contains("[selection]"),
+        "expected the selection snippet to be appended to the draft input, got {:?}",
+        app.input
     );
 }

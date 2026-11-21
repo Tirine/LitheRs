@@ -216,6 +216,23 @@ pub struct HybridMap<K, V, const N: usize> {
     state: HybridMapState<K, V, N>,
 }
 
+/// Iterator over a `HybridMap`, yielding `(&K, &V)`.
+pub enum HybridMapIter<'a, K, V, const N: usize> {
+    Inline(FixedMapIter<'a, K, V, N>),
+    Spill(std::collections::hash_map::Iter<'a, K, V>),
+}
+
+impl<'a, K, V, const N: usize> Iterator for HybridMapIter<'a, K, V, N> {
+    type Item = (&'a K, &'a V);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            HybridMapIter::Inline(it) => it.next(),
+            HybridMapIter::Spill(it) => it.next(),
+        }
+    }
+}
+
 impl<K, V, const N: usize> HybridMap<K, V, N> {
     /// Creates a new, empty `HybridMap`.
     pub const fn new() -> Self {
@@ -293,6 +310,14 @@ impl<K: Eq + Hash, V, const N: usize> HybridMap<K, V, N> {
         let old = hm.insert(k, v);
         self.state = HybridMapState::Spill(hm);
         old
+    }
+
+    /// Returns an iterator over the map's entries.
+    pub fn iter(&self) -> HybridMapIter<'_, K, V, N> {
+        match &self.state {
+            HybridMapState::Inline(fm) => HybridMapIter::Inline(fm.iter()),
+            HybridMapState::Spill(hm) => HybridMapIter::Spill(hm.iter()),
+        }
     }
 
     /// Removes a key, returning its value if present.
