@@ -1357,7 +1357,7 @@ right edge. Move them to the leftmost position so they are always reachable.
 
 - [x] 54.1 — Reorder toolbar selectors
   - [x] 54.1.1 Render the four panel-visibility checkboxes before the "Lithe UI" heading in `toolbar`
-  - [ ] 54.1.2 Manual smoke: open all four panels in a narrow/portrait window and confirm all checkboxes are visible and toggle panels
+  - [x] 54.1.2 Manual smoke: open all four panels in a narrow/portrait window and confirm all checkboxes are visible and toggle panels (user-confirmed 2026-11-21: toolbar wraps and all controls including Stop stay reachable at narrow widths)
 
 ## Phase 55 — Workspace auto-refresh timer
 
@@ -1592,7 +1592,34 @@ Fixes (`src/bin/lithe-ui.rs`):
 
 Gate at commits `b081adf` (toolbar wrap) + `8a7e824` (editor fill) + the
 regression test above: fmt clean, clippy `-D warnings` clean, `cargo test
---all-targets` 401 lib + 58 UI bin + 69 integration pass.
+--all-targets` 401 lib + 58 UI bin + 69 integration pass. User-confirmed
+2026-11-21: running-tool rows look right, the toolbar wraps, and the open file
+editor fills the pane.
+
+### Resolved — chat input auto-grows and stays in window (2026-11-21)
+
+User report: typing past ~2-3 lines in the message input made new text
+invisible — the box stayed a fixed height, did not scroll, and did not follow
+the caret; long lines also pushed past the window edge before wrapping.
+
+Root cause: egui's multiline `TextEdit` clips overflow to its own rect — it has
+no internal vertical scrolling, and its caret-following `scroll_to_rect` only
+works when the editor sits inside a `ScrollArea`. The chat input was rendered
+bare with `.desired_rows(3)`, so anything beyond ~3 rows was clipped out of
+sight.
+
+Fix (`src/bin/lithe-ui.rs`): the chat input now auto-grows with the draft
+(`draft_visual_rows` estimates hard + soft-wrapped lines, conservatively low
+per-row width so it never undercounts) up to `CHAT_INPUT_MAX_ROWS` (6), inside
+a vertical `ScrollArea` with `stick_to_bottom(true)` so the newest lines and
+caret stay visible beyond the cap. `MESSAGE_LIST_BOTTOM_RESERVE` was raised
+70 → 180 to guarantee the grown input plus its action buttons fit above the
+window bottom. Regression: `smoke_chat_input_grows_with_draft_and_stays_in_window`
+asserts a 30-line draft grows the editor well past the old 3-row box while the
+editor and Send stay within the window.
+
+Gate (2026-11-21): fmt clean, clippy `-D warnings` clean, `cargo test
+--all-targets` 401 lib + 59 UI bin + 69 integration pass.
 
 - [ ] 61.8 — Manual verification
   - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
