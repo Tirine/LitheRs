@@ -1,5 +1,5 @@
 use {
-    super::{skill::Skill, tool::Tool},
+    super::{pending_edits::PendingEdits, skill::Skill, tool::Tool},
     std::{collections::HashMap, path::PathBuf, sync::Arc},
 };
 
@@ -19,6 +19,9 @@ pub struct AgentState {
     pub skills:         HashMap<String, Arc<dyn Skill>>,
     /// Active skills (by name) that contribute instructions to the loop.
     pub active_skills:  Vec<String>,
+    /// Staged file edits awaiting user approval (Phase 66.3). Shared with the
+    /// read/write tools and the UI's Pending Changes panel.
+    pub pending_edits:  Arc<PendingEdits>,
 }
 
 impl AgentState {
@@ -28,6 +31,7 @@ impl AgentState {
             workspace_root,
             skills: HashMap::new(),
             active_skills: Vec::new(),
+            pending_edits: Arc::new(PendingEdits::new()),
         }
     }
 

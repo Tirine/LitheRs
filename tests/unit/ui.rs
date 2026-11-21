@@ -237,3 +237,19 @@ fn find_file_references_returns_empty_for_plain_text() {
     let refs = super::find_file_references("no references here", root);
     assert!(refs.is_empty());
 }
+
+#[test]
+fn harness_renders_pending_changes_panel() {
+    let (_dir, app) = test_app();
+    // Stage an edit the way the agent's write_file tool does (66.3); the
+    // harness renders the Pending Changes panel for a few frames without
+    // panicking.
+    {
+        let agent_state = app.agent_state.lock().unwrap();
+        let pending = agent_state.pending_edits.clone();
+        let root = agent_state.workspace_root.clone();
+        pending.stage("proposal.txt", "staged content", &root);
+    }
+    let mut harness = create_harness(app);
+    harness.run_steps(5);
+}

@@ -1,7 +1,10 @@
 use {
-    super::tool::Tool,
+    super::{pending_edits::PendingEdits, tool::Tool},
     serde_json::{Value, json},
-    std::path::{Component, Path, PathBuf},
+    std::{
+        path::{Component, Path, PathBuf},
+        sync::Arc,
+    },
 };
 
 /// Helper to validate a path against the workspace root, rejecting absolute
@@ -29,13 +32,28 @@ pub fn validate_path(workspace_root: &Path, rel_path: &str) -> Result<PathBuf, S
     Ok(full)
 }
 
-/// Tool to read a file from the workspace.
+/// Tool to read a file from the workspace. When constructed with a pending
+/// edit store (agent mode), reads overlay staged content so an agent sees its
+/// own unapplied edits.
 pub struct ReadFileTool {
     workspace_root: PathBuf,
+    pending:        Option<Arc<PendingEdits>>,
 }
 
 impl ReadFileTool {
-    pub fn new(workspace_root: PathBuf) -> Self { Self { workspace_root } }
+    pub fn new(workspace_root: PathBuf) -> Self {
+        Self {
+            workspace_root,
+            pending: None,
+        }
+    }
+
+    pub fn with_pending(workspace_root: PathBuf, pending: Arc<PendingEdits>) -> Self {
+        Self {
+            workspace_root,
+            pending: Some(pending),
+        }
+    }
 }
 
 impl Tool for ReadFileTool {
@@ -61,19 +79,39 @@ impl Tool for ReadFileTool {
             .get("path")
             .and_then(|v| v.as_str())
             .ok_or_else(|| "missing 'path' argument".to_string())?;
+        if let Some(pending) = &self.pending
+            && let Some(content) = pending.staged(path_str)
+        {
+            return Ok(content);
+        }
         let target = validate_path(&self.workspace_root, path_str)?;
         std::fs::read_to_string(&target)
             .map_err(|e| format!("failed to read file '{}': {}", path_str, e))
     }
 }
 
-/// Tool to write a file in the workspace.
+/// Tool to write a file in the workspace. In agent mode (constructed with a
+/// pending edit store) writes are staged rather than written to disk; the
+/// Pending Changes panel applies them.
 pub struct WriteFileTool {
     workspace_root: PathBuf,
+    pending:        Option<Arc<PendingEdits>>,
 }
 
 impl WriteFileTool {
-    pub fn new(workspace_root: PathBuf) -> Self { Self { workspace_root } }
+    pub fn new(workspace_root: PathBuf) -> Self {
+        Self {
+            workspace_root,
+            pending: None,
+        }
+    }
+
+    pub fn with_pending(workspace_root: PathBuf, pending: Arc<PendingEdits>) -> Self {
+        Self {
+            workspace_root,
+            pending: Some(pending),
+        }
+    }
 }
 
 impl Tool for WriteFileTool {
@@ -107,6 +145,15 @@ impl Tool for WriteFileTool {
             .get("content")
             .and_then(|v| v.as_str())
             .ok_or_else(|| "missing 'content' argument".to_string())?;
+        if let Some(pending) = &self.pending {
+            pending.stage(path_str, content, &self.workspace_root);
+            return Ok(format!(
+                "Staged write to {} ({} bytes). The change is pending approval and will be \
+                 written to disk only when applied in the Pending Changes panel.",
+                path_str,
+                content.len(),
+            ));
+        }
         let target = validate_path(&self.workspace_root, path_str)?;
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
@@ -124,7 +171,7 @@ impl Tool for WriteFileTool {
 
 #[cfg(test)]
 mod tests {
-    use {super::*, tempfile::TempDir};
+    use {super::*, std::sync::Arc, tempfile::TempDir};
 
     #[test]
     fn validate_path_accepts_relative() {
@@ -190,5 +237,45 @@ mod tests {
         }));
         assert!(res.is_err());
         assert!(!tmp.path().join("outside.txt").exists());
+    }
+
+    #[test]
+    fn write_with_pending_stages_without_writing() {
+        let tmp = TempDir::new().unwrap();
+        let pending = Arc::new(PendingEdits::new());
+        let writer = WriteFileTool::with_pending(tmp.path().to_path_buf(), pending.clone());
+
+        let res = writer.execute(&json!({
+            "path": "a.txt",
+            "content": "staged"
+        }));
+        assert!(res.is_ok());
+        assert!(res.unwrap().contains("Staged"));
+        assert!(!tmp.path().join("a.txt").exists());
+        assert_eq!(pending.staged("a.txt").as_deref(), Some("staged"));
+    }
+
+    #[test]
+    fn read_with_pending_overlays_staged_content() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "disk").unwrap();
+        let pending = Arc::new(PendingEdits::new());
+        pending.stage("a.txt", "staged", tmp.path());
+        let reader = ReadFileTool::with_pending(tmp.path().to_path_buf(), pending);
+
+        let res = reader.execute(&json!({ "path": "a.txt" }));
+        assert_eq!(res.unwrap(), "staged");
+    }
+
+    #[test]
+    fn read_direct_reads_disk_not_staged() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "disk").unwrap();
+        let pending = Arc::new(PendingEdits::new());
+        pending.stage("a.txt", "staged", tmp.path());
+        let reader = ReadFileTool::new(tmp.path().to_path_buf());
+
+        let res = reader.execute(&json!({ "path": "a.txt" }));
+        assert_eq!(res.unwrap(), "disk");
     }
 }

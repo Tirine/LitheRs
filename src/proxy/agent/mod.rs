@@ -5,6 +5,7 @@ pub mod form;
 pub mod git_status;
 pub mod mcp;
 pub mod native_tools;
+pub mod pending_edits;
 pub mod registry;
 pub mod skill;
 pub mod tool;
@@ -17,6 +18,7 @@ pub use {
     form::{FieldKind, FormField, FormModel},
     mcp::{McpClient, McpTool, McpToolSpec},
     native_tools::{ListDirTool, RunCommandTool, SearchTool},
+    pending_edits::{PendingEdit, PendingEdits},
     registry::{AgentState, ToolRegistry},
     skill::{BasicSkill, Skill, load_skill_from_path, parse_skill_markdown},
     tool::{Tool, ToolCall, parse_tool_calls, to_openai_tool, tool_result_message},

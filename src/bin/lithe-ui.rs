@@ -706,8 +706,15 @@ impl LitheApp {
     ) -> (AgentState, Vec<Arc<dyn Skill>>) {
         let workspace_root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut agent_state = AgentState::new(workspace_root.clone());
-        agent_state.register(Arc::new(ReadFileTool::new(workspace_root.clone())));
-        agent_state.register(Arc::new(WriteFileTool::new(workspace_root.clone())));
+        let pending = agent_state.pending_edits.clone();
+        agent_state.register(Arc::new(ReadFileTool::with_pending(
+            workspace_root.clone(),
+            pending.clone(),
+        )));
+        agent_state.register(Arc::new(WriteFileTool::with_pending(
+            workspace_root.clone(),
+            pending,
+        )));
         agent_state.register(Arc::new(ListDirTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(SearchTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(RunCommandTool::with_config(
@@ -1937,6 +1944,56 @@ impl LitheApp {
                         egui::ScrollArea::horizontal().show(ui, |ui| {
                             ui.monospace(diff);
                         });
+                    });
+                });
+            }
+        });
+
+        // Pending file edits staged by the agent (66.3): apply/revert per file.
+        ui.separator();
+        let pending = self.agent_state.lock().unwrap().pending_edits.clone();
+        let entries = pending.list();
+        ui.collapsing(format!("Pending changes ({})", entries.len()), |ui| {
+            if entries.is_empty() {
+                ui.weak("no staged edits");
+                return;
+            }
+            ui.horizontal(|ui| {
+                if ui.small_button("Apply all").clicked() {
+                    for entry in &entries {
+                        if let Err(error) = pending.apply(&entry.path, &workspace_root) {
+                            tracing::warn!(
+                                action = "apply_pending_all",
+                                error = %error,
+                                "pending edit failed"
+                            );
+                        }
+                    }
+                }
+                if ui.small_button("Revert all").clicked() {
+                    pending.clear();
+                }
+            });
+            ui.separator();
+            for entry in entries {
+                ui.push_id(&entry.path, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.monospace(&entry.path);
+                        if entry.original_content.is_none() {
+                            ui.weak("new file");
+                        }
+                        if ui.small_button("Apply").clicked()
+                            && let Err(error) = pending.apply(&entry.path, &workspace_root)
+                        {
+                            tracing::warn!(
+                                action = "apply_pending",
+                                error = %error,
+                                "pending edit failed"
+                            );
+                        }
+                        if ui.small_button("Revert").clicked() {
+                            pending.revert(&entry.path);
+                        }
                     });
                 });
             }
