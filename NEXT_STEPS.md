@@ -2,12 +2,12 @@
 
 Status as of the current session. Check boxes as they are cleared.
 
-**Status:** Phases 1–44 complete. Last full-gate verification: 144 lib tests +
-53 integration tests pass; `cargo fmt` and clippy `-D warnings` clean; release
-build OK.
+**Status:** Phases 1–71 complete (some manual-smoke sub-items in 45–61 still
+open). Last full-gate verification: 401 lib + 63 UI bin + 69 integration tests
+pass; `cargo fmt` and clippy `-D warnings` clean; release build OK.
 
-**Next up:** Backlog items in Remaining / next ideas (4xx churn, summarize-tools
-flag, threshold basis discussion, per-key auth, Prometheus, boot gate).
+**Next up:** Phase 72 (split `lithe-ui.rs` into modules) → Phase 73 (full
+clean-code review); then remaining manual-smoke items and the backlog below.
 
 ## Phase 1 — Scaffolding & config
 
@@ -1976,6 +1976,48 @@ deployment.
   aarch64 cross), a systemd unit with hardening, Docker/compose usage, the
   2-second mtime hot-reload mechanism and its startup-only fields
   (`listen_addr`, `otel_exporter_otlp_endpoint`), and `RUST_LOG` filtering.
+
+## Phase 72 — Split `lithe-ui.rs` into modules
+
+Baseline (2026-11-21): `src/bin/lithe-ui.rs` is one 4192-line / ~176 KB file.
+Phase 53 decomposed `LitheApp::update` into per-panel/per-section methods but kept
+everything in a single file, so navigation, review, and future changes are still
+harder here than in the proxy's module layout.
+
+Goal: break `lithe-ui.rs` into focused modules with zero behavior change, so the
+UI is as easy to work with as the rest of the repo.
+
+- [ ] 72.1 — Convert `src/bin/lithe-ui.rs` into a `src/bin/lithe-ui/` package
+      (`main.rs` + submodules). Update harness/test include paths and any path
+      references to the single-file binary.
+- [ ] 72.2 — Extract egui-free helpers and types (markdown rendering, file-ref
+      scanning, truncation, geometry/draft-row helpers, constants) into
+      `src/bin/lithe-ui/util.rs`, or lib modules when shared with the proxy.
+- [ ] 72.3 — Move each panel/section impl into its own module under
+      `src/bin/lithe-ui/`: `panels.rs`, `message_list.rs`, `input.rs`,
+      `tools.rs`, `file_editor.rs`, `config_view.rs`, `agent.rs`, `scheduler.rs`.
+      `LitheApp` stays a thin coordinator with `impl` blocks grouped by concern.
+- [ ] 72.4 — No module exceeds ~1500 lines; no helper is duplicated across
+      modules after extraction (grep before/after).
+- [ ] 72.5 — Verification: fmt clean, clippy `-D warnings` clean, `cargo test
+      --all-targets` green including every `tests/unit/ui*` smoke test; manual
+      spot-check the conversation view (render, scroll, tool calls, chat input).
+
+## Phase 73 — Full clean-code review of the UI
+
+Goal: run the project's clean-code standards (Beck's four rules, composed
+method, DRY, explicitness/YAGNI, determinism, embedded-minded allocation) across
+the split UI modules and the proxy paths touched this session. Produce a written
+finding list, fix the high-value items in atomic commits, and log what stays.
+
+- [ ] 73.1 — Walk each post-split module; record findings: long/uncomposed
+      functions, data clumps, duplication (incl. parallel patterns), speculative
+      flexibility, magic numbers, non-deterministic iteration, needless
+      allocation in hot render paths.
+- [ ] 73.2 — Fix high-value findings in small behavior-preserving commits; gate
+      each (fmt/clippy/test).
+- [ ] 73.3 — Log unresolved findings with suggested fixes in NEXT_STEPS as a
+      backlog section (future phases start at 74).
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
