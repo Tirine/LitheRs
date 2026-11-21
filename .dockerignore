@@ -1,3 +1,5 @@
+# Safety net: the Dockerfile copies an explicit minimal context, so these
+# would only matter if that ever reverts to `COPY . .`.
 target
 .git
 *.log
@@ -5,4 +7,3 @@ output*
 *.state.json
 .lithe_sessions
 .lithe_ui_history.json
-docs

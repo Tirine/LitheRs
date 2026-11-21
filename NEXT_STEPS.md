@@ -1760,12 +1760,17 @@ deployment.
 ### Completed — Phase 71.1.2 (Docker)
 
 - `Dockerfile` (multi-stage, distroless `cc-debian12`, non-root user,
-  `WORKDIR /data`) builds the proxy in `rust:nightly-bookworm`; `.dockerignore`
-  keeps target/logs/state out of the build context.
+  `WORKDIR /data`) builds the proxy in `rust:bookworm` (rustup installs the
+  pinned nightly from `rust-toolchain.toml`) with an explicit minimal context:
+  manifests + `src/` + `docs/openapi.json` (embedded via `include_str!`).
+  `.dockerignore` is a safety net only.
 - `docker-compose.example.yml` mounts the config read-only at
   `/etc/lithe/config.json`, mounts a `lithe-data` volume for state files, and
-  exposes 31592. Compose YAML validated with a YAML parser; image build was
-  not run here.
+  exposes 31592. Compose YAML validated with a YAML parser. A `docker build`
+  was attempted: it surfaced and fixed a missing-`docs/openapi.json` context
+  error, and the follow-up build compiled past the previous failure point
+  (step 12/14) before the run was interrupted; a full image build has not
+  been completed.
 
 ### Completed — Phase 71.2.1 (deployment docs)
 
