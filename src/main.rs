@@ -45,18 +45,29 @@ async fn main() -> anyhow::Result<()> {
         .with(fmt_layer);
 
     if let Some(endpoint) = &config.otel_exporter_otlp_endpoint {
-        let exporter = opentelemetry_otlp::SpanExporter::builder()
+        let resource = Resource::builder().with_service_name("lithe-proxy").build();
+
+        let span_exporter = opentelemetry_otlp::SpanExporter::builder()
             .with_http()
             .with_endpoint(endpoint)
             .build()?;
-
-        let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
-            .with_batch_exporter(exporter)
-            .with_resource(Resource::builder().with_service_name("lithe-proxy").build())
+        let tracer_provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+            .with_batch_exporter(span_exporter)
+            .with_resource(resource.clone())
             .build();
-
-        let tracer = provider.tracer("lithe-proxy");
+        let tracer = tracer_provider.tracer("lithe-proxy");
         let otel_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+
+        let metric_exporter = opentelemetry_otlp::MetricExporter::builder()
+            .with_http()
+            .with_endpoint(endpoint)
+            .build()?;
+        let meter_provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder()
+            .with_periodic_exporter(metric_exporter)
+            .with_resource(resource)
+            .build();
+        opentelemetry::global::set_meter_provider(meter_provider);
+
         registry.with(otel_layer).init();
     } else {
         registry.init();

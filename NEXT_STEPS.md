@@ -1588,9 +1588,12 @@ upstream → SSE) to debug agentic multi-step chains.
         costs nothing. - `lithe_in_flight_requests` (UpDownCounter) inc/dec around the active
         request slot in `chat_completions_inner`. - `lithe_upstream_responses` (Counter) with `status` attribute, recorded in
         `send_once`. - `lithe_rate_limit_blocks` (Counter) recorded in `acquire_model` on every
-        `RouteError::Blocked` (including the non-blocking 429 and deadline
-        returns). - `lithe_compaction_triggers` (Counter) recorded when mix-mode compaction
-        is triggered in `chat_completions_inner`.
+        `RouteError::Blocked` (including the non-blocking 429 and deadline - `lithe_compaction_triggers` (Counter) recorded when mix-mode compaction
+        is triggered in `chat_completions_inner`. - `main.rs`: when the endpoint is set, also build an OTLP/HTTP
+        `MetricExporter` and register an `SdkMeterProvider` via
+        `global::set_meter_provider` (same resource), so these instruments actually
+        export; without it the global meter is a no-op. Export interval defaults to
+        60s, adjustable via `OTEL_METRIC_EXPORT_INTERVAL`.
 
 ## Phase 65 — Intelligent Agent Context Buffering
 
