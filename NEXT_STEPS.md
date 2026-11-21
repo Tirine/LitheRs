@@ -1634,9 +1634,9 @@ it is not yet a useful surface for watching an agent solve a problem in real tim
 - [x] 67.1 — Live thought stream
   - [x] 67.1.1 Stream reasoning deltas into the Thinking block as they arrive (auto-expand while streaming, collapse on completion).
   - [x] 67.1.2 Respect the existing show/hide reasoning toggle.
-- [ ] 67.2 — Per-run thought-level selector
-  - [ ] 67.2.1 Toolbar selector (Quick/Medium/Deep, or off) mapped to the proxy's `reasoning_effort` injection, persisted like the other ui_state toggles.
-  - [ ] 67.2.2 Only shown/enabled when the active deployment supports reasoning effort.
+- [x] 67.2 — Per-run thought-level selector
+  - [x] 67.2.1 Toolbar selector (Quick/Medium/Deep, or off) mapped to the proxy's `reasoning_effort` injection, persisted like the other ui_state toggles.
+  - [x] 67.2.2 Only shown/enabled when the active deployment supports reasoning effort.
 - [x] 67.3 — Auto-fold completed reasoning
   - [x] 67.3.1 Completed assistant messages collapse their Thinking block to a compact summary line; expanding reveals full content.
   - [x] 67.3.2 Keep the behavior deterministic and configurable (default collapsed).

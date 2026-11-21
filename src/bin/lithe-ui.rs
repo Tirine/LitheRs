@@ -18,7 +18,7 @@ use {
                 WriteFileTool,
                 git_status::{FileDiff, FileStatus, GitStatus, StatusKind, display_kind},
             },
-            chat_session::ChatSession,
+            chat_session::{AgentRunOptions, ChatSession},
             markdown,
             panels,
             session_store::{SessionMessage, SessionStore},
@@ -27,7 +27,7 @@ use {
         router::DEFAULT_COMPACTOR_BUDGET,
     },
     serde::{Deserialize, Serialize},
-    serde_json::json,
+    serde_json::{Value, json},
     std::{
         cell::RefCell,
         collections::{HashMap, HashSet, VecDeque},
@@ -935,13 +935,7 @@ impl LitheApp {
 
         let abort = match self.mode {
             Mode::Chat => {
-                let mut body = json!({
-                    "stream": true,
-                    "messages": [{"role": "user", "content": prompt}]
-                });
-                if self.model != DEFAULT_MODEL {
-                    body["model"] = json!(self.model);
-                }
+                let body = self.build_chat_body(&prompt);
                 self.session.send_on(&self.runtime.handle().clone(), body)
             },
             Mode::Agent => {
@@ -970,11 +964,31 @@ impl LitheApp {
                     messages,
                     model,
                     self.max_agent_iterations,
-                    Some(tx),
+                    AgentRunOptions {
+                        events:           Some(tx),
+                        reasoning_effort: self.reasoning_effort.clone(),
+                    },
                 )
             },
         };
         self.active_abort = Some(abort);
+    }
+
+    /// Build the chat-mode request body: the user prompt (streaming), the
+    /// selected model when not mix mode, and the per-run reasoning-effort
+    /// override when one is set (client-set, so it wins over config injection).
+    fn build_chat_body(&self, prompt: &str) -> Value {
+        let mut body = json!({
+            "stream": true,
+            "messages": [{"role": "user", "content": prompt}]
+        });
+        if self.model != DEFAULT_MODEL {
+            body["model"] = json!(self.model);
+        }
+        if let Some(effort) = &self.reasoning_effort {
+            body["reasoning_effort"] = json!(effort);
+        }
+        body
     }
 
     /// Re-run the last user turn: drop the trailing assistant response (and
@@ -1032,7 +1046,10 @@ impl LitheApp {
             history,
             model,
             self.max_agent_iterations,
-            Some(tx),
+            AgentRunOptions {
+                events:           Some(tx),
+                reasoning_effort: self.reasoning_effort.clone(),
+            },
         );
         self.active_abort = Some(abort);
     }
@@ -2607,6 +2624,40 @@ impl LitheApp {
                 .changed()
             {
                 self.persist_ui_state();
+            }
+            // Per-run reasoning-effort selector, shown only when the active
+            // deployment supports reasoning effort (mix mode checks all pools).
+            let model_arg = if self.model == DEFAULT_MODEL {
+                None
+            } else {
+                Some(self.model.as_str())
+            };
+            if self.state.0.router().model_supports_reasoning(model_arg) {
+                ui.separator();
+                ui.label("Effort");
+                let mut effort = self
+                    .reasoning_effort
+                    .clone()
+                    .unwrap_or_else(|| "off".to_string());
+                let selected = match self.reasoning_effort.as_deref() {
+                    None => "Off",
+                    Some(e) => e,
+                };
+                egui::ComboBox::from_id_salt("effort_picker")
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut effort, "off".to_string(), "Off");
+                        ui.selectable_value(&mut effort, "minimal".to_string(), "Minimal");
+                        ui.selectable_value(&mut effort, "low".to_string(), "Low");
+                        ui.selectable_value(&mut effort, "medium".to_string(), "Medium");
+                        ui.selectable_value(&mut effort, "high".to_string(), "High");
+                        ui.selectable_value(&mut effort, "xhigh".to_string(), "Xhigh");
+                    });
+                let new_effort = (effort != "off").then_some(effort);
+                if new_effort != self.reasoning_effort {
+                    self.reasoning_effort = new_effort;
+                    self.persist_ui_state();
+                }
             }
             if self.loading {
                 ui.separator();

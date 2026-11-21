@@ -4,7 +4,10 @@ use {
         registry::AgentState,
         tool::{parse_tool_calls, to_openai_tool, tool_result_message},
     },
-    crate::proxy::{AppState, ChatOutcome, complete_chat},
+    crate::{
+        config::SkillOverride,
+        proxy::{AppState, ChatOutcome, complete_chat},
+    },
     serde_json::{Value, json},
     std::sync::Arc,
     tokio::sync::mpsc::UnboundedSender,
@@ -47,12 +50,47 @@ impl std::error::Error for AgentRunError {}
 
 /// Manages the autonomous agent loop (Observe -> Think -> Act -> Observe).
 pub struct AgentLoop {
-    state:          Arc<AppState>,
-    agent_state:    Arc<AgentState>,
-    model:          String,
-    max_iterations: usize,
+    state:            Arc<AppState>,
+    agent_state:      Arc<AgentState>,
+    model:            String,
+    max_iterations:   usize,
     /// Optional channel for structured events (tool calls, finish, cap, error).
-    events:         Option<UnboundedSender<AgentEvent>>,
+    events:           Option<UnboundedSender<AgentEvent>>,
+    /// Per-run reasoning-effort override; `None` lets the proxy's per-model
+    /// config injection apply.
+    reasoning_effort: Option<String>,
+}
+
+/// Build the request body for the agent loop's chat-completions call: the
+/// model, conversation, tools, active-skill overrides, and an optional per-run
+/// reasoning-effort override (client-set, so it wins over config injection).
+fn build_agent_body(
+    model: &str,
+    messages: &[Value],
+    tools: &[Value],
+    overrides: &SkillOverride,
+    reasoning_effort: &Option<String>,
+) -> Value {
+    let mut body = json!({
+        "model": model,
+        "messages": messages,
+    });
+    if let Some(model) = &overrides.model {
+        body["model"] = json!(model);
+    }
+    if let Some(temperature) = overrides.temperature {
+        body["temperature"] = json!(temperature);
+    }
+    if let Some(max_tokens) = overrides.max_tokens {
+        body["max_tokens"] = json!(max_tokens);
+    }
+    if !tools.is_empty() {
+        body["tools"] = json!(tools);
+    }
+    if let Some(effort) = reasoning_effort {
+        body["reasoning_effort"] = json!(effort);
+    }
+    body
 }
 
 /// Whether active-skill instructions should be prepended as a `[Skills]`
@@ -91,7 +129,16 @@ impl AgentLoop {
                 max_iterations
             },
             events: None,
+            reasoning_effort: None,
         }
+    }
+
+    /// Set a per-run reasoning-effort override injected into every request body
+    /// (`minimal`/`low`/`medium`/`high`/`xhigh`); `None` lets the proxy's
+    /// per-model config apply.
+    pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Self {
+        self.reasoning_effort = effort;
+        self
     }
 
     /// Attach an event channel; emitted events are sent on it during `run`.
@@ -151,23 +198,14 @@ impl AgentLoop {
             }
 
             // Construct request body for complete_chat, applying any active
-            // skill overrides.
-            let mut body = json!({
-                "model": self.model,
-                "messages": messages,
-            });
-            if let Some(model) = &overrides.model {
-                body["model"] = json!(model);
-            }
-            if let Some(temperature) = overrides.temperature {
-                body["temperature"] = json!(temperature);
-            }
-            if let Some(max_tokens) = overrides.max_tokens {
-                body["max_tokens"] = json!(max_tokens);
-            }
-            if !tools_json.is_empty() {
-                body["tools"] = json!(tools_json);
-            }
+            // skill overrides and the per-run reasoning-effort override.
+            let body = build_agent_body(
+                &self.model,
+                messages,
+                &tools_json,
+                &overrides,
+                &self.reasoning_effort,
+            );
 
             // Think step
             let outcome = complete_chat(&self.state, body).await;
@@ -265,7 +303,61 @@ impl AgentLoop {
 
 #[cfg(test)]
 mod tests {
-    use {super::should_prepend_skill_instructions, serde_json::json};
+    use {
+        super::{build_agent_body, should_prepend_skill_instructions},
+        crate::config::SkillOverride,
+        serde_json::json,
+    };
+
+    #[test]
+    fn build_agent_body_injects_reasoning_effort_when_set() {
+        let body = build_agent_body(
+            "m",
+            &[json!({"role": "user", "content": "hi"})],
+            &[],
+            &SkillOverride::default(),
+            &Some("high".to_string()),
+        );
+        assert_eq!(body["reasoning_effort"], "high");
+        assert_eq!(body["messages"][0]["role"], "user");
+    }
+
+    #[test]
+    fn build_agent_body_omits_reasoning_effort_when_none() {
+        let body = build_agent_body(
+            "m",
+            &[json!({"role": "user", "content": "hi"})],
+            &[],
+            &SkillOverride::default(),
+            &None,
+        );
+        assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn build_agent_body_applies_skill_overrides() {
+        let overrides = SkillOverride {
+            model:       Some("other".to_string()),
+            temperature: Some(0.2),
+            max_tokens:  Some(100),
+        };
+        let body = build_agent_body("m", &[], &[], &overrides, &None);
+        assert_eq!(body["model"], "other");
+        assert_eq!(body["temperature"], 0.2);
+        assert_eq!(body["max_tokens"], 100);
+    }
+
+    #[test]
+    fn build_agent_body_includes_tools_when_non_empty() {
+        let body = build_agent_body(
+            "m",
+            &[],
+            &[json!({"type": "function", "function": {"name": "f"}})],
+            &SkillOverride::default(),
+            &None,
+        );
+        assert_eq!(body["tools"][0]["function"]["name"], "f");
+    }
 
     #[test]
     fn skill_instructions_skipped_when_disabled() {

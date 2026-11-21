@@ -8,19 +8,23 @@ use {
 /// Build a `LitheApp` against a minimal proxy config on an ephemeral port,
 /// with history/session storage isolated in a temp dir (61.7.3).
 fn test_app() -> (tempfile::TempDir, super::LitheApp) {
+    test_app_with_config(
+        r#"{
+        "listen_addr": "127.0.0.1:0",
+        "models": [
+            { "id": "ep", "base_url": "http://localhost/v1",
+              "upstream_models": [ { "id": "m" } ] }
+        ]
+    }"#,
+    )
+}
+
+/// Same as [`test_app`] but with the given raw config text, so tests can vary
+/// the model pool (e.g. enable reasoning effort).
+fn test_app_with_config(config_json: &str) -> (tempfile::TempDir, super::LitheApp) {
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.json");
-    std::fs::write(
-        &cfg_path,
-        r#"{
-            "listen_addr": "127.0.0.1:0",
-            "models": [
-                { "id": "ep", "base_url": "http://localhost/v1",
-                  "upstream_models": [ { "id": "m" } ] }
-            ]
-        }"#,
-    )
-    .unwrap();
+    std::fs::write(&cfg_path, config_json).unwrap();
     let config = lithe_proxy::config::Config::load(&cfg_path).unwrap();
     let boot = lithe_proxy::bootstrap::build_state(&config).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -303,5 +307,65 @@ fn harness_hides_reasoning_block_when_toggle_off() {
     assert!(
         harness.query_by_label("Thinking · step-by-step").is_none(),
         "expected the reasoning block to be hidden when the toggle is off"
+    );
+}
+
+#[test]
+fn build_chat_body_injects_reasoning_effort_when_set() {
+    let (_dir, mut app) = test_app();
+    app.reasoning_effort = Some("high".to_string());
+    let body = app.build_chat_body("hello");
+    assert_eq!(body["reasoning_effort"], "high");
+    assert_eq!(body["messages"][0]["role"], "user");
+    assert_eq!(body["messages"][0]["content"], "hello");
+}
+
+#[test]
+fn build_chat_body_omits_effort_and_model_in_mix_mode() {
+    let (_dir, app) = test_app();
+    let body = app.build_chat_body("hi");
+    assert!(body.get("reasoning_effort").is_none());
+    assert!(
+        body.get("model").is_none(),
+        "mix mode omits the model field"
+    );
+    assert_eq!(body["stream"], true);
+}
+
+#[test]
+fn build_chat_body_sets_model_when_not_mix() {
+    let (_dir, mut app) = test_app();
+    app.model = "ep".to_string();
+    let body = app.build_chat_body("hi");
+    assert_eq!(body["model"], "ep");
+}
+
+#[test]
+fn harness_hides_effort_selector_when_deployment_lacks_reasoning() {
+    let (_dir, app) = test_app();
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness.query_by_label("Effort").is_none(),
+        "expected the effort selector to be hidden when no deployment supports reasoning"
+    );
+}
+
+#[test]
+fn harness_shows_effort_selector_when_deployment_supports_reasoning() {
+    let (_dir, app) = test_app_with_config(
+        r#"{
+            "listen_addr": "127.0.0.1:0",
+            "models": [
+                { "id": "ep", "base_url": "http://localhost/v1",
+                  "upstream_models": [ { "id": "m", "reasoning_effort": "high" } ] }
+            ]
+        }"#,
+    );
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness.query_by_label("Effort").is_some(),
+        "expected the effort selector label when a deployment supports reasoning"
     );
 }

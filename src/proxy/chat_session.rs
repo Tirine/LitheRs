@@ -16,6 +16,16 @@ pub struct ChatSession {
     pub output: mpsc::UnboundedReceiver<Vec<u8>>,
 }
 
+/// Optional knobs for spawning an agent run.
+#[derive(Debug, Clone, Default)]
+pub struct AgentRunOptions {
+    /// Channel for structured events (tool calls, finish, cap, error).
+    pub events:           Option<tokio::sync::mpsc::UnboundedSender<super::agent::AgentEvent>>,
+    /// Per-run reasoning-effort override; `None` lets the proxy's per-model
+    /// config injection apply.
+    pub reasoning_effort: Option<String>,
+}
+
 impl ChatSession {
     pub fn new(state: Arc<AppState>) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
@@ -73,12 +83,20 @@ impl ChatSession {
         model: String,
         max_iterations: usize,
     ) -> tokio::task::AbortHandle {
-        self.run_agent_on_with_events(rt, agent_state, messages, model, max_iterations, None)
+        self.run_agent_on_with_events(
+            rt,
+            agent_state,
+            messages,
+            model,
+            max_iterations,
+            AgentRunOptions::default(),
+        )
     }
 
     /// Like [`run_agent_on`](Self::run_agent_on) but attaches an event channel
     /// so structured agent events (tool calls, finish, cap, error) can be
-    /// observed by a UI inspector.
+    /// observed by a UI inspector, and carries a per-run reasoning-effort
+    /// override (`None` lets the proxy's per-model config apply).
     pub fn run_agent_on_with_events(
         &self,
         rt: &tokio::runtime::Handle,
@@ -86,14 +104,15 @@ impl ChatSession {
         messages: Vec<Value>,
         model: String,
         max_iterations: usize,
-        events: Option<tokio::sync::mpsc::UnboundedSender<super::agent::AgentEvent>>,
+        options: AgentRunOptions,
     ) -> tokio::task::AbortHandle {
         let state = self.state.clone();
         let tx = self.tx.clone();
         rt.spawn(async move {
             let mut messages = messages;
             let mut agent = AgentLoop::new(state, agent_state, model, max_iterations);
-            if let Some(events) = events {
+            agent = agent.with_reasoning_effort(options.reasoning_effort);
+            if let Some(events) = options.events {
                 agent = agent.with_events(events);
             }
             let outcome = match agent.run(&mut messages, None).await {
@@ -148,9 +167,9 @@ impl ChatSession {
         messages: Vec<Value>,
         model: String,
         max_iterations: usize,
-        events: Option<tokio::sync::mpsc::UnboundedSender<super::agent::AgentEvent>>,
+        options: AgentRunOptions,
     ) -> tokio::task::AbortHandle {
-        self.run_agent_on_with_events(rt, agent_state, messages, model, max_iterations, events)
+        self.run_agent_on_with_events(rt, agent_state, messages, model, max_iterations, options)
     }
 }
 
