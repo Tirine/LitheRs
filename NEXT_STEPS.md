@@ -1738,7 +1738,7 @@ involve files, selection, or iteration are expressed by typing paths manually.
 Goal: lower the barrier to entry with reproducible builds and documented
 deployment.
 
-- [ ] 71.1 — Release artifacts
+- [x] 71.1 — Release artifacts
   - [x] 71.1.1 Add a CI workflow building release binaries for linux
         x86_64/aarch64 (plus macOS/Windows if cheap) attached to GitHub releases.
   - [x] 71.1.2 Provide a Dockerfile (multi-stage, distroless) and a
