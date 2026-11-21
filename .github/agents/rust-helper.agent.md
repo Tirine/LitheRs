@@ -19,9 +19,9 @@ conventions and facts specific to this repository.
   fail formatting; build JSON via `serde_json::json!`/`to_string` or bind
   values to variables before the macro).
 - Lint: `cargo clippy --all-targets -- -D warnings` must be clean.
-- Tests: `cargo test` - 242 lib tests + 61 integration tests. Integration
-  tests build their own axum app (duplicating `main.rs` route table), so a
-  route added in `main.rs` must also be added to the test app.
+- Tests: `cargo test` - 302 lib tests + 16 UI-bin tests + 69 integration tests.
+  Integration tests build their own axum app (duplicating `main.rs` route table),
+  so a route added in `main.rs` must also be added to the test app.
 - Release: `cargo build --release` for deployable checks.
 - Report exactly which checks ran and their results; never describe an unrun
   check as passing.
@@ -54,4 +54,3 @@ conventions and facts specific to this repository.
 - Embedded/efficiency: bounded buffers (`BUF_CAP`, 8 MiB), event-driven waits
   (no busy-polling), atomics over locks where counts are the only need,
   deterministic RNG for reproducible runs.
-

@@ -369,9 +369,10 @@ file-backed chat history.
 
 A Mode selector (top toolbar) switches between **Chat** and **Agent**. In
 Agent mode, a user prompt runs an autonomous tool-calling loop over the same
-in-process proxy pipeline: the model may call `read_file`/`write_file` tools,
-whose results are fed back until the model answers or the iteration cap is
-reached. Tool paths are anchored to the working directory the UI was launched
+in-process proxy pipeline: the model calls tools whose results are fed back
+until it answers or the iteration cap is reached. The toolset covers file
+read/write, command execution, workspace git-status/search, MCP servers, and
+skills. Tool paths are anchored to the working directory the UI was launched
 from; absolute paths and `..` traversal are rejected. Stop aborts the loop.
 
 The per-turn iteration cap is configurable via `max_agent_iterations`
@@ -404,5 +405,6 @@ Works with any OpenAI-compatible upstream.
   (latest) limit to clear.
 - The request holds while sleeping; concurrent requests each wait for their own
   earliest slot.
-- Out of scope for later phases: streaming client-disconnect cancellation hooks,
-  retries on upstream 5xx, per-key rate limiting, and an admin/status API.
+- Out of scope: per-key rate limiting and in-call retries on upstream 5xx.
+  Streaming client-disconnect cancellation hooks and the admin/status API are
+  implemented (Phases 30 and 24).
