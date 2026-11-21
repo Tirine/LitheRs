@@ -1,0 +1,109 @@
+name: release
+
+# Builds release binaries and attaches them to a GitHub release when a tag
+# `v*` is pushed (also runnable manually via workflow_dispatch). The proxy is
+# built for linux x86_64 and aarch64; the egui UI is built on the native
+# x86_64 runner because cross-compiling winit/glow to aarch64 needs arm64
+# system dev libraries we do not provision here.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-proxy:
+    name: proxy (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+    env:
+      # Only used by the aarch64 leg; harmless on x86_64.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install aarch64 cross toolchain
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Build proxy
+        run: cargo build --release --target ${{ matrix.target }} --bin lithe-proxy
+
+      - name: Package
+        run: |
+          cd target/${{ matrix.target }}/release
+          tar czf lithe-proxy-${{ matrix.target }}.tar.gz lithe-proxy
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lithe-proxy-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/lithe-proxy-${{ matrix.target }}.tar.gz
+
+  build-ui:
+    name: ui (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install GUI link dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config cmake ninja-build \
+            libxkbcommon-dev libwayland-dev \
+            libx11-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libxinerama-dev libxss-dev \
+            libgl1-mesa-dev libegl1-mesa-dev
+
+      - name: Build UI
+        run: cargo build --release --target x86_64-unknown-linux-gnu --bin lithe-ui
+
+      - name: Package
+        run: |
+          cd target/x86_64-unknown-linux-gnu/release
+          tar czf lithe-ui-x86_64-unknown-linux-gnu.tar.gz lithe-ui
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lithe-ui-x86_64-unknown-linux-gnu
+          path: target/x86_64-unknown-linux-gnu/release/lithe-ui-x86_64-unknown-linux-gnu.tar.gz
+
+  release:
+    name: publish
+    runs-on: ubuntu-latest
+    needs: [build-proxy, build-ui]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          generate_release_notes: true

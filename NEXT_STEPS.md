@@ -1739,13 +1739,23 @@ Goal: lower the barrier to entry with reproducible builds and documented
 deployment.
 
 - [ ] 71.1 — Release artifacts
-  - [ ] 71.1.1 Add a CI workflow building release binaries for linux
+  - [x] 71.1.1 Add a CI workflow building release binaries for linux
         x86_64/aarch64 (plus macOS/Windows if cheap) attached to GitHub releases.
   - [ ] 71.1.2 Provide a Dockerfile (multi-stage, distroless) and a
         docker-compose example.
 - [ ] 71.2 — Docs
   - [ ] 71.2.1 Add a `DEPLOYMENT.md` covering Docker, systemd, config-first
         run, hot-reload caveats, and log filtering (`RUST_LOG`).
+
+### Completed — Phase 71.1.1 (release CI)
+
+- `.github/workflows/release.yml` builds `lithe-proxy` for linux
+  x86_64-unknown-linux-gnu and aarch64-unknown-linux-gnu (aarch64 via a
+  C cross-compiler; TLS is rustls/ring/aws-lc, no openssl needed) and
+  `lithe-ui` on the native x86_64 runner (winit/glow link deps installed),
+  then attaches the tarballs to a GitHub release on `v*` tags (also
+  `workflow_dispatch`). GitHub Actions YAML validated with a YAML parser; the
+  workflow itself was not executed here (no remote/runner).
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
