@@ -6,13 +6,22 @@
 //! overflow policy. The manifest is the only source of capacities; use the
 //! generated-style aliases rather than raw numbers.
 //!
+//! - [`arena`] — `Arena` (fixed-capacity bump allocator).
 //! - [`deque`] — `FixedDeque` and `HybridDeque`.
+//! - [`heap`] — `FixedHeap` (fixed-capacity max-heap).
+//! - [`intrusive_list`] — `IntrusiveList` (fixed-capacity intrusive
+//!   doubly-linked list).
 //! - [`map`] — `FixedMap` and `HybridMap`.
+//! - [`object_pool`] — `ObjectPool` (fixed-capacity object pool).
 //! - [`ring_buffer`] — `RingBuffer` (fixed; reject or overwrite on full).
 //! - [`vec`] — `FixedVec` and `HybridVec`.
 
+pub mod arena;
 pub mod budgets;
 pub mod deque;
+pub mod heap;
+pub mod intrusive_list;
 pub mod map;
+pub mod object_pool;
 pub mod ring_buffer;
 pub mod vec;
