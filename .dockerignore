@@ -1,0 +1,8 @@
+target
+.git
+*.log
+output*
+*.state.json
+.lithe_sessions
+.lithe_ui_history.json
+docs

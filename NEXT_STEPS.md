@@ -1741,7 +1741,7 @@ deployment.
 - [ ] 71.1 — Release artifacts
   - [x] 71.1.1 Add a CI workflow building release binaries for linux
         x86_64/aarch64 (plus macOS/Windows if cheap) attached to GitHub releases.
-  - [ ] 71.1.2 Provide a Dockerfile (multi-stage, distroless) and a
+  - [x] 71.1.2 Provide a Dockerfile (multi-stage, distroless) and a
         docker-compose example.
 - [ ] 71.2 — Docs
   - [ ] 71.2.1 Add a `DEPLOYMENT.md` covering Docker, systemd, config-first
@@ -1756,6 +1756,16 @@ deployment.
   then attaches the tarballs to a GitHub release on `v*` tags (also
   `workflow_dispatch`). GitHub Actions YAML validated with a YAML parser; the
   workflow itself was not executed here (no remote/runner).
+
+### Completed — Phase 71.1.2 (Docker)
+
+- `Dockerfile` (multi-stage, distroless `cc-debian12`, non-root user,
+  `WORKDIR /data`) builds the proxy in `rust:nightly-bookworm`; `.dockerignore`
+  keeps target/logs/state out of the build context.
+- `docker-compose.example.yml` mounts the config read-only at
+  `/etc/lithe/config.json`, mounts a `lithe-data` volume for state files, and
+  exposes 31592. Compose YAML validated with a YAML parser; image build was
+  not run here.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 

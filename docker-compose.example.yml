@@ -1,0 +1,18 @@
+# Example compose deployment for lithe-proxy. Copy config.example.json to
+# config.json, point the state files under /data (e.g.
+# "limits_state_path": "/data/lithe-limits.state.json"), then:
+#   docker compose -f docker-compose.example.yml up -d
+services:
+  lithe-proxy:
+    build: .
+    image: lithe-proxy:latest
+    ports:
+      - "31592:31592"
+    volumes:
+      - ./config.json:/etc/lithe/config.json:ro
+      - lithe-data:/data
+    command: ["lithe-proxy", "/etc/lithe/config.json"]
+    restart: unless-stopped
+
+volumes:
+  lithe-data:
