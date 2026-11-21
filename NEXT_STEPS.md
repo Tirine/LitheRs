@@ -1558,15 +1558,39 @@ standard tooling and third-party OpenAI clients can introspect it.
 Goal: trace request flows across proxy components (receive → reserve → route →
 upstream → SSE) to debug agentic multi-step chains.
 
-- [ ] 64.1 — OTel tracing SDK
-  - [ ] 64.1.1 Add the OpenTelemetry crate plus an OTLP exporter behind a config
-        flag, default off.
-  - [ ] 64.1.2 Create spans for chat-completion handling, model selection,
+- [x] 64.1 — OTel tracing SDK
+  - [x] 64.1.1 Add the OpenTelemetry crate plus an OTLP exporter behind a config
+        flag, default off. - `Config.otel_exporter_otlp_endpoint: Option<String>` (default `None` =
+        disabled); serde Option (missing → `None`); unit test
+        `otel_exporter_endpoint_defaults_and_parses`; config-view line
+        (`otel_exporter_otlp_endpoint: disabled|<endpoint>`); README +
+        `config.example.json` docs. - `main.rs`: when the endpoint is set, build a `SdkTracerProvider` with an
+        OTLP/HTTP binary `SpanExporter` (`reqwest-client` transport) and add a
+        `tracing_opentelemetry::layer()` to the subscriber (resource
+        `service.name=lithe-proxy`). Unset keeps the previous fmt-only
+        subscriber unchanged. - Dependency pairing: `tracing-opentelemetry` lags the OTel SDK by one
+        major; resolved to the newest mutually-compatible set — OTel 0.33
+        (`opentelemetry`, `opentelemetry_sdk` with `rt-tokio`+`metrics`,
+        `opentelemetry-otlp` with `http-proto`+`reqwest-client`+`trace`+
+        `metrics`) + `tracing-opentelemetry 0.34`. Version-deduped to a single
+        OTel major in the tree.
+  - [x] 64.1.2 Create spans for chat-completion handling, model selection,
         upstream call, and SSE stream lifecycle; attach `request_id`/model/
-        deployment attributes.
-- [ ] 64.2 — Metrics
-  - [ ] 64.2.1 Export counters/gauges for in-flight requests, upstream status
-        codes, rate-limit blocks, and compaction triggers.
+        deployment attributes. - `request` span (`chat_completions_inner`) now carries `model` and
+        `stream` attributes (recorded after parsing). - `send_once` runs inside an `upstream_call` span with `upstream` (deployment
+        id), `model`, and `request_id`; `status` and `ttfb_ms` recorded once the
+        upstream response arrives, and `error` recorded on failure. - `stream_response` runs inside an `sse_stream` span with `upstream`;
+        records `capture_truncated` when the full-stream capture is capped.
+- [x] 64.2 — Metrics
+  - [x] 64.2.1 Export counters/gauges for in-flight requests, upstream status
+        codes, rate-limit blocks, and compaction triggers. - New `src/proxy/metrics.rs`: lazily-built instruments backed by
+        `opentelemetry::global::meter` (no-op when OTel is off), so disabled
+        costs nothing. - `lithe_in_flight_requests` (UpDownCounter) inc/dec around the active
+        request slot in `chat_completions_inner`. - `lithe_upstream_responses` (Counter) with `status` attribute, recorded in
+        `send_once`. - `lithe_rate_limit_blocks` (Counter) recorded in `acquire_model` on every
+        `RouteError::Blocked` (including the non-blocking 429 and deadline
+        returns). - `lithe_compaction_triggers` (Counter) recorded when mix-mode compaction
+        is triggered in `chat_completions_inner`.
 
 ## Phase 65 — Intelligent Agent Context Buffering
 

@@ -156,6 +156,9 @@ pub struct Config {
     /// at runtime from the toolbar (the toggle is persisted across restarts).
     #[serde(default = "default_show_tool_calls_in_conversation")]
     pub show_tool_calls_in_conversation:  bool,
+    /// Optional OTLP endpoint (e.g., "http://localhost:4317"). If set, enables
+    /// OpenTelemetry tracing.
+    pub otel_exporter_otlp_endpoint:      Option<String>,
     /// When true, strip a client-supplied `reasoning: "none"` field from
     /// upstream requests. Some clients (e.g. Zed) send an explicit "none"
     /// reasoning effort that upstreams may reject with a 400. Default false.

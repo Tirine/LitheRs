@@ -65,6 +65,13 @@ pub fn config_snapshot_lines(config: &Config) -> Vec<String> {
         "strict_request_validation: {}",
         config.strict_request_validation
     ));
+    lines.push(format!(
+        "otel_exporter_otlp_endpoint: {}",
+        config
+            .otel_exporter_otlp_endpoint
+            .as_deref()
+            .unwrap_or("disabled")
+    ));
     let preview = truncate_prompt_preview(&config.compaction_summarize_instruction);
     lines.push(format!("compaction_summarize_instruction: {preview}"));
     lines.push(format!(

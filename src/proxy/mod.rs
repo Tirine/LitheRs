@@ -10,6 +10,7 @@ pub mod delta;
 pub mod forward;
 pub mod limits;
 pub mod markdown;
+pub mod metrics;
 pub mod openapi;
 pub mod paging;
 pub mod panels;
@@ -324,6 +325,7 @@ impl Stream for DeduplicatedResponseStream {
                     this.shareable = false;
                 }
                 this.permit.take();
+                metrics::request_finished();
                 Poll::Ready(None)
             },
             Poll::Pending => Poll::Pending,
@@ -333,6 +335,9 @@ impl Stream for DeduplicatedResponseStream {
 
 impl Drop for DeduplicatedResponseStream {
     fn drop(&mut self) {
+        if self.permit.is_some() {
+            metrics::request_finished();
+        }
         if self.shareable {
             self.registry.unshareable(&self.key, &self.call);
         }
@@ -554,7 +559,12 @@ fn should_steer_only_capable(
 
 async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response {
     let request_id = new_request_id();
-    let span = tracing::info_span!("request", request_id = %request_id);
+    let span = tracing::info_span!(
+        "request",
+        request_id = %request_id,
+        model = tracing::field::Empty,
+        stream = tracing::field::Empty,
+    );
     async move {
         // Snapshot config flags into owned locals inside an inner block so the
         // read lock is released before any await (holding it across a
@@ -613,6 +623,7 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
                 );
             },
         };
+        metrics::request_started();
         if was_queued {
             tracing::info!(
                 queued_ms = queued_at.elapsed().as_millis() as u64,
@@ -621,6 +632,13 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
         }
 
         let model = body.get("model").and_then(|m| m.as_str());
+        let streaming = body
+            .get("stream")
+            .and_then(|s| s.as_bool())
+            .unwrap_or(false);
+        tracing::Span::current().record("model", model);
+        tracing::Span::current().record("stream", streaming);
+
         // `model: "mix"`, `model: "any"`, or no model field triggers mix mode:
         // route to whichever deployment is available across all models,
         // cycling by rate-limit usage.
@@ -667,6 +685,9 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
         let compaction_eligible = routed_model.is_none()
             && router.has_compactor_any()
             && router.needs_compaction_mix(estimated_tokens, conversation_tokens);
+        if compaction_eligible {
+            metrics::compaction_trigger();
+        }
         tracing::debug!(
             request_id,
             mix = routed_model.is_none(),

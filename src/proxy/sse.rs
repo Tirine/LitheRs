@@ -1,4 +1,4 @@
-use {super::*, crate::proxy::sample::log_sampled_transcript};
+use {super::*, crate::proxy::sample::log_sampled_transcript, tracing::Instrument};
 
 pub(super) fn push_capped_tail(buf: &mut Vec<u8>, bytes: &[u8], cap: usize) {
     if bytes.len() >= cap {
@@ -190,7 +190,14 @@ pub(super) fn stream_response(
 
     tracing::info!(request_id, upstream = %deployment.id, "forwarding SSE upstream");
     let reg_state = state.clone();
-    let task = tokio::spawn(async move {
+    let span = tracing::info_span!(
+        "sse_stream",
+        request_id = %request_id,
+        upstream = %deployment.id,
+        capture_truncated = tracing::field::Empty,
+    );
+    let task = tokio::spawn(
+        async move {
         const BUF_CAP: usize = 1 << 23; // 8 MiB tail cap
         let capture_cap = state.cfg().capture_stream_cap_bytes.max(1);
         let mut gone = client_gone_rx;
@@ -354,7 +361,10 @@ pub(super) fn stream_response(
                 "stream response SSE tail body"
             );
         }
-    });
+        tracing::Span::current().record("capture_truncated", capture_truncated);
+    }
+    .instrument(span)
+    );
 
     // Track the forwarder so graceful shutdown can abort it after a grace
     // period; forget it once it finishes on its own.

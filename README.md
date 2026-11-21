@@ -325,6 +325,10 @@ Top-level settings:
 - `strict_request_validation` (default true): when true, unknown/invalid
   optional request fields return 400; when false they are ignored (required
   fields — `model`, `messages`, roles — are always validated).
+- `otel_exporter_otlp_endpoint`: optional OTLP endpoint (e.g.
+  `http://localhost:4318`) that enables OpenTelemetry tracing of request flows
+  (chat-completion handling, model selection, upstream calls, SSE lifecycle).
+  Unset disables OTel export. Startup-only. Uses the OTLP/HTTP binary protocol.
 - `compaction_summarize_instruction`: custom instruction prompt used by
   compactors when summarizing oversized histories.
 - `tool_elision_placeholder`: placeholder text replacing elided tool results

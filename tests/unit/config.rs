@@ -398,3 +398,28 @@ fn phase62_flags_default_and_parse() {
     assert!(!cfg.inject_active_skill_instructions);
     assert!(!cfg.strict_request_validation);
 }
+
+#[test]
+fn otel_exporter_endpoint_defaults_and_parses() {
+    // Missing field defaults to None (OTel disabled).
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert_eq!(cfg.otel_exporter_otlp_endpoint, None);
+
+    // Explicit endpoint is honored.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "otel_exporter_otlp_endpoint": "http://localhost:4318",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert_eq!(
+        cfg.otel_exporter_otlp_endpoint.as_deref(),
+        Some("http://localhost:4318")
+    );
+}

@@ -18,25 +18,49 @@ use {
             openapi_json,
         },
     },
+    opentelemetry::trace::TracerProvider,
+    opentelemetry_otlp::WithExportConfig,
+    opentelemetry_sdk::Resource,
     std::{path::PathBuf, sync::Arc, time::Duration},
+    tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt},
 };
 
 const DEFAULT_CONFIG: &str = "config.json";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "lithe_proxy=info,tower_http=warn".into()),
-        )
-        .init();
-
     let config_path = std::env::args()
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG));
     let config = config::Config::load(&config_path)?;
+
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "lithe_proxy=info,tower_http=warn".into());
+
+    let fmt_layer = tracing_subscriber::fmt::layer();
+
+    let registry = tracing_subscriber::registry()
+        .with(env_filter)
+        .with(fmt_layer);
+
+    if let Some(endpoint) = &config.otel_exporter_otlp_endpoint {
+        let exporter = opentelemetry_otlp::SpanExporter::builder()
+            .with_http()
+            .with_endpoint(endpoint)
+            .build()?;
+
+        let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+            .with_batch_exporter(exporter)
+            .with_resource(Resource::builder().with_service_name("lithe-proxy").build())
+            .build();
+
+        let tracer = provider.tracer("lithe-proxy");
+        let otel_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+        registry.with(otel_layer).init();
+    } else {
+        registry.init();
+    }
     tracing::info!(
         path = %config_path.display(),
         models = config.models.len(),

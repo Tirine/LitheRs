@@ -6,6 +6,7 @@ use {
         sse::stream_response,
         tools::{capture_thought_signatures, has_tool_calls, inject_thought_signatures},
     },
+    tracing::Instrument,
 };
 
 pub(super) struct ReselectCtx<'a> {
@@ -79,6 +80,42 @@ pub(super) fn maybe_remove_none_reasoning(upstream_body: &mut Value, enabled: bo
 
 #[allow(clippy::too_many_arguments)]
 async fn send_once(
+    state: &Arc<AppState>,
+    deployment: &Arc<crate::router::Deployment>,
+    body: &Value,
+    estimated_tokens: u64,
+    start: Instant,
+    request_id: &str,
+    inject_thinking: bool,
+    drop_n: bool,
+    sampled: bool,
+) -> UpstreamOutcome {
+    let span = tracing::info_span!(
+        "upstream_call",
+        request_id = %request_id,
+        upstream = %deployment.id,
+        model = %deployment.upstream_model,
+        status = tracing::field::Empty,
+        ttfb_ms = tracing::field::Empty,
+        error = tracing::field::Empty,
+    );
+    send_once_inner(
+        state,
+        deployment,
+        body,
+        estimated_tokens,
+        start,
+        request_id,
+        inject_thinking,
+        drop_n,
+        sampled,
+    )
+    .instrument(span)
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn send_once_inner(
     state: &Arc<AppState>,
     deployment: &Arc<crate::router::Deployment>,
     body: &Value,
@@ -166,6 +203,8 @@ async fn send_once(
         Ok(r) => r,
         Err(e) => {
             let ttfb_ms = start.elapsed().as_millis() as u64;
+            tracing::Span::current().record("ttfb_ms", ttfb_ms);
+            tracing::Span::current().record("error", e.to_string());
             tracing::warn!(
                 request_id,
                 upstream = %deployment.id,
@@ -188,6 +227,9 @@ async fn send_once(
 
     let ttfb_ms = start.elapsed().as_millis() as u64;
     let status = response.status();
+    tracing::Span::current().record("status", status.as_u16());
+    tracing::Span::current().record("ttfb_ms", ttfb_ms);
+    crate::proxy::metrics::upstream_response(status.as_u16());
     let is_stream = body
         .get("stream")
         .and_then(|s| s.as_bool())

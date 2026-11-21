@@ -1,4 +1,4 @@
-use super::*;
+use {super::*, tracing::Instrument};
 
 pub(super) fn blocked_sleep(
     retry_at: Instant,
@@ -26,6 +26,23 @@ pub(super) async fn acquire_model(
     model: Option<&str>,
     estimated_tokens: u64,
     only_capable: bool,
+    spacing_slept: Duration,
+) -> Result<(Arc<crate::router::Deployment>, bool, Duration), Box<Response>> {
+    let span = tracing::info_span!(
+        "model_selection",
+        model = ?model,
+        selected = tracing::field::Empty,
+    );
+    acquire_model_inner(state, model, estimated_tokens, only_capable, spacing_slept)
+        .instrument(span)
+        .await
+}
+
+async fn acquire_model_inner(
+    state: &AppState,
+    model: Option<&str>,
+    estimated_tokens: u64,
+    only_capable: bool,
     mut spacing_slept: Duration,
 ) -> Result<(Arc<crate::router::Deployment>, bool, Duration), Box<Response>> {
     let deadline = Instant::now() + Duration::from_secs(state.cfg().max_wait_secs);
@@ -43,6 +60,7 @@ pub(super) async fn acquire_model(
         };
         match result {
             Ok(d) => {
+                tracing::Span::current().record("selected", d.id.as_str());
                 if !waited.is_zero() {
                     tracing::info!(
                         selected = %d.id,
@@ -60,6 +78,7 @@ pub(super) async fn acquire_model(
                 )));
             },
             Err(RouteError::Blocked { retry_at, probe }) => {
+                crate::proxy::metrics::rate_limit_block();
                 if state.cfg().non_blocking_429 {
                     let (sleep_for, _) = blocked_sleep(
                         retry_at,

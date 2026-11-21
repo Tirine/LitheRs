@@ -60,6 +60,11 @@
   // 400; when false they are ignored (only required fields are checked).
   // Default true.
   "strict_request_validation": true,
+  // Optional OpenTelemetry OTLP endpoint, e.g. "http://localhost:4318". When
+  // set, the proxy exports traces of request flows (chat-completion handling,
+  // model selection, upstream calls, SSE lifecycle) via the OTLP/HTTP binary
+  // protocol. Unset (default) disables OTel export.
+  "otel_exporter_otlp_endpoint": null,
   // When true, tee the entire upstream SSE stream into memory for debugging
   // and log it at DEBUG as "stream full capture". When false (default), only
   // the capped tail is kept for usage/signature recovery.
