@@ -15,8 +15,11 @@ use {
                 SearchTool,
                 Skill,
                 Tool,
+                ToolKind,
                 WriteFileTool,
                 git_status::{FileDiff, FileStatus, GitStatus, StatusKind, display_kind},
+                summarize_turn,
+                summary_line,
             },
             chat_session::{AgentRunOptions, ChatSession},
             markdown,
@@ -51,6 +54,8 @@ const FILE_EDITOR_HEIGHT: f32 = 160.0;
 const TOOL_RESULT_SNIPPET_LEN: usize = 160;
 /// Max characters of a tool result persisted into session history.
 const MAX_STORED_TOOL_RESULT_LEN: usize = 4096;
+/// Max characters of a tool-result snippet shown in the event timeline.
+const TIMELINE_RESULT_SNIPPET_LEN: usize = 120;
 /// Upper bound on distinct cached file-reference scans (R18). Overflow clears
 /// the whole cache; entries are cheap to recompute.
 const REFERENCE_CACHE_MAX: usize = 256;
@@ -153,6 +158,18 @@ fn find_file_references(text: &str, workspace_root: &std::path::Path) -> Vec<Fil
 fn build_tool_step(name: &str, arguments: &serde_json::Value, result: &str) -> serde_json::Value {
     let result = truncate_chars(result, MAX_STORED_TOOL_RESULT_LEN);
     lithe_proxy::proxy::agent::tool_call_step_value(name, arguments, &result)
+}
+
+/// Deterministic badge label and color for a tool name in the event timeline.
+fn tool_badge(name: &str) -> (&'static str, egui::Color32) {
+    match ToolKind::of(name) {
+        ToolKind::Read => ("READ", egui::Color32::GREEN),
+        ToolKind::Write => ("WRITE", egui::Color32::ORANGE),
+        ToolKind::Search => ("SEARCH", egui::Color32::PURPLE),
+        ToolKind::Command => ("CMD", egui::Color32::RED),
+        ToolKind::List => ("LIST", egui::Color32::BLUE),
+        ToolKind::Generic => ("TOOL", egui::Color32::LIGHT_BLUE),
+    }
 }
 
 fn main() -> eframe::Result<()> {
@@ -410,6 +427,11 @@ struct LitheApp {
     agent_events:                  std::collections::VecDeque<AgentEvent>,
     agent_events_rx:               Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
     show_agent_events:             bool,
+    /// Show the raw one-line-per-event dump instead of the timeline/summary.
+    agent_timeline_raw:            bool,
+    /// Expand the timeline detail rows (summary is the default once a run
+    /// ends).
+    agent_timeline_details:        bool,
     config_path:                   PathBuf,
     /// Result of the most recent UI-triggered config reload.
     reload_status:                 String,
@@ -654,6 +676,8 @@ impl LitheApp {
             agent_events: VecDeque::new(),
             agent_events_rx: None,
             show_agent_events: false,
+            agent_timeline_raw: false,
+            agent_timeline_details: false,
             config_path,
             reload_status: String::new(),
             last_agent_outcome: None,
@@ -2672,46 +2696,126 @@ impl LitheApp {
     }
 
     fn agent_events_inspector(&mut self, ui: &mut egui::Ui) {
-        // Agent events inspector.
-        if self.show_agent_events {
-            ui.collapsing("Agent events", |ui| {
-                let mut lines: Vec<String> = self
-                    .agent_events
-                    .iter()
-                    .map(|ev| {
-                        match ev {
-                            AgentEvent::ToolCallStarted {
-                                name, arguments, ..
-                            } => {
-                                format!("tool {name} start: {arguments}")
-                            },
-                            AgentEvent::ToolCallFinished { name, result, .. } => {
-                                format!("tool {name} finish: {result}")
-                            },
-                            AgentEvent::AgentFinished { content } => {
-                                format!("agent finished: {content}")
-                            },
-                            AgentEvent::AgentCapReached { iterations } => {
-                                format!("iteration cap reached: {iterations}")
-                            },
-                            AgentEvent::AgentError { message } => {
-                                format!("agent error: {message}")
-                            },
-                        }
-                    })
-                    .collect();
-                if lines.is_empty() {
-                    lines.push("no events yet".to_string());
-                }
-                for line in lines {
-                    let mut open_requested = None;
-                    self.render_text_with_references(ui, &line, &mut open_requested);
-                    if let Some(r) = open_requested {
-                        self.open_file_at(&r);
-                    }
-                }
-            });
+        // Agent events inspector: a condensed summary once a run has finished,
+        // the live event rows otherwise, with the raw log behind a toggle.
+        let id = ui.make_persistent_id("agent_events_inspector");
+        let state =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        let header_resp = state.show_header(ui, |ui| {
+            ui.heading("Agent events");
+        });
+        header_resp.body(|ui| {
+            ui.checkbox(&mut self.agent_timeline_raw, "Raw log");
             ui.separator();
+            if self.agent_timeline_raw {
+                self.render_agent_events_raw(ui);
+            } else if self.agent_events.is_empty() {
+                ui.weak("no events yet");
+            } else {
+                self.render_agent_events_timeline(ui);
+            }
+        });
+        ui.separator();
+    }
+
+    /// Raw one-line-per-event dump, kept for debugging. Rendered via
+    /// [`Self::render_text_with_references`] so file paths stay clickable.
+    fn render_agent_events_raw(&mut self, ui: &mut egui::Ui) {
+        let lines: Vec<String> = self
+            .agent_events
+            .iter()
+            .map(|ev| {
+                match ev {
+                    AgentEvent::ToolCallStarted {
+                        name, arguments, ..
+                    } => {
+                        format!("tool {name} start: {arguments}")
+                    },
+                    AgentEvent::ToolCallFinished { name, result, .. } => {
+                        format!("tool {name} finish: {result}")
+                    },
+                    AgentEvent::AgentFinished { content } => {
+                        format!("agent finished: {content}")
+                    },
+                    AgentEvent::AgentCapReached { iterations } => {
+                        format!("iteration cap reached: {iterations}")
+                    },
+                    AgentEvent::AgentError { message } => {
+                        format!("agent error: {message}")
+                    },
+                }
+            })
+            .collect();
+        for line in lines {
+            let mut open_requested = None;
+            self.render_text_with_references(ui, &line, &mut open_requested);
+            if let Some(r) = open_requested {
+                self.open_file_at(&r);
+            }
+        }
+    }
+
+    /// Timeline view: after a run, a condensed summary with an expandable
+    /// detail list; while a run is in progress, the live event rows.
+    fn render_agent_events_timeline(&mut self, ui: &mut egui::Ui) {
+        let summary = summarize_turn(self.agent_events.iter());
+        if summary.outcome.is_some() {
+            ui.colored_label(egui::Color32::GRAY, summary_line(&summary));
+            let label = if self.agent_timeline_details {
+                "Hide details"
+            } else {
+                "Show details"
+            };
+            if ui.button(label).clicked() {
+                self.agent_timeline_details = !self.agent_timeline_details;
+            }
+            if self.agent_timeline_details {
+                self.render_agent_event_rows(ui);
+            }
+        } else {
+            self.render_agent_event_rows(ui);
+        }
+    }
+
+    fn render_agent_event_rows(&self, ui: &mut egui::Ui) {
+        for event in &self.agent_events {
+            let (badge, color, detail) = self.agent_event_row(event);
+            ui.horizontal(|ui| {
+                ui.colored_label(color, badge);
+                ui.label(detail);
+            });
+        }
+    }
+
+    /// One timeline row: a colored kind badge plus a short detail line.
+    fn agent_event_row(&self, event: &AgentEvent) -> (&'static str, egui::Color32, String) {
+        match event {
+            AgentEvent::ToolCallStarted {
+                name, arguments, ..
+            } => {
+                let (badge, color) = tool_badge(name);
+                (badge, color, format!("{name} <- {arguments}"))
+            },
+            AgentEvent::ToolCallFinished { name, result, .. } => {
+                let (badge, color) = tool_badge(name);
+                (
+                    badge,
+                    color,
+                    format!(
+                        "{name} -> {}",
+                        truncate_chars(result, TIMELINE_RESULT_SNIPPET_LEN)
+                    ),
+                )
+            },
+            AgentEvent::AgentFinished { content } => ("FIN", egui::Color32::GREEN, content.clone()),
+            AgentEvent::AgentCapReached { iterations } => {
+                (
+                    "CAP",
+                    egui::Color32::GOLD,
+                    format!("iteration cap reached after {iterations} turns"),
+                )
+            },
+            AgentEvent::AgentError { message } => ("ERR", egui::Color32::RED, message.clone()),
         }
     }
 
@@ -3460,8 +3564,15 @@ impl LitheApp {
             });
         }
 
+        if self.show_agent_events {
+            egui::Panel::right("agent_timeline_panel")
+                .default_size(320.0)
+                .show(ui, |ui| {
+                    self.agent_events_inspector(ui);
+                });
+        }
+
         egui::CentralPanel::default().show(ui, |ui| {
-            self.agent_events_inspector(ui);
             self.conversation_search_bar(ui);
             self.message_list(ui);
             self.agent_run_control(ui);

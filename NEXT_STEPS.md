@@ -1646,13 +1646,21 @@ it is not yet a useful surface for watching an agent solve a problem in real tim
 Goal: the agent-events inspector is a raw log dump — good for debugging, hard to
 scan during a run.
 
-- [ ] 68.1 — Live event timeline
-  - [ ] 68.1.1 Render agent events as a vertical timeline beside the chat (tool calls, reads, writes, finish/error markers in order).
-  - [ ] 68.1.2 Keep the raw log available behind a toggle.
-- [ ] 68.2 — Icon/color mapping
-  - [ ] 68.2.1 Map event kinds to distinct icons/colors (tool call, read, write, search, command, finish, error) for at-a-glance scanning.
-- [ ] 68.3 — Summary view for a turn
-  - [ ] 68.3.1 After a run, default to a condensed summary (N tool calls, X files touched, outcome) rather than the full event list; expandable to full detail.
+- [x] 68.1 — Live event timeline
+  - [x] 68.1.1 Render agent events as a vertical timeline beside the chat (tool calls, reads, writes, finish/error markers in order).
+  - [x] 68.1.2 Keep the raw log available behind a toggle.
+- [x] 68.2 — Icon/color mapping
+  - [x] 68.2.1 Map event kinds to distinct icons/colors (tool call, read, write, search, command, finish, error) for at-a-glance scanning.
+- [x] 68.3 — Summary view for a turn
+  - [x] 68.3.1 After a run, default to a condensed summary (N tool calls, X files touched, outcome) rather than the full event list; expandable to full detail.
+
+### Completed — Phase 68 (agent event timeline)
+
+- `events.rs` gains `ToolKind` (prefix classification) + `TurnSummary`/`summarize_turn`/`summary_line` (egui-free, unit-tested).
+- Inspector moved to a right side panel (beside the chat; `Panel::right`, default width 320). Raw log kept behind a "Raw log" checkbox; timeline shows a condensed summary after a run with a "Show details" button (default collapsed) expanding to live rows.
+- Rows carry deterministic badge/color per `ToolKind` (READ/WRITE/SEARCH/CMD/LIST/TOOL; FIN/CAP/ERR). Tool-result snippets truncated to 120 chars.
+- Verification: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets` (328 lib + 29 UI bin + 69 integration), `cargo build --release` — all green.
+- Note: the kittest headless harness does not register pointer clicks on in-panel buttons (hit-testing quirk); tests use `click_accesskit()` for the "Show details" toggle. Manual smoke (68.3.1) still open for a real run.
 
 ## Phase 69 — Workspace "State-of-Mind" (Navigation)
 

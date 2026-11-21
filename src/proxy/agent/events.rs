@@ -39,6 +39,100 @@ pub enum AgentEvent {
     AgentError { message: String },
 }
 
+/// A tool's broad category, used to pick a deterministic badge color in the
+/// UI timeline. Classified by name prefix so no registry lookup is needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolKind {
+    /// `read_file`.
+    Read,
+    /// `write_file`.
+    Write,
+    /// `search`.
+    Search,
+    /// `run_command`.
+    Command,
+    /// `list_dir`.
+    List,
+    /// Any other tool (MCP, skills, unknown).
+    Generic,
+}
+
+impl ToolKind {
+    /// Classify a tool name by its known prefix; unknown names fall back to
+    /// [`ToolKind::Generic`].
+    pub fn of(name: &str) -> ToolKind {
+        if name.starts_with("read_file") {
+            ToolKind::Read
+        } else if name.starts_with("write_file") {
+            ToolKind::Write
+        } else if name.starts_with("search") {
+            ToolKind::Search
+        } else if name.starts_with("run_command") {
+            ToolKind::Command
+        } else if name.starts_with("list_dir") {
+            ToolKind::List
+        } else {
+            ToolKind::Generic
+        }
+    }
+}
+
+/// Condensed outcome of an agent turn, shown as the timeline summary once the
+/// run finishes. The outcome label is a fixed string, so no lifetime is
+/// needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnSummary {
+    /// Tool calls started during the turn.
+    pub tool_calls:    usize,
+    /// Completed read/write file operations during the turn.
+    pub files_touched: usize,
+    /// Terminal state of the turn, if it has finished.
+    pub outcome:       Option<&'static str>,
+}
+
+/// Summarize an agent turn from its events. The late terminal event wins, so
+/// iterating in arrival order yields the true final outcome.
+pub fn summarize_turn<'a>(events: impl IntoIterator<Item = &'a AgentEvent>) -> TurnSummary {
+    let mut summary = TurnSummary {
+        tool_calls:    0,
+        files_touched: 0,
+        outcome:       None,
+    };
+    for event in events {
+        match event {
+            AgentEvent::ToolCallStarted { .. } => summary.tool_calls += 1,
+            AgentEvent::ToolCallFinished { name, .. } => {
+                if matches!(ToolKind::of(name), ToolKind::Read | ToolKind::Write) {
+                    summary.files_touched += 1;
+                }
+            },
+            AgentEvent::AgentFinished { .. } => summary.outcome = Some("finished"),
+            AgentEvent::AgentCapReached { .. } => summary.outcome = Some("iteration cap"),
+            AgentEvent::AgentError { .. } => summary.outcome = Some("error"),
+        }
+    }
+    summary
+}
+
+/// Format a [`TurnSummary`] as one readable line, e.g.
+/// `"2 tool calls, 1 file touched, finished"`.
+pub fn summary_line(summary: &TurnSummary) -> String {
+    let calls = if summary.tool_calls == 1 {
+        "1 tool call".to_string()
+    } else {
+        format!("{} tool calls", summary.tool_calls)
+    };
+    let files = if summary.files_touched == 1 {
+        "1 file touched".to_string()
+    } else {
+        format!("{} files touched", summary.files_touched)
+    };
+    match summary.outcome {
+        Some(outcome) => format!("{calls}, {files}, {outcome}"),
+        None => format!("{calls}, {files}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use {super::tool_call_step_value, serde_json::json};
@@ -55,5 +149,78 @@ mod tests {
     fn tool_step_value_serializes_non_string_arguments() {
         let value = tool_call_step_value("search", &json!([1, 2]), "done");
         assert_eq!(value["function"]["arguments"], "[1,2]");
+    }
+
+    #[test]
+    fn tool_kind_maps_known_name_prefixes() {
+        use super::ToolKind::*;
+        assert_eq!(super::ToolKind::of("read_file"), Read);
+        assert_eq!(super::ToolKind::of("write_file"), Write);
+        assert_eq!(super::ToolKind::of("search"), Search);
+        assert_eq!(super::ToolKind::of("run_command"), Command);
+        assert_eq!(super::ToolKind::of("list_dir"), List);
+        assert_eq!(super::ToolKind::of("mcp_some_tool"), Generic);
+        assert_eq!(super::ToolKind::of("unknown"), Generic);
+    }
+
+    #[test]
+    fn summarize_counts_calls_files_and_keeps_last_outcome() {
+        use super::AgentEvent;
+        let events = [
+            AgentEvent::ToolCallStarted {
+                call_id:   "1".into(),
+                name:      "read_file".into(),
+                arguments: json!({ "path": "a.rs" }),
+            },
+            AgentEvent::ToolCallFinished {
+                call_id: "1".into(),
+                name:    "read_file".into(),
+                result:  "ok".into(),
+            },
+            AgentEvent::ToolCallStarted {
+                call_id:   "2".into(),
+                name:      "run_command".into(),
+                arguments: json!({}),
+            },
+            AgentEvent::AgentCapReached { iterations: 5 },
+            AgentEvent::AgentError {
+                message: "boom".into(),
+            },
+        ];
+        let summary = super::summarize_turn(events.iter());
+        assert_eq!(summary.tool_calls, 2);
+        assert_eq!(summary.files_touched, 1);
+        assert_eq!(summary.outcome, Some("error"));
+    }
+
+    #[test]
+    fn summarize_no_events_yields_zeroes_and_no_outcome() {
+        let summary = super::summarize_turn(std::iter::empty());
+        assert_eq!(summary.tool_calls, 0);
+        assert_eq!(summary.files_touched, 0);
+        assert_eq!(summary.outcome, None);
+    }
+
+    #[test]
+    fn summary_line_formats_counts_and_outcome() {
+        use super::TurnSummary;
+        let finished = TurnSummary {
+            tool_calls:    2,
+            files_touched: 1,
+            outcome:       Some("finished"),
+        };
+        assert_eq!(
+            super::summary_line(&finished),
+            "2 tool calls, 1 file touched, finished"
+        );
+        let running = TurnSummary {
+            tool_calls:    0,
+            files_touched: 0,
+            outcome:       None,
+        };
+        assert_eq!(
+            super::summary_line(&running),
+            "0 tool calls, 0 files touched"
+        );
     }
 }

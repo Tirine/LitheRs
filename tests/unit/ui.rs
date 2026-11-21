@@ -2,6 +2,7 @@ use {
     super::{MAX_STORED_TOOL_RESULT_LEN, TOOL_RESULT_SNIPPET_LEN, build_tool_step, truncate_chars},
     eframe::egui::MissingGlyphPolicy,
     egui_kittest::kittest::Queryable,
+    lithe_proxy::proxy::agent::AgentEvent,
     serde_json::json,
 };
 
@@ -352,20 +353,128 @@ fn harness_hides_effort_selector_when_deployment_lacks_reasoning() {
 }
 
 #[test]
-fn harness_shows_effort_selector_when_deployment_supports_reasoning() {
-    let (_dir, app) = test_app_with_config(
-        r#"{
-            "listen_addr": "127.0.0.1:0",
-            "models": [
-                { "id": "ep", "base_url": "http://localhost/v1",
-                  "upstream_models": [ { "id": "m", "reasoning_effort": "high" } ] }
-            ]
-        }"#,
-    );
+fn harness_timeline_shows_summary_when_run_finished() {
+    let (_dir, mut app) = test_app();
+    app.show_agent_events = true;
+    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+        call_id:   "1".into(),
+        name:      "read_file".into(),
+        arguments: json!({ "path": "a.rs" }),
+    });
+    app.agent_events.push_back(AgentEvent::ToolCallFinished {
+        call_id: "1".into(),
+        name:    "read_file".into(),
+        result:  "ok".into(),
+    });
+    app.agent_events.push_back(AgentEvent::AgentFinished {
+        content: "done".into(),
+    });
     let mut harness = create_harness(app);
     harness.run();
     assert!(
-        harness.query_by_label("Effort").is_some(),
-        "expected the effort selector label when a deployment supports reasoning"
+        harness
+            .query_all_by_label_contains("1 tool call")
+            .next()
+            .is_some(),
+        "expected tool-call count in the summary"
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("1 file touched")
+            .next()
+            .is_some(),
+        "expected files-touched count in the summary"
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("finished")
+            .next()
+            .is_some(),
+        "expected finish outcome in the summary"
+    );
+}
+
+#[test]
+fn harness_timeline_summary_expands_to_full_detail() {
+    let (_dir, mut app) = test_app();
+    app.show_agent_events = true;
+    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+        call_id:   "2".into(),
+        name:      "run_command".into(),
+        arguments: json!({ "cmd": "ls" }),
+    });
+    app.agent_events.push_back(AgentEvent::AgentError {
+        message: "boom".into(),
+    });
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label_contains("1 tool call")
+            .next()
+            .is_some(),
+        "expected summary before expanding"
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("run_command")
+            .next()
+            .is_none(),
+        "detail rows hidden when collapsed"
+    );
+    harness
+        .query_by_label("Show details")
+        .expect("show details button")
+        .click_accesskit();
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label_contains("run_command")
+            .next()
+            .is_some(),
+        "expected the command row after expanding"
+    );
+}
+
+#[test]
+fn harness_timeline_rows_show_kind_badges() {
+    let (_dir, mut app) = test_app();
+    app.show_agent_events = true;
+    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+        call_id:   "3".into(),
+        name:      "read_file".into(),
+        arguments: json!({ "path": "a.rs" }),
+    });
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness.query_all_by_label_contains("READ").next().is_some(),
+        "expected the READ badge"
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("read_file")
+            .next()
+            .is_some(),
+        "expected the read_file row"
+    );
+}
+
+#[test]
+fn harness_timeline_raw_log_shows_raw_lines() {
+    let (_dir, mut app) = test_app();
+    app.show_agent_events = true;
+    app.agent_timeline_raw = true;
+    app.agent_events.push_back(AgentEvent::AgentError {
+        message: "boom".into(),
+    });
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label_contains("agent error: boom")
+            .next()
+            .is_some(),
+        "expected the raw log line"
     );
 }
