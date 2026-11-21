@@ -26,10 +26,19 @@ pub(super) struct CompactionPlan {
     pub(super) tail:    Vec<Value>,
 }
 
+/// Bound on how much of the recent history is preserved verbatim in the tail.
+#[derive(Clone, Copy)]
+enum TailLimit {
+    /// Token budget (mix-mode compaction).
+    Tokens(u64),
+    /// Number of recent conversation turns (message-window buffering).
+    Turns(usize),
+}
+
 /// Walk the tail backwards from the end, keeping complete exchanges intact:
 /// when a `tool` message is kept, its preceding assistant `tool_calls`
 /// message must be kept too (tracked via `needed_ids`).
-fn collect_tail(history: &[Value], tail_budget: u64) -> Vec<Value> {
+fn collect_tail(history: &[Value], limit: TailLimit) -> Vec<Value> {
     // `pending` holds tool-result ids already kept in the tail whose matching
     // assistant `tool_calls` message has not been reached yet. While pending
     // is non-empty the walk must continue (ignoring budget) until the
@@ -37,11 +46,17 @@ fn collect_tail(history: &[Value], tail_budget: u64) -> Vec<Value> {
     // tool result that providers reject.
     let mut pending: std::collections::HashSet<String> = Default::default();
     let mut tail_cost: u64 = 0;
+    let mut kept_turns: usize = 0;
     let mut tail: Vec<Value> = Vec::new();
     for msg in history.iter().rev() {
         let role = msg.get("role").and_then(|r| r.as_str());
         let cost = tokens_of_message(msg);
-        let fits = tail_cost.saturating_add(cost) <= tail_budget;
+        let fits = match limit {
+            TailLimit::Tokens(budget) => tail_cost.saturating_add(cost) <= budget,
+            // Tool results do not count toward the turn budget; they ride
+            // along only when their assistant `tool_calls` message is kept.
+            TailLimit::Turns(max_turns) => role == Some("tool") || kept_turns < max_turns,
+        };
 
         match role {
             Some("tool") => {
@@ -77,6 +92,9 @@ fn collect_tail(history: &[Value], tail_budget: u64) -> Vec<Value> {
                 }
                 tail.push(msg.clone());
                 tail_cost = tail_cost.saturating_add(cost);
+                if role == Some("user") {
+                    kept_turns += 1;
+                }
             },
         }
     }
@@ -87,8 +105,14 @@ fn collect_tail(history: &[Value], tail_budget: u64) -> Vec<Value> {
 /// Plan the compaction of a message array. `response_budget` bounds the
 /// preserved tail (the rebuilt body must fit the response model's window).
 /// Chunking happens later per compactor, so the plan only separates head,
-/// history, and tail.
-pub(super) fn plan_compaction(messages: &[Value], response_budget: u64) -> CompactionPlan {
+/// history, and tail. When `window_size_turns` > 0, the tail preserves at
+/// most that many recent turns verbatim; the older messages become the
+/// history to summarize.
+pub(super) fn plan_compaction(
+    messages: &[Value],
+    response_budget: u64,
+    window_size_turns: usize,
+) -> CompactionPlan {
     let head_end = messages
         .iter()
         .position(|m| {
@@ -99,8 +123,13 @@ pub(super) fn plan_compaction(messages: &[Value], response_budget: u64) -> Compa
     let head = messages[..head_end].to_vec();
     let history = &messages[head_end..];
 
-    let tail_budget = (response_budget / TAIL_BUDGET_FRACTION).min(TAIL_BUDGET_CAP);
-    let tail = collect_tail(history, tail_budget);
+    let limit = if window_size_turns > 0 {
+        TailLimit::Turns(window_size_turns)
+    } else {
+        let tail_budget = (response_budget / TAIL_BUDGET_FRACTION).min(TAIL_BUDGET_CAP);
+        TailLimit::Tokens(tail_budget)
+    };
+    let tail = collect_tail(history, limit);
     let history_len = history.len();
     let history = history[..history_len - tail.len()].to_vec();
 
@@ -365,7 +394,8 @@ pub async fn compact_history(
         .and_then(|m| m.as_array())
         .cloned()
         .unwrap_or_default();
-    let mut plan = plan_compaction(&messages, response_budget);
+    let window_size_turns = state.cfg().context_buffer_size_turns;
+    let mut plan = plan_compaction(&messages, response_budget, window_size_turns);
 
     if plan.history.is_empty() {
         let head_tokens: u64 = plan.head.iter().map(tokens_of_message).sum();

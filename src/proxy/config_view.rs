@@ -62,8 +62,16 @@ pub fn config_snapshot_lines(config: &Config) -> Vec<String> {
         config.enable_tool_steering
     ));
     lines.push(format!(
-        "strict_request_validation: {}",
-        config.strict_request_validation
+        "show_tool_calls_in_conversation: {}",
+        config.show_tool_calls_in_conversation
+    ));
+    lines.push(format!(
+        "context_buffer_size_turns: {}",
+        if config.context_buffer_size_turns == 0 {
+            "disabled".to_string()
+        } else {
+            config.context_buffer_size_turns.to_string()
+        }
     ));
     lines.push(format!(
         "otel_exporter_otlp_endpoint: {}",

@@ -569,9 +569,13 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
         // Snapshot config flags into owned locals inside an inner block so the
         // read lock is released before any await (holding it across a
         // suspension would make this future !Send).
-        let (strict_validation, tool_steering) = {
+        let (strict_validation, tool_steering, context_buffer_size_turns) = {
             let cfg = state.cfg();
-            (cfg.strict_request_validation, cfg.enable_tool_steering)
+            (
+                cfg.strict_request_validation,
+                cfg.enable_tool_steering,
+                cfg.context_buffer_size_turns,
+            )
         };
 
         if let Err(message) = validate_chat_request(&body, strict_validation) {
@@ -685,7 +689,12 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
         let compaction_eligible = routed_model.is_none()
             && router.has_compactor_any()
             && router.needs_compaction_mix(estimated_tokens, conversation_tokens);
-        if compaction_eligible {
+        // Turn-window buffering: when configured, send only the system prompt,
+        // the most recent turns, and a running summary of older context —
+        // regardless of mix/explicit routing (both Chat and Agent modes).
+        let buffer_eligible =
+            !compaction_eligible && context_buffer_size_turns > 0 && router.has_compactor_any();
+        if compaction_eligible || buffer_eligible {
             metrics::compaction_trigger();
         }
         tracing::debug!(
@@ -695,9 +704,10 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
             conversation_tokens,
             threshold = ?router.compaction_threshold_tokens(),
             compaction_eligible,
-            "mix compaction decision"
+            buffer_eligible,
+            "compaction decision"
         );
-        let request_body = if compaction_eligible {
+        let request_body = if compaction_eligible || buffer_eligible {
             match crate::proxy::compaction::compact_history(
                 state,
                 &body,
@@ -707,16 +717,20 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
             .await
             {
                 Ok(rebuilt) => {
-                    let rebuilt_tokens = estimate_tokens(&rebuilt);
-                    if state.router().fits_any_mix_response(rebuilt_tokens) {
-                        rebuilt
+                    if compaction_eligible {
+                        let rebuilt_tokens = estimate_tokens(&rebuilt);
+                        if state.router().fits_any_mix_response(rebuilt_tokens) {
+                            rebuilt
+                        } else {
+                            tracing::warn!(
+                                request_id,
+                                "compaction result still exceeds response context; forwarding \
+                                 original request"
+                            );
+                            body.clone()
+                        }
                     } else {
-                        tracing::warn!(
-                            request_id,
-                            "compaction result still exceeds response context; forwarding \
-                             original request"
-                        );
-                        body.clone()
+                        rebuilt
                     }
                 },
                 Err(_) => {

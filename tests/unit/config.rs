@@ -371,6 +371,7 @@ fn phase62_flags_default_and_parse() {
     assert_eq!(cfg.compaction_summarize_instruction, SUMMARIZE_INSTRUCTION);
     assert_eq!(cfg.tool_elision_placeholder, TOOL_ELISION_PLACEHOLDER);
     assert!(cfg.normalize_finish_reason);
+    assert_eq!(cfg.context_buffer_size_turns, 0);
     assert!(cfg.treat_content_filter_as_terminal);
     assert!(cfg.enable_tool_steering);
     assert!(cfg.inject_active_skill_instructions);

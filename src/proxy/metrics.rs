@@ -63,5 +63,6 @@ pub fn upstream_response(status: u16) {
 /// A request was blocked by rate limits (waited or returned 429).
 pub fn rate_limit_block() { Instruments::instance().rate_limit_blocks.add(1, &[]); }
 
-/// Mix-mode compaction was triggered for a request.
+/// A compaction/buffering trigger fired for a request (mix-mode context
+/// overflow or turn-window buffering).
 pub fn compaction_trigger() { Instruments::instance().compaction_triggers.add(1, &[]); }

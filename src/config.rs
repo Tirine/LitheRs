@@ -156,6 +156,11 @@ pub struct Config {
     /// at runtime from the toolbar (the toggle is persisted across restarts).
     #[serde(default = "default_show_tool_calls_in_conversation")]
     pub show_tool_calls_in_conversation:  bool,
+    /// Optional size (in conversation turns) of the sliding-window context
+    /// buffer. When set, only the system prompt + this many recent turns + a
+    /// running summary are sent. 0 disables (forward full history).
+    #[serde(default)]
+    pub context_buffer_size_turns:        usize,
     /// Optional OTLP endpoint (e.g., "http://localhost:4317"). If set, enables
     /// OpenTelemetry tracing.
     pub otel_exporter_otlp_endpoint:      Option<String>,

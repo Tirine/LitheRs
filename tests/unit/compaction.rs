@@ -26,7 +26,7 @@ fn plan_preserves_head_and_small_history_in_tail() {
         msg("assistant", "Hi there!"),
         msg("user", "What is two plus two?"),
     ];
-    let plan = plan_compaction(&messages, 1000);
+    let plan = plan_compaction(&messages, 1000, 0);
 
     assert_eq!(plan.head.len(), 2);
     assert!(plan.history.is_empty());
@@ -47,7 +47,7 @@ fn plan_keeps_tool_exchange_intact_in_tail() {
         json!({"role": "tool", "tool_call_id": "t1", "content": "42"}),
         msg("user", "Thanks!"),
     ];
-    let mut plan = plan_compaction(&messages, 1000);
+    let mut plan = plan_compaction(&messages, 1000, 0);
 
     // The final exchange (assistant tool call + tool result + user close) must
     // survive verbatim; only the huge opening message is chunked.
@@ -67,7 +67,7 @@ fn plan_caps_tail_when_response_window_is_large() {
     let messages: Vec<Value> = (0..60)
         .map(|i| msg("user", &("m".repeat(2000) + &i.to_string())))
         .collect();
-    let mut plan = plan_compaction(&messages, 240_000);
+    let mut plan = plan_compaction(&messages, 240_000, 0);
 
     let tail_cost: u64 = plan.tail.iter().map(tokens_of_message).sum();
     assert!(tail_cost <= 8192, "tail cost {tail_cost} exceeds cap");
@@ -88,7 +88,7 @@ fn plan_chunks_fit_budget_and_cover_all_messages() {
     for i in 0..10 {
         messages.push(msg("user", &("m".repeat(800) + &i.to_string())));
     }
-    let mut plan = plan_compaction(&messages, 1000);
+    let mut plan = plan_compaction(&messages, 1000, 0);
 
     // Every chunk fits the compactor budget.
     let chunks = drain_chunks(&mut plan, 1000);
@@ -210,9 +210,50 @@ fn plan_breaks_tail_at_tool_boundary_when_assistant_does_not_fit() {
         json!({"role": "tool", "tool_call_id": "t1", "content": "42"}),
         msg("user", "Thanks!"),
     ];
-    let plan = plan_compaction(&messages, 2000);
+    let plan = plan_compaction(&messages, 2000, 0);
 
     assert_eq!(plan.tail[0]["role"], "assistant");
     let roles: Vec<&str> = plan.tail.iter().map(|m| m["role"].as_str().unwrap()).collect();
     assert_eq!(roles, vec!["assistant", "tool", "user"]);
+}
+
+#[test]
+fn plan_turn_window_keeps_recent_turns_and_summarizes_rest() {
+    // 12 turns of user/assistant pairs after a system prompt; window of 4.
+    let mut messages = vec![msg("system", "sys")];
+    for i in 0..12 {
+        messages.push(msg("user", &format!("q{i}")));
+        messages.push(msg("assistant", &format!("a{i}")));
+    }
+    let plan = plan_compaction(&messages, 100_000, 4);
+
+    assert_eq!(plan.head.len(), 1); // system preserved verbatim
+    assert_eq!(plan.history.len(), 16); // older 8 turns summarized
+    assert_eq!(plan.tail.len(), 8); // recent 4 turns kept verbatim
+    assert_eq!(plan.tail[0]["content"], "q8");
+    assert_eq!(plan.tail[7]["content"], "a11");
+}
+
+#[test]
+fn plan_turn_window_keeps_tool_exchange_intact() {
+    let messages = vec![
+        msg("system", "sys"),
+        msg("user", "u0"), msg("assistant", "a0"),
+        msg("user", "tool now"),
+        json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{"id": "t1", "type": "function",
+                             "function": {"name": "f", "arguments": "{}"}}]
+        }),
+        json!({"role": "tool", "tool_call_id": "t1", "content": "42"}),
+        msg("user", "thanks"),
+        msg("assistant", "welcome"),
+    ];
+    let plan = plan_compaction(&messages, 100_000, 2);
+
+    assert_eq!(plan.head.len(), 1);
+    assert_eq!(plan.history.len(), 2); // u0/a0 summarized
+    let roles: Vec<&str> = plan.tail.iter().map(|m| m["role"].as_str().unwrap()).collect();
+    assert_eq!(roles, vec!["user", "assistant", "tool", "user", "assistant"]);
 }

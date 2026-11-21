@@ -1601,9 +1601,9 @@ Goal: today the proxy forwards the full visible conversation history on every tu
 As sessions grow this wastes tokens and eventually collides with a model's context
 window; the UI gives no visibility into how close a session is to that limit.
 
-- [ ] 65.1 — Sliding-window context buffer
-  - [ ] 65.1.1 Keep system prompt + last N turns + a running summary of older context (config-driven window size) instead of always sending the full history.
-  - [ ] 65.1.2 Implement in the proxy/agent layer so both Chat and Agent modes benefit; the UI keeps passing the same message list as today.
+- [x] 65.1 — Sliding-window context buffer
+  - [x] 65.1.1 Keep system prompt + last N turns + a running summary of older context (config-driven window size) instead of always sending the full history. Implementation: `config.context_buffer_size_turns` (default 0/disabled) and updated `compaction.rs` to split history at `(tail_len + window_size_turns)` boundary.
+  - [x] 65.1.2 Implement in the proxy/agent layer so both Chat and Agent modes benefit; the UI keeps passing the same message list as today.
 - [ ] 65.2 — Token-usage vs context-limit indicator
   - [ ] 65.2.1 Reuse the existing token-estimate path to show a color-coded progress bar in the toolbar against the active model's context window.
   - [ ] 65.2.2 Warn near the threshold (e.g. >80%) and suggest compaction.
