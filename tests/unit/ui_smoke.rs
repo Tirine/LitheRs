@@ -765,6 +765,127 @@ fn smoke_message_wraps_at_available_width_and_does_not_clip() {
     );
 }
 
+/// Run the UI for a conversation and return the message-list scroll geometry
+/// (`content_width`, `inner_width`) captured from the geometry traces.
+fn msg_scroll_geometry(app: super::LitheApp) -> (f32, f32) {
+    let writer = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let writer2 = writer.clone();
+    #[derive(Clone)]
+    struct VecWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for VecWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || VecWriter(writer2.clone()))
+        .with_ansi(false)
+        .finish();
+    let mut content = 0.0f32;
+    let mut inner = 0.0f32;
+    tracing::subscriber::with_default(subscriber, || {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(eframe::egui::vec2(900.0, 700.0))
+            .with_context_setup(|ctx| {
+                super::install_fonts(ctx, &[]);
+                ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+            })
+            .allow_missing_glyphs()
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+        harness.run_steps(8);
+        let binding = writer.lock().unwrap().clone();
+        let text = String::from_utf8_lossy(&binding);
+        for line in text.lines() {
+            if let Some(idx) = line.find("message_list scroll geometry") {
+                let (c, i) = parse_geometry(&line[idx..]);
+                content = c;
+                inner = i;
+            }
+        }
+    });
+    (content, inner)
+}
+
+/// Extract `content_width` and `inner_width` from a geometry trace line.
+fn parse_geometry(line: &str) -> (f32, f32) {
+    let field = |name: &str| -> f32 {
+        let key = format!("{name}=");
+        let Some(idx) = line.find(&key) else { return 0.0 };
+        let rest = &line[idx + key.len()..];
+        let end = rest.find(' ').unwrap_or(rest.len());
+        rest[..end].parse().unwrap_or(0.0)
+    };
+    (field("content_width"), field("inner_width"))
+}
+
+#[test]
+fn smoke_list_item_wraps_at_pane_width_and_does_not_widen_scroll() {
+    // Regression (2026-11-21 user report): long markdown bullet-list items were
+    // rendered with `ui.label` inside `ui.horizontal`, which never wraps, so a
+    // long item kept its full natural width (up to ~3300px). That widened the
+    // message group and therefore the whole scroll content (the ScrollArea
+    // keeps horizontal auto-shrink disabled), clipping everything to its right
+    // and pushing the chat input off-window. Items must wrap at the pane width.
+    let item = |n: usize| format!("- {}", "word ".repeat(n));
+    let (_dir, app) = test_app_with_messages(vec![
+        super::Message {
+            role: "assistant".to_string(),
+            content: item(120),
+            reasoning: None,
+            tool_calls: Vec::new(),
+        },
+        super::Message {
+            role: "assistant".to_string(),
+            content: format!("- `{}` and `{}` and {} ", "a".repeat(80), "b".repeat(80), "c".repeat(200)),
+            reasoning: None,
+            tool_calls: Vec::new(),
+        },
+    ]);
+    let (content, inner) = msg_scroll_geometry(app);
+    // Tolerate small layout residuals (~10px bullet offset / galley rounding);
+    // the regression this guards is the unbroken ~1000s-px widening.
+    assert!(
+        content <= inner + 32.0,
+        "list-item text should wrap at the pane width, scroll content {content}px exceeds viewport {inner}px"
+    );
+}
+
+#[test]
+fn smoke_tool_call_snippet_does_not_widen_scroll() {
+    // The tool-call section renders long `arguments`/`result` JSON; a long
+    // unbroken JSON value must not widen the message-list scroll content.
+    let long_args = format!("{{\"path\":\"{}\"}}", "x".repeat(300));
+    let (_dir, app) = test_app_with_messages(vec![super::Message {
+        role: "assistant".to_string(),
+        content: String::new(),
+        reasoning: None,
+        tool_calls: vec![
+            serde_json::json!({
+                "id": "t1",
+                "function": { "name": "read_file", "arguments": long_args },
+                "result": format!("file contents {}", "y".repeat(300)),
+            }),
+        ],
+    }]);
+    let (content, inner) = msg_scroll_geometry(app);
+    assert!(
+        content <= inner + 32.0,
+        "tool-call snippet should wrap, scroll content {content}px exceeds viewport {inner}px"
+    );
+}
+
+/// Build an app with the given messages (workspace panel is open by default).
+fn test_app_with_messages(msgs: Vec<super::Message>) -> (tempfile::TempDir, super::LitheApp) {
+    let (_dir, mut app) = test_app();
+    app.messages = msgs;
+    app.visible = app.messages.len();
+    (_dir, app)
+}
+
 #[test]
 fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
     // Regression (2026-11-21 user report): typing past ~2-3 lines in the chat

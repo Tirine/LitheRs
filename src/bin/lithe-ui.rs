@@ -3450,10 +3450,26 @@ impl LitheApp {
                                             ui.add_space(4.0);
                                         },
                                         markdown::Block::ListItem(item) => {
-                                            ui.horizontal(|ui| {
-                                                ui.label("•");
-                                                ui.label(item);
-                                            });
+                                            // Wrap at the pane width like a
+                                            // paragraph; a flat `ui.label`
+                                            // keeps its natural width and
+                                            // widens the scroll content.
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(
+                                                    ui.available_width(),
+                                                    ui.available_height(),
+                                                ),
+                                                egui::Layout::left_to_right(egui::Align::Min)
+                                                    .with_main_wrap(true),
+                                                |ui| {
+                                                    ui.label("•");
+                                                    self.render_text_with_references(
+                                                        ui,
+                                                        &item,
+                                                        &mut open_requested,
+                                                    );
+                                                },
+                                            );
                                         },
                                     }
                                 }
