@@ -140,18 +140,23 @@ fn rewrite_finish_reason(event: &[u8], saw_tool_calls: bool) -> (Vec<u8>, bool) 
 struct ToolFinishNormalizer {
     pending:        Vec<u8>,
     saw_tool_calls: bool,
+    enabled:        bool,
 }
 
 impl ToolFinishNormalizer {
-    fn new() -> Self {
+    fn new(enabled: bool) -> Self {
         Self {
-            pending:        Vec::new(),
+            pending: Vec::new(),
             saw_tool_calls: false,
+            enabled,
         }
     }
 
     /// Feed raw upstream bytes; returns bytes safe to forward to the client.
     fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
+        if !self.enabled {
+            return bytes.to_vec();
+        }
         self.pending.extend_from_slice(bytes);
         let mut out = Vec::new();
         while let Some(end) = find_sse_event_end(&self.pending) {
@@ -195,7 +200,7 @@ pub(super) fn stream_response(
         let mut full_capture: Vec<u8> = Vec::new();
         let mut capture_truncated = false;
         let mut first_chunk: Option<axum::body::Bytes> = None;
-        let mut normalizer = ToolFinishNormalizer::new();
+        let mut normalizer = ToolFinishNormalizer::new(state.cfg().normalize_finish_reason);
         loop {
             tokio::select! {
                 biased;
@@ -418,7 +423,7 @@ mod tests {
         // Gemini sends a tool_calls delta, then a terminal chunk with
         // finish_reason="stop". OpenAI semantics require "tool_calls" when
         // the stream carried tool calls; the proxy must rewrite it.
-        let mut s = ToolFinishNormalizer::new();
+        let mut s = ToolFinishNormalizer::new(true);
 
         let tool_v = serde_json::json!({
             "choices": [{
@@ -465,7 +470,7 @@ mod tests {
     #[test]
     fn keeps_stop_when_no_tool_calls_seen() {
         // Without tool calls, a "stop" finish must pass through untouched.
-        let mut s = ToolFinishNormalizer::new();
+        let mut s = ToolFinishNormalizer::new(true);
         let v = serde_json::json!({
             "choices": [{
                 "delta": {"content": "hello"},
@@ -481,10 +486,61 @@ mod tests {
     }
 
     #[test]
+    fn disabled_normalizer_passes_stop_verbatim() {
+        // When normalization is disabled (config `normalize_finish_reason`
+        // false), the stream must pass through byte-for-byte unmodified,
+        // even when it carries tool calls followed by a "stop" finish.
+        let mut s = ToolFinishNormalizer::new(false);
+        let tool_v = serde_json::json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "read_file",
+                            "arguments": "{}"
+                        }
+                    }]
+                },
+                "index": 0
+            }],
+            "created": 1,
+            "id": "a",
+            "model": "gemini-3.1-flash-lite",
+            "object": "chat.completion.chunk"
+        });
+        let stop_v = serde_json::json!({
+            "choices": [{
+                "delta": {},
+                "finish_reason": "stop",
+                "index": 0
+            }],
+            "created": 1,
+            "id": "a",
+            "model": "gemini-3.1-flash-lite",
+            "object": "chat.completion.chunk"
+        });
+        let tool_event = event(&tool_v.to_string());
+        let stop_event = event(&stop_v.to_string());
+        assert_eq!(
+            s.push(&tool_event),
+            tool_event,
+            "disabled: tool chunk verbatim"
+        );
+        assert_eq!(
+            s.push(&stop_event),
+            stop_event,
+            "disabled: stop chunk verbatim"
+        );
+        assert!(s.flush().is_empty(), "disabled: no buffering");
+    }
+
+    #[test]
     fn tool_calls_with_stop_in_same_event_is_normalized() {
         // Some providers send tool_calls and finish_reason="stop" on the
         // same chunk; it must still be normalized.
-        let mut s = ToolFinishNormalizer::new();
+        let mut s = ToolFinishNormalizer::new(true);
         let v = serde_json::json!({
             "choices": [{
                 "delta": {
@@ -512,7 +568,7 @@ mod tests {
     fn partial_event_buffers_across_pushes_and_flushes() {
         // A partial event is held until the boundary arrives; a leftover
         // partial (e.g. stream end) is emitted verbatim by flush.
-        let mut s = ToolFinishNormalizer::new();
+        let mut s = ToolFinishNormalizer::new(true);
         let v = serde_json::json!({
             "choices": [{
                 "delta": {"content": "hel"},

@@ -229,10 +229,10 @@ fn chat_request_validation_accepts_valid_bodies() {
         "response_format": {"type": "json_object"},
         "stream_options": {"include_usage": true}
     });
-    assert_eq!(validate_chat_request(&valid), Ok(()));
+    assert_eq!(validate_chat_request(&valid, true), Ok(()));
 
     let minimal = json!({"messages": [{"role": "user", "content": "hi"}]});
-    assert_eq!(validate_chat_request(&minimal), Ok(()));
+    assert_eq!(validate_chat_request(&minimal, true), Ok(()));
 }
 
 #[test]
@@ -288,12 +288,37 @@ fn chat_request_validation_rejects_invalid_bodies() {
         ),
     ];
     for (body, expected) in cases {
-        let err = validate_chat_request(&body).unwrap_err();
+        let err = validate_chat_request(&body, true).unwrap_err();
         assert!(
             err.contains(expected),
             "body {body}: got '{err}', expected '{expected}'"
         );
     }
+}
+
+#[test]
+fn chat_request_validation_non_strict_ignores_optional_field_errors() {
+    // Malformed optional fields are tolerated in non-strict mode.
+    let with_bad_optional = json!({
+        "messages": [{"role": "user", "content": "x"}],
+        "stream": "yes",
+        "tool_choice": {"function": {}},
+        "max_tokens": "lots",
+        "stop": [1, 2],
+    });
+    assert_eq!(validate_chat_request(&with_bad_optional, false), Ok(()));
+
+    // Required-field errors are still enforced.
+    let err = validate_chat_request(&json!({}), false).unwrap_err();
+    assert!(
+        err.contains("missing required field 'messages'"),
+        "got {err}"
+    );
+    let err = validate_chat_request(&json!([1, 2]), false).unwrap_err();
+    assert!(
+        err.contains("request body must be a JSON object"),
+        "got {err}"
+    );
 }
 
 #[test]

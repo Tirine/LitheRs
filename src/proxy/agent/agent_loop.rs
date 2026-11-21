@@ -106,16 +106,21 @@ impl AgentLoop {
             .collect();
 
         // Resolve per-skill overrides (model/temperature/max_tokens) for the
-        // currently active skills, keyed by name in config.
-        let overrides = {
+        // currently active skills, keyed by name in config, and snapshot the
+        // skill-instruction injection toggle.
+        let (overrides, inject_skills) = {
             let config = self.state.config.read().unwrap();
             let active: Vec<String> = self.agent_state.active_skills().to_vec();
-            super::skill::resolve_skill_overrides(&active, &config.skill_overrides)
+            (
+                super::skill::resolve_skill_overrides(&active, &config.skill_overrides),
+                config.inject_active_skill_instructions,
+            )
         };
 
         // Prepend active-skill instructions as a system message once per run.
         let skill_instructions = self.agent_state.active_instructions();
-        if !skill_instructions.is_empty()
+        if inject_skills
+            && !skill_instructions.is_empty()
             && !messages.first().is_some_and(|m| {
                 m.get("role").and_then(|r| r.as_str()) == Some("system")
                     && m.get("content")

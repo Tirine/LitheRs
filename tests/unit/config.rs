@@ -358,3 +358,43 @@ fn validate_rejects_negative_retry_jitter() {
     let zero: Config = laxjson::from_str(&text).unwrap();
     zero.validate().unwrap();
 }
+
+#[test]
+fn phase62_flags_default_and_parse() {
+    // Missing fields default.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert_eq!(cfg.compaction_summarize_instruction, SUMMARIZE_INSTRUCTION);
+    assert_eq!(cfg.tool_elision_placeholder, TOOL_ELISION_PLACEHOLDER);
+    assert!(cfg.normalize_finish_reason);
+    assert!(cfg.treat_content_filter_as_terminal);
+    assert!(cfg.enable_tool_steering);
+    assert!(cfg.inject_active_skill_instructions);
+    assert!(cfg.strict_request_validation);
+
+    // Explicit overrides are honored.
+    let cfg: Config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "compaction_summarize_instruction": "custom summarize",
+                "tool_elision_placeholder": "[redacted]",
+                "normalize_finish_reason": false,
+                "treat_content_filter_as_terminal": false,
+                "enable_tool_steering": false,
+                "inject_active_skill_instructions": false,
+                "strict_request_validation": false,
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert_eq!(cfg.compaction_summarize_instruction, "custom summarize");
+    assert_eq!(cfg.tool_elision_placeholder, "[redacted]");
+    assert!(!cfg.normalize_finish_reason);
+    assert!(!cfg.treat_content_filter_as_terminal);
+    assert!(!cfg.enable_tool_steering);
+    assert!(!cfg.inject_active_skill_instructions);
+    assert!(!cfg.strict_request_validation);
+}

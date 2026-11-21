@@ -31,6 +31,34 @@ pub fn config_snapshot_lines(config: &Config) -> Vec<String> {
         "max_agent_iterations: {}",
         config.max_agent_iterations
     ));
+    lines.push(format!(
+        "inject_active_skill_instructions: {}",
+        config.inject_active_skill_instructions
+    ));
+    lines.push(format!(
+        "normalize_finish_reason: {}",
+        config.normalize_finish_reason
+    ));
+    lines.push(format!(
+        "treat_content_filter_as_terminal: {}",
+        config.treat_content_filter_as_terminal
+    ));
+    lines.push(format!(
+        "enable_tool_steering: {}",
+        config.enable_tool_steering
+    ));
+    lines.push(format!(
+        "strict_request_validation: {}",
+        config.strict_request_validation
+    ));
+    lines.push(format!(
+        "compaction_summarize_instruction: {}",
+        config.compaction_summarize_instruction
+    ));
+    lines.push(format!(
+        "tool_elision_placeholder: {}",
+        config.tool_elision_placeholder
+    ));
     lines.push(format!("visible_messages: {}", config.visible_messages));
     lines.push(format!(
         "show_more_increment: {}",

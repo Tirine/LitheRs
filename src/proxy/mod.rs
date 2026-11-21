@@ -526,7 +526,15 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
     let request_id = new_request_id();
     let span = tracing::info_span!("request", request_id = %request_id);
     async move {
-        if let Err(message) = validate_chat_request(&body) {
+        // Snapshot config flags into owned locals inside an inner block so the
+        // read lock is released before any await (holding it across a
+        // suspension would make this future !Send).
+        let (strict_validation, tool_steering) = {
+            let cfg = state.cfg();
+            (cfg.strict_request_validation, cfg.enable_tool_steering)
+        };
+
+        if let Err(message) = validate_chat_request(&body, strict_validation) {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({
@@ -612,7 +620,7 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
         // thought signature AND no fallback signature configured for
         // the deployment.
         let has_tools = has_tool_calls(&body);
-        let only_capable = {
+        let only_capable = if tool_steering {
             let signatures = state.signatures.lock().unwrap();
             let missing = missing_echo_signatures(&body, &signatures);
             let has_fallback = state.router().has_fallback_signature(routed_model);
@@ -623,6 +631,8 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
                 "tool-capability steering"
             );
             has_tools && missing && !has_fallback
+        } else {
+            false
         };
 
         // For mix mode, when the request exceeds every response deployment's

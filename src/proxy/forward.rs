@@ -95,6 +95,14 @@ async fn send_once(
         object.remove("n");
     }
 
+    let (tool_steering, treat_content_filter_as_terminal) = {
+        let cfg = state.cfg();
+        (
+            cfg.enable_tool_steering,
+            cfg.treat_content_filter_as_terminal,
+        )
+    };
+
     if maybe_remove_none_reasoning(&mut upstream_body, state.cfg().remove_none_reasoning) {
         tracing::debug!(
             request_id,
@@ -115,14 +123,17 @@ async fn send_once(
     // Relay: re-inject stored Gemini thought signatures into echoed function
     // calls before forwarding. Stored signatures (by id or function name) are
     // preferred; missing ones get the deployment's fallback signature so
-    // Gemini does not reject the call with a 400.
-    let (injected, fallback_injected) = {
+    // Gemini does not reject the call with a 400. Gated on the tool-steering
+    // master switch so it can be disabled entirely.
+    let (injected, fallback_injected) = if tool_steering {
         let signatures = state.signatures.lock().unwrap();
         inject_thought_signatures(
             &mut upstream_body,
             &signatures,
             deployment.fallback_thought_signature.as_deref(),
         )
+    } else {
+        (0, 0)
     };
     if injected > 0 || fallback_injected > 0 {
         tracing::debug!(
@@ -204,7 +215,9 @@ async fn send_once(
                 "upstream returned an error for a streaming request"
             );
             let body_value = serde_json::from_slice::<Value>(&bytes).ok();
-            if body_value.as_ref().is_some_and(is_content_filter_error) {
+            if treat_content_filter_as_terminal
+                && body_value.as_ref().is_some_and(is_content_filter_error)
+            {
                 tracing::warn!(
                     request_id,
                     upstream = %deployment.id,
@@ -322,7 +335,7 @@ async fn send_once(
                 (Some(Instant::now() + d), Some(source))
             })
             .unwrap_or((None, None));
-        if is_content_filter_error(&payload) {
+        if treat_content_filter_as_terminal && is_content_filter_error(&payload) {
             tracing::warn!(
                 request_id,
                 upstream = %deployment.id,
@@ -426,6 +439,10 @@ pub(super) async fn forward_completion(
 ) -> Response {
     let deadline = Instant::now() + Duration::from_secs(state.cfg().max_wait_secs);
     let cooldown = Duration::from_secs(state.cfg().upstream_cooldown_secs.max(1));
+    let tool_steering = {
+        let cfg = state.cfg();
+        cfg.enable_tool_steering
+    };
     let mut deployment = deployment.clone();
     let mut dropped_thinking = false;
     let mut dropped_n = false;
@@ -518,7 +535,7 @@ pub(super) async fn forward_completion(
                 // Gemini rejects unrepairable tool echoes with 400; remember
                 // that so we stop steering this class of
                 // request to it.
-                if code == 400 && has_tool_calls(ctx.body) {
+                if tool_steering && code == 400 && has_tool_calls(ctx.body) {
                     state.router().mark_relay_failed(&deployment);
                 }
                 // Cooldown duration: exponential backoff (base × factor per

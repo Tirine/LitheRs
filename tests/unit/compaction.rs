@@ -152,7 +152,7 @@ fn sanitize_strips_tool_calls_and_elides_tool_messages() {
         json!({"role": "tool", "tool_call_id": "t1", "content": "huge output"}),
         msg("assistant", "done"),
     ];
-    let out = sanitize_chunk_messages(&chunk);
+    let out = sanitize_chunk_messages(&chunk, crate::config::TOOL_ELISION_PLACEHOLDER);
 
     assert_eq!(out[0], chunk[0]);
     // Assistant keeps role/content but loses every other field.
@@ -184,7 +184,7 @@ fn sanitize_flattens_array_part_content_and_drops_empty() {
         json!({"role": "assistant", "content": []}),
         json!({"role": "assistant", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}),
     ];
-    let out = sanitize_chunk_messages(&chunk);
+    let out = sanitize_chunk_messages(&chunk, crate::config::TOOL_ELISION_PLACEHOLDER);
     // Mirrors the counter in `estimate_conversation_tokens`: any part with a
     // `text` key contributes, regardless of its `type`.
     assert_eq!(out[0]["content"], "part one not keptpart two");

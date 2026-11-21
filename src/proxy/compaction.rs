@@ -13,11 +13,6 @@ const TAIL_BUDGET_FRACTION: u64 = 4;
 /// window swallows the whole history and nothing gets summarized.
 const TAIL_BUDGET_CAP: u64 = 8192;
 
-/// Instruction prepended to each summarization request.
-const SUMMARIZE_INSTRUCTION: &str = "Summarize the conversation above concisely, retaining names, \
-                                     facts, decisions, and unresolved questions. Output only the \
-                                     summary.";
-
 /// Token estimate for one message value (mirrors `estimate_tokens` in mod.rs).
 fn tokens_of_message(msg: &Value) -> u64 { message_chars(msg) as u64 / 4 }
 
@@ -116,16 +111,12 @@ pub(super) fn plan_compaction(messages: &[Value], response_budget: u64) -> Compa
     }
 }
 
-/// Placeholder content replacing an elided tool result in a summarization
-/// chunk.
-const TOOL_ELISION_PLACEHOLDER: &str = "[tool result omitted]";
-
 /// Strip tool machinery from chunk messages before sending them to a
 /// compactor: assistant `tool_calls` (and nonstandard extra fields) are
 /// removed, and `tool` role results become short user stubs. Compactors
 /// summarize prose; they must never be asked to execute tools or render raw
 /// tool payloads.
-fn sanitize_chunk_messages(chunk: &[Value]) -> Vec<Value> {
+fn sanitize_chunk_messages(chunk: &[Value], placeholder: &str) -> Vec<Value> {
     chunk
         .iter()
         .map(|m| {
@@ -133,7 +124,7 @@ fn sanitize_chunk_messages(chunk: &[Value]) -> Vec<Value> {
                 Some("tool") => {
                     json!({
                         "role": "user",
-                        "content": TOOL_ELISION_PLACEHOLDER,
+                        "content": placeholder,
                     })
                 },
                 Some("assistant") => {
@@ -210,8 +201,18 @@ async fn summarize_chunk(
     request_id: &str,
 ) -> Result<String, Box<Response>> {
     let now = Instant::now();
-    let mut messages = vec![json!({"role": "system", "content": SUMMARIZE_INSTRUCTION})];
-    messages.extend(sanitize_chunk_messages(chunk));
+    // Snapshot config values into owned locals inside an inner block so the
+    // read lock is released before the awaits below (holding it across an
+    // await would make this future !Send).
+    let (instruction, placeholder) = {
+        let cfg = state.cfg();
+        (
+            cfg.compaction_summarize_instruction.clone(),
+            cfg.tool_elision_placeholder.clone(),
+        )
+    };
+    let mut messages = vec![json!({"role": "system", "content": instruction})];
+    messages.extend(sanitize_chunk_messages(chunk, &placeholder));
     let body = json!({
         "model": compactor.upstream_model,
         "messages": messages,

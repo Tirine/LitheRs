@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn validate_chat_request(body: &Value) -> Result<(), String> {
+pub(super) fn validate_chat_request(body: &Value, strict: bool) -> Result<(), String> {
     let obj = body
         .as_object()
         .ok_or("request body must be a JSON object")?;
@@ -49,6 +49,10 @@ pub(super) fn validate_chat_request(body: &Value) -> Result<(), String> {
             }
         },
         Some(_) => return Err("'messages' must be a non-empty array".into()),
+    }
+
+    if !strict {
+        return Ok(());
     }
 
     if let Some(stream) = obj.get("stream")

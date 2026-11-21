@@ -23,7 +23,7 @@ backend has headroom, and wait cleanly when everything is throttled.
   token-limited ones.
 - **Mix mode (`model: "mix"`)** — select the advertised `mix` model or send
   `"model": "mix"` (the legacy `"any"` alias and omitted `model` also work).
-  The proxy picks the best available model across *all* backends for every
+  The proxy picks the best available model across _all_ backends for every
   call, cycling by rate-limit usage. Unlimited models are fallbacks; when
   everything is throttled the proxy sleeps until the next slot clears.
 - **Tool-aware routing** — models can be flagged `"tool_calling": false`
@@ -57,14 +57,14 @@ backend has headroom, and wait cleanly when everything is throttled.
 
 ## Endpoints
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/healthz` | liveness |
-| GET | `/v1/models` | list configured model ids |
-| GET | `/v1/admin/status` | per-deployment limit/cooldown/usage report (requires `admin_token`) |
-| GET | `/v1/admin/signatures` | thought-signature cache size + masked recent keys (requires `admin_token`) |
-| GET | `/v1/admin/` | built-in status dashboard (enabled when `admin_token` is set) |
-| POST | `/v1/chat/completions` | chat completions, streaming or not |
+| Method | Path                   | Purpose                                                                    |
+| ------ | ---------------------- | -------------------------------------------------------------------------- |
+| GET    | `/healthz`             | liveness                                                                   |
+| GET    | `/v1/models`           | list configured model ids                                                  |
+| GET    | `/v1/admin/status`     | per-deployment limit/cooldown/usage report (requires `admin_token`)        |
+| GET    | `/v1/admin/signatures` | thought-signature cache size + masked recent keys (requires `admin_token`) |
+| GET    | `/v1/admin/`           | built-in status dashboard (enabled when `admin_token` is set)              |
+| POST   | `/v1/chat/completions` | chat completions, streaming or not                                         |
 
 ## Configuration
 
@@ -124,9 +124,7 @@ startup), `upstream_timeout_secs` (baked into the HTTP client), `models`
             { "value": 10, "time": 60.0 },
             { "value": 500, "time": 86400.0 }
           ],
-          "token_limits": [
-            { "value": 100000, "time": 60.0 }
-          ]
+          "token_limits": [{ "value": 100000, "time": 60.0 }]
         }
       ]
     }
@@ -191,8 +189,8 @@ one API key) can be grouped so they collectively draw from one budget:
 {
   "quota_groups": {
     "gemini": {
-      "requests": [ { "value": 100, "time": 60.0 } ],
-      "tokens": [ { "value": 1000000, "time": 60.0 } ]
+      "requests": [{ "value": 100, "time": 60.0 }],
+      "tokens": [{ "value": 1000000, "time": 60.0 }]
     }
   },
   "models": [
@@ -316,7 +314,21 @@ Top-level settings:
 - `sample_every_n` (default 0): optional: sample every Nth request for
   detailed logging. 0 disables. Takes precedence over `sample_rate`.
 - `sample_rate` (default 0.0): optional: sample requests with this probability
-  (0.0–1.0). 0.0 disables. Sampling is deterministic (hash of the request
+  (0.0–1.0). 0.0 disables.
+- `normalize_finish_reason` (default true): normalize Gemini SSE finish_reason
+  "stop" to "tool_calls" when the stream carried tool calls (OpenAI semantics).
+- `treat_content_filter_as_terminal` (default true): treat upstream
+  content-filter refusals as terminal (immediate 400) instead of retrying.
+- `enable_tool_steering` (default true): master switch for tool steering,
+  relay-failed exclusion, and thought-signature re-injection.
+- `strict_request_validation` (default true): when true, unknown/invalid
+  optional request fields return 400; when false they are ignored.
+- `compaction_summarize_instruction`: custom instruction prompt used by
+  compactors when summarizing oversized histories.
+- `tool_elision_placeholder`: placeholder text replacing elided tool results
+  in summarization chunks.
+- `inject_active_skill_instructions` (default true): inject active-skill
+  instructions as a `[Skills]` system message in agent mode. Sampling is deterministic (hash of the request
   counter), not random, so it reproduces for the same counter and needs no
   entropy source.
 - `admin_token`: optional bearer token protecting `GET /v1/admin/status` and
