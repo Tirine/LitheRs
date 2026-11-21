@@ -16,7 +16,7 @@ use {
                 Skill,
                 Tool,
                 WriteFileTool,
-                git_status::{FileStatus, StatusKind, display_kind},
+                git_status::{FileDiff, FileStatus, GitStatus, StatusKind, display_kind},
             },
             chat_session::ChatSession,
             markdown,
@@ -29,7 +29,9 @@ use {
     serde::{Deserialize, Serialize},
     serde_json::json,
     std::{
+        cell::RefCell,
         collections::{HashMap, HashSet, VecDeque},
+        hash::{Hash, Hasher},
         path::PathBuf,
         sync::{Arc, Mutex},
     },
@@ -49,6 +51,9 @@ const FILE_EDITOR_HEIGHT: f32 = 160.0;
 const TOOL_RESULT_SNIPPET_LEN: usize = 160;
 /// Max characters of a tool result persisted into session history.
 const MAX_STORED_TOOL_RESULT_LEN: usize = 4096;
+/// Upper bound on distinct cached file-reference scans (R18). Overflow clears
+/// the whole cache; entries are cheap to recompute.
+const REFERENCE_CACHE_MAX: usize = 256;
 
 /// Background for non-current search matches.
 const SEARCH_MATCH_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(110, 95, 60);
@@ -61,6 +66,16 @@ const GIT_UNTRACKED_COLOR: egui::Color32 = egui::Color32::from_rgb(150, 150, 160
 
 /// Truncate `s` to at most `max` characters without splitting a UTF-8 scalar.
 fn truncate_chars(s: &str, max: usize) -> String { s.chars().take(max).collect() }
+
+/// Byte index of the start of 1-based `line` in `content`, clamped to the end
+/// when the line does not exist.
+fn line_start_byte_index(content: &str, line: usize) -> usize {
+    content
+        .split_inclusive('\n')
+        .take(line.saturating_sub(1))
+        .map(str::len)
+        .sum()
+}
 
 /// A file/line reference found in chat text (`path[:line]`). Byte offsets are
 /// into the original text so the UI can render it as a clickable link.
@@ -328,127 +343,146 @@ impl SkillOverrideDraft {
 }
 
 struct LitheApp {
-    state:                  lithe_proxy::proxy::SharedState,
-    session:                ChatSession,
-    runtime:                tokio::runtime::Runtime,
-    messages:               Vec<Message>,
-    models:                 Vec<String>,
-    model:                  String,
-    input:                  String,
-    loading:                bool,
-    queue:                  VecDeque<String>,
-    visible:                usize,
-    active_abort:           Option<tokio::task::AbortHandle>,
-    mode:                   Mode,
-    agent_state:            Arc<Mutex<AgentState>>,
-    skills:                 Vec<Arc<dyn Skill>>,
-    expanded_dirs:          HashSet<String>,
-    open_file:              Option<String>,
-    edited_content:         String,
+    state:                         lithe_proxy::proxy::SharedState,
+    session:                       ChatSession,
+    runtime:                       tokio::runtime::Runtime,
+    messages:                      Vec<Message>,
+    /// Monotonic version of `messages`, bumped on every mutation; lets the
+    /// status footer cache its token estimate across frames (R14).
+    messages_version:              u64,
+    /// Cached conversation token estimate for the last `messages_version`.
+    cached_token_estimate:         u64,
+    /// The `messages_version` the cached estimate was computed for.
+    cached_token_estimate_version: u64,
+    models:                        Vec<String>,
+    model:                         String,
+    input:                         String,
+    loading:                       bool,
+    queue:                         VecDeque<String>,
+    visible:                       usize,
+    active_abort:                  Option<tokio::task::AbortHandle>,
+    mode:                          Mode,
+    agent_state:                   Arc<Mutex<AgentState>>,
+    skills:                        Vec<Arc<dyn Skill>>,
+    expanded_dirs:                 HashSet<String>,
+    open_file:                     Option<String>,
+    edited_content:                String,
     /// Line to jump to after opening a file via a reference (66.1).
-    open_file_line:         Option<usize>,
-    max_agent_iterations:   usize,
-    visible_messages:       usize,
-    show_more_increment:    usize,
+    open_file_line:                Option<usize>,
+    /// One-shot line jump request for the file editor (consumed on the next
+    /// frame the editor renders; R16).
+    pending_editor_scroll_line:    Option<usize>,
+    /// Memoized file-reference scans keyed by a hash of (text, workspace root),
+    /// so per-frame rendering does not re-run the regex and `is_file` stat for
+    /// unchanged messages (R18). `RefCell` keeps the cache mutable without
+    /// forcing `&mut self` on the render path (which runs inside loops that
+    /// borrow `self.messages`).
+    reference_cache:               RefCell<HashMap<u64, std::sync::Arc<Vec<FileReference>>>>,
+    max_agent_iterations:          usize,
+    visible_messages:              usize,
+    show_more_increment:           usize,
     /// Session store and current session ID.
-    store:                  SessionStore,
-    current_session_id:     Option<String>,
-    session_list_page:      usize,
-    session_list_page_size: usize,
-    session_dir:            String,
-    renaming_session:       bool,
-    rename_buffer:          String,
+    store:                         SessionStore,
+    current_session_id:            Option<String>,
+    session_list_page:             usize,
+    session_list_page_size:        usize,
+    session_dir:                   String,
+    renaming_session:              bool,
+    rename_buffer:                 String,
     /// deployment key that served the most recent completed turn (if any).
-    last_served:            Option<String>,
+    last_served:                   Option<String>,
     /// Structured agent events from the most recent agent run (inspector).
-    agent_events:           std::collections::VecDeque<AgentEvent>,
-    agent_events_rx:        Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
-    show_agent_events:      bool,
-    config_path:            PathBuf,
+    agent_events:                  std::collections::VecDeque<AgentEvent>,
+    agent_events_rx:               Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
+    show_agent_events:             bool,
+    config_path:                   PathBuf,
     /// Result of the most recent UI-triggered config reload.
-    reload_status:          String,
+    reload_status:                 String,
     /// Outcome of the most recent agent run (`cap` | `error`), from the
     /// `_lithe_agent` meta field. Drives Continue / Try again buttons.
-    last_agent_outcome:     Option<AgentOutcome>,
+    last_agent_outcome:            Option<AgentOutcome>,
     /// Preserved agent message history (assistant + tool results) from the
     /// most recent run, used to resume after the iteration cap.
-    last_agent_history:     Option<Vec<serde_json::Value>>,
+    last_agent_history:            Option<Vec<serde_json::Value>>,
     /// Which left side panels are shown (session-scoped).
-    panel_visibility:       lithe_proxy::proxy::panels::PanelVisibility,
+    panel_visibility:              lithe_proxy::proxy::panels::PanelVisibility,
     /// Pending sends received from the background scheduler.
-    pending_due:            VecDeque<lithe_proxy::proxy::scheduler::PendingSend>,
+    pending_due:                   VecDeque<lithe_proxy::proxy::scheduler::PendingSend>,
     /// Receiver for due pending sends.
     pending_rx:
         Option<tokio::sync::mpsc::UnboundedReceiver<lithe_proxy::proxy::scheduler::PendingSend>>,
     /// Delay amount for "Send later" quick scheduling.
-    send_later_delay:       u64,
+    send_later_delay:              u64,
     /// Delay unit for "Send later" quick scheduling.
-    send_later_unit:        lithe_proxy::proxy::delay::DelayUnit,
+    send_later_unit:               lithe_proxy::proxy::delay::DelayUnit,
     /// Optional absolute UTC datetime text for "Send later".
-    send_later_datetime:    String,
+    send_later_datetime:           String,
     /// Whether the schedule form is shown.
-    show_schedule_form:     bool,
+    show_schedule_form:            bool,
     /// Cached pending sends for the Pending list.
-    pending_list:           Vec<lithe_proxy::proxy::scheduler::PendingSend>,
+    pending_list:                  Vec<lithe_proxy::proxy::scheduler::PendingSend>,
     /// Last time the pending list was reloaded from disk.
-    last_pending_refresh:   std::time::Instant,
+    last_pending_refresh:          std::time::Instant,
     /// Automations received from the background scheduler.
-    automation_fire:        VecDeque<lithe_proxy::proxy::automation::AutomationRun>,
+    automation_fire:               VecDeque<lithe_proxy::proxy::automation::AutomationRun>,
     /// Receiver for due automations.
     automation_rx:
         Option<tokio::sync::mpsc::UnboundedReceiver<lithe_proxy::proxy::automation::AutomationRun>>,
     /// Cached automations for the Automations list/editor.
-    automations:            Vec<lithe_proxy::proxy::automation::Automation>,
+    automations:                   Vec<lithe_proxy::proxy::automation::Automation>,
     /// Editor draft state for a new automation.
-    automation_editor:      Option<AutomationDraft>,
+    automation_editor:             Option<AutomationDraft>,
     /// Search query for in-conversation search.
-    search_query:           String,
+    search_query:                  String,
     /// Whether search query is a regex.
-    search_regex:           bool,
+    search_regex:                  bool,
     /// Indices of messages matching the search query.
-    search_results:         Vec<usize>,
+    search_results:                Vec<usize>,
     /// Currently selected match index in `search_results`.
-    current_match:          Option<usize>,
+    current_match:                 Option<usize>,
     /// Message index to scroll to (search navigation).
-    need_scroll_to:         Option<usize>,
+    need_scroll_to:                Option<usize>,
     /// Global (cross-session) search query.
-    global_search_query:    String,
+    global_search_query:           String,
     /// Whether global search uses regex.
-    global_search_regex:    bool,
+    global_search_regex:           bool,
     /// Cached global search results.
-    global_search_hits:     Vec<lithe_proxy::proxy::search::GlobalHit>,
+    global_search_hits:            Vec<lithe_proxy::proxy::search::GlobalHit>,
     /// Per-skill override editor drafts (keyed by skill name).
-    skill_override_drafts:  HashMap<String, SkillOverrideDraft>,
+    skill_override_drafts:         HashMap<String, SkillOverrideDraft>,
     /// Status message from the last skill-override save.
-    skill_override_status:  String,
+    skill_override_status:         String,
     /// Git status markers for the workspace tree.
-    git_status:             lithe_proxy::proxy::agent::git_status::GitStatus,
+    git_status:                    lithe_proxy::proxy::agent::git_status::GitStatus,
     /// Unified diffs for tracked workspace changes (66.2), refreshed with
     /// `git_status`.
-    git_diffs:              Vec<lithe_proxy::proxy::agent::git_status::FileDiff>,
+    git_diffs:                     Vec<lithe_proxy::proxy::agent::git_status::FileDiff>,
     /// Tool-test form: selected tool, its form model, and field input state.
-    tool_test_tool:         Option<String>,
-    tool_test_model:        Option<FormModel>,
+    tool_test_tool:                Option<String>,
+    tool_test_model:               Option<FormModel>,
     /// Tool name the current `tool_test_model` was built for.
-    tool_test_model_for:    Option<String>,
-    tool_test_texts:        HashMap<String, String>,
-    tool_test_bools:        HashMap<String, bool>,
-    tool_test_result:       String,
+    tool_test_model_for:           Option<String>,
+    tool_test_texts:               HashMap<String, String>,
+    tool_test_bools:               HashMap<String, bool>,
+    tool_test_result:              String,
     /// Last time the workspace tree/git status auto-refreshed.
-    last_workspace_refresh: std::time::Instant,
+    last_workspace_refresh:        std::time::Instant,
+    /// Receiver for an in-flight background workspace git scan (R15); `None`
+    /// when no scan is running.
+    workspace_rx: Option<tokio::sync::mpsc::UnboundedReceiver<(GitStatus, Vec<FileDiff>)>>,
     /// Whether tool calls are rendered inside the conversation (persisted
     /// across restarts; falls back to the config default).
-    show_tool_calls:        bool,
+    show_tool_calls:               bool,
     /// Tool calls started during an agent run but not yet finished, keyed by
     /// call id -> (name, arguments), so a Finished event can pair with its
     /// Started event to render a complete tool step.
-    pending_tool_calls:     std::collections::HashMap<String, (String, serde_json::Value)>,
+    pending_tool_calls:            std::collections::HashMap<String, (String, serde_json::Value)>,
     /// Preview of a manual compaction: (plan, window_size_turns).
-    summarize_preview:      Option<(lithe_proxy::proxy::compaction::BufferPreview, usize)>,
+    summarize_preview:             Option<(lithe_proxy::proxy::compaction::BufferPreview, usize)>,
     /// Receiver for the result of an in-flight manual summarize (65.3).
-    summarize_rx:           Option<tokio::sync::mpsc::UnboundedReceiver<SummarizeOutcome>>,
+    summarize_rx:                  Option<tokio::sync::mpsc::UnboundedReceiver<SummarizeOutcome>>,
     /// Status line from the last summarize attempt (empty when clean).
-    summarize_status:       String,
+    summarize_status:              String,
 }
 
 /// Draft for the automation editor; built into an `Automation` on save.
@@ -566,6 +600,11 @@ impl LitheApp {
             open_file: None,
             edited_content: String::new(),
             open_file_line: None,
+            pending_editor_scroll_line: None,
+            reference_cache: RefCell::new(HashMap::new()),
+            messages_version: 0,
+            cached_token_estimate: 0,
+            cached_token_estimate_version: u64::MAX,
             max_agent_iterations,
             visible_messages,
             show_more_increment,
@@ -616,6 +655,7 @@ impl LitheApp {
             tool_test_bools: HashMap::new(),
             tool_test_result: String::new(),
             last_workspace_refresh: std::time::Instant::now(),
+            workspace_rx: None,
             show_tool_calls,
             pending_tool_calls: HashMap::new(),
             summarize_preview: None,
@@ -789,11 +829,13 @@ impl LitheApp {
                                 self.open_file = Some(key.clone());
                                 self.edited_content = text;
                                 self.open_file_line = None;
+                                self.pending_editor_scroll_line = None;
                             },
                             Err(e) => {
                                 self.open_file = Some(key);
                                 self.edited_content = format!("# Error reading file\n{e}");
                                 self.open_file_line = None;
+                                self.pending_editor_scroll_line = None;
                             },
                         }
                     }
@@ -842,6 +884,7 @@ impl LitheApp {
             reasoning:  None,
             tool_calls: Vec::new(),
         });
+        self.mark_messages_changed();
         self.loading = true;
 
         let abort = match self.mode {
@@ -904,6 +947,7 @@ impl LitheApp {
             return;
         };
         self.messages.truncate(prefix);
+        self.mark_messages_changed();
         self.save_history();
         self.run_turn(prompt);
     }
@@ -924,6 +968,7 @@ impl LitheApp {
             reasoning:  None,
             tool_calls: Vec::new(),
         });
+        self.mark_messages_changed();
         self.loading = true;
 
         let model = if self.model == DEFAULT_MODEL {
@@ -1261,6 +1306,23 @@ impl LitheApp {
             .collect()
     }
 
+    /// Token estimate for the current conversation, recomputed only when the
+    /// messages changed since the last frame (R14). Serializing the whole
+    /// conversation every frame is wasteful; the version gate keeps it cheap.
+    fn conversation_tokens(&mut self) -> u64 {
+        if self.cached_token_estimate_version != self.messages_version {
+            let msgs = self.conversation_messages();
+            self.cached_token_estimate = lithe_proxy::proxy::estimate_messages_tokens(&msgs);
+            self.cached_token_estimate_version = self.messages_version;
+        }
+        self.cached_token_estimate
+    }
+
+    /// Bump the message version so cached per-frame values are recomputed.
+    fn mark_messages_changed(&mut self) {
+        self.messages_version = self.messages_version.wrapping_add(1);
+    }
+
     /// Render `text`, turning file/line references into clickable links that
     /// request opening the file via `open_requested` (deferred because callers
     /// often hold a borrow of `self`).
@@ -1271,13 +1333,28 @@ impl LitheApp {
         open_requested: &mut Option<FileReference>,
     ) {
         let root = self.agent_state.lock().unwrap().workspace_root.clone();
-        let refs = find_file_references(text, &root);
+        let key = {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            root.hash(&mut hasher);
+            text.hash(&mut hasher);
+            hasher.finish()
+        };
+        let refs = {
+            let mut cache = self.reference_cache.borrow_mut();
+            if cache.len() >= REFERENCE_CACHE_MAX {
+                cache.clear();
+            }
+            cache
+                .entry(key)
+                .or_insert_with(|| std::sync::Arc::new(find_file_references(text, &root)))
+                .clone()
+        };
         if refs.is_empty() {
             ui.label(text);
             return;
         }
         let mut cursor = 0usize;
-        for r in refs {
+        for r in refs.iter() {
             if r.start > cursor {
                 ui.label(&text[cursor..r.start]);
             }
@@ -1310,6 +1387,7 @@ impl LitheApp {
                 self.open_file = Some(reference.path.clone());
                 self.edited_content = text;
                 self.open_file_line = reference.line;
+                self.pending_editor_scroll_line = reference.line;
             },
             Err(e) => {
                 tracing::warn!(
@@ -1357,6 +1435,7 @@ impl LitheApp {
         }
         self.save_history();
         self.messages = self.store.load(id).into_iter().map(Message::from).collect();
+        self.mark_messages_changed();
         self.visible = self.messages.len().min(self.visible_messages);
         self.current_session_id = Some(id.to_string());
         self.clear_search();
@@ -1495,6 +1574,7 @@ impl LitheApp {
                         },
                         _ => {},
                     }
+                    self.mark_messages_changed();
                 }
                 // Non-stream message/error chunks are terminal.
                 if terminal {
@@ -1503,6 +1583,23 @@ impl LitheApp {
             }
         }
         finished
+    }
+
+    /// Start a background workspace git scan unless one is already running.
+    /// Results are applied from `workspace_rx` in `drain_background`, keeping
+    /// subprocess work off the UI thread (R15).
+    fn request_workspace_refresh(&mut self) {
+        if self.workspace_rx.is_some() {
+            return;
+        }
+        let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.workspace_rx = Some(rx);
+        self.runtime.handle().spawn_blocking(move || {
+            let status = lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
+            let diffs = lithe_proxy::proxy::agent::git_status::worktree_diffs(&workspace_root);
+            let _ = tx.send((status, diffs));
+        });
     }
 
     /// Drain background channels (agent events, pending sends, automations)
@@ -1564,6 +1661,8 @@ impl LitheApp {
                             )
                         })
                         .collect();
+                    self.mark_messages_changed();
+                    self.clear_search(); // stale match indices no longer apply
                     let retained = self.messages.len();
                     self.save_history();
                     self.summarize_status = format!("summarized; {retained} messages retained");
@@ -1582,8 +1681,19 @@ impl LitheApp {
             self.last_pending_refresh = std::time::Instant::now();
         }
 
-        // Periodic workspace refresh if the workspace panel is visible.
-        if self.panel_visibility.is_visible(panels::Panel::Workspace) {
+        // Apply a completed background workspace scan, then allow the next one.
+        if let Some((status, diffs)) = self.workspace_rx.as_mut().and_then(|rx| rx.try_recv().ok())
+        {
+            self.git_status = status;
+            self.git_diffs = diffs;
+            self.last_workspace_refresh = std::time::Instant::now();
+            self.workspace_rx = None;
+        }
+
+        // Periodic workspace refresh: kick off a background scan when the
+        // panel is visible, the interval elapsed, and no scan is running.
+        if self.panel_visibility.is_visible(panels::Panel::Workspace) && self.workspace_rx.is_none()
+        {
             let interval = self
                 .state
                 .0
@@ -1592,12 +1702,7 @@ impl LitheApp {
                 .unwrap()
                 .workspace_refresh_interval_secs;
             if self.last_workspace_refresh.elapsed() >= std::time::Duration::from_secs(interval) {
-                let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
-                self.git_status =
-                    lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
-                self.git_diffs =
-                    lithe_proxy::proxy::agent::git_status::worktree_diffs(&workspace_root);
-                self.last_workspace_refresh = std::time::Instant::now();
+                self.request_workspace_refresh();
             }
         }
     }
@@ -1633,6 +1738,7 @@ impl LitheApp {
                     && last.role == "assistant"
                 {
                     last.tool_calls.push(step);
+                    self.mark_messages_changed();
                 }
             },
             _ => {},
@@ -1659,6 +1765,7 @@ impl LitheApp {
                 } else {
                     let id = self.store.create("Untitled");
                     self.messages.clear();
+                    self.mark_messages_changed();
                     self.current_session_id = Some(id);
                 }
             }
@@ -1797,10 +1904,7 @@ impl LitheApp {
         ui.label(format!("Root: {:?}", workspace_root));
         ui.horizontal(|ui| {
             if ui.button("Refresh git status").clicked() {
-                self.git_status =
-                    lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
-                self.git_diffs =
-                    lithe_proxy::proxy::agent::git_status::worktree_diffs(&workspace_root);
+                self.request_workspace_refresh();
             }
             if !self.git_status.is_repo {
                 ui.weak("not a git repository");
@@ -2818,6 +2922,7 @@ impl LitheApp {
                                 reasoning:  None,
                                 tool_calls: Vec::new(),
                             });
+                            self.mark_messages_changed();
                             self.save_history();
                         },
                         Err(e) => {
@@ -2827,20 +2932,52 @@ impl LitheApp {
                                 reasoning:  None,
                                 tool_calls: Vec::new(),
                             });
+                            self.mark_messages_changed();
                         },
                     }
                 }
             });
             let mut content = std::mem::take(&mut self.edited_content);
+
+            // Jump to a requested line once when a file is opened via a
+            // reference (R16). The TextEdit stores its cursor state only after
+            // the first render, so the jump applies on the frame after open.
+            let editor_id = ui.scope_id().with("file_editor_text");
+            let mut just_jumped = false;
+            if let Some(line) = self.pending_editor_scroll_line
+                && let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), editor_id)
+            {
+                let byte_idx = line_start_byte_index(&content, line);
+                let char_offset = content[..byte_idx.min(content.len())].chars().count();
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(
+                        egui::text::CCursor::new(char_offset),
+                    )));
+                egui::TextEdit::store_state(ui.ctx(), editor_id, state);
+                self.pending_editor_scroll_line = None;
+                just_jumped = true;
+            }
+
             egui::ScrollArea::vertical()
                 .max_height(FILE_EDITOR_HEIGHT)
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut content)
-                            .code_editor()
-                            .desired_rows(8)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let output = egui::TextEdit::multiline(&mut content)
+                        .id(editor_id)
+                        .code_editor()
+                        .desired_rows(8)
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                    if just_jumped && let Some(cursor) = output.cursor_range {
+                        let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+                        let rect = egui::text_selection::text_cursor_state::cursor_rect(
+                            &output.galley,
+                            &cursor.primary,
+                            row_height,
+                        )
+                        .translate(output.galley_pos.to_vec2());
+                        ui.scroll_to_rect(rect, None);
+                    }
                 });
             self.edited_content = content;
             ui.separator();
@@ -2950,9 +3087,9 @@ impl LitheApp {
                 snapshot.deployments.len()
             ));
             ui.separator();
-            // Context-window usage indicator.
-            let msgs = self.conversation_messages();
-            let tokens = lithe_proxy::proxy::estimate_messages_tokens(&msgs);
+            // Context-window usage indicator (token estimate cached across
+            // frames).
+            let tokens = self.conversation_tokens();
             let model_id = if self.model == DEFAULT_MODEL {
                 "any"
             } else {

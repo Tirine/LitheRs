@@ -1,6 +1,7 @@
 use {
     super::{MAX_STORED_TOOL_RESULT_LEN, TOOL_RESULT_SNIPPET_LEN, build_tool_step, truncate_chars},
     eframe::egui::MissingGlyphPolicy,
+    egui_kittest::kittest::Queryable,
     serde_json::json,
 };
 
@@ -68,9 +69,21 @@ fn harness_ui_has_toolbar_heading() {
     let (_dir, app) = test_app();
     let mut harness = create_harness(app);
     harness.run();
-    // TODO: 61.7.4: replace with working query for 0.37 API
-    // let found = harness.kittest_state().query_by_label("Lithe UI").any();
-    // assert!(found, "expected the toolbar heading to be present");
+    // The toolbar renders `ui.heading("Lithe UI")`; query via the accesskit
+    // tree the harness builds each frame (R19).
+    let found = harness.query_by_label("Lithe UI").is_some();
+    assert!(found, "expected the toolbar heading to be present");
+}
+
+#[test]
+fn line_start_byte_index_finds_line_boundaries() {
+    assert_eq!(super::line_start_byte_index("a\nb\nc", 1), 0);
+    assert_eq!(super::line_start_byte_index("a\nb\nc", 2), 2);
+    assert_eq!(super::line_start_byte_index("a\nb\nc", 3), 4);
+    // Past the last line clamps to the end.
+    assert_eq!(super::line_start_byte_index("a\nb\nc", 9), 5);
+    // Multibyte content: index is a byte offset, never splitting a scalar.
+    assert_eq!(super::line_start_byte_index("é\nha", 2), 3);
 }
 
 #[test]
@@ -124,6 +137,42 @@ fn conversation_messages_includes_extra_fields() {
     assert_eq!(vals[0]["content"], "hi");
     assert_eq!(vals[0]["reasoning"], "think");
     assert_eq!(vals[0]["tool_calls"][0]["id"], "x");
+}
+
+#[test]
+fn conversation_tokens_matches_direct_estimate() {
+    let (_dir, mut app) = test_app();
+    app.messages.push(super::Message {
+        role:       "user".to_string(),
+        content:    "word ".repeat(200),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    app.mark_messages_changed();
+    let cached = app.conversation_tokens();
+    let msgs = app.conversation_messages();
+    assert_eq!(cached, lithe_proxy::proxy::estimate_messages_tokens(&msgs));
+}
+
+#[test]
+fn conversation_tokens_cache_tracks_message_version() {
+    let (_dir, mut app) = test_app();
+    assert_eq!(app.conversation_tokens(), 0);
+    assert_eq!(app.cached_token_estimate_version, app.messages_version);
+
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "hello".to_string(),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    app.mark_messages_changed();
+    assert!(app.conversation_tokens() > 0);
+    assert_eq!(app.cached_token_estimate_version, app.messages_version);
+
+    // A second read with no change reuses the cached value.
+    let v = app.conversation_tokens();
+    assert_eq!(v, app.conversation_tokens());
 }
 
 #[test]

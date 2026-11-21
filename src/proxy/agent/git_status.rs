@@ -86,10 +86,11 @@ pub fn worktree_status(workspace_root: &Path) -> GitStatus {
 }
 
 /// Collect unified diffs for every tracked file with staged or unstaged
-/// changes. Reuses `worktree_status` to find which paths to diff, then runs
-/// `git diff HEAD -- <path>` per changed file. Degrades to an empty list when
-/// `git` is unavailable, the workspace is not a repository, or there is no
-/// HEAD commit yet; untracked files have no diff against HEAD and are skipped.
+/// changes. Reuses `worktree_status` to find which paths to diff, then runs a
+/// single `git diff HEAD -- <paths...>` and splits the combined output per
+/// file. Degrades to an empty list when `git` is unavailable, the workspace is
+/// not a repository, or there is no HEAD commit yet; untracked files have no
+/// diff against HEAD and are skipped.
 pub fn worktree_diffs(workspace_root: &Path) -> Vec<FileDiff> {
     let status = worktree_status(workspace_root);
     if !status.is_repo {
@@ -104,26 +105,58 @@ pub fn worktree_diffs(workspace_root: &Path) -> Vec<FileDiff> {
         .collect();
     // Deterministic order for reproducible rendering.
     paths.sort();
+    if paths.is_empty() {
+        return Vec::new();
+    }
 
-    let mut out = Vec::with_capacity(paths.len());
-    for path in paths {
-        let output = match std::process::Command::new("git")
-            .arg("-C")
-            .arg(workspace_root)
-            .args(["diff", "--no-ext-diff", "--unified=3", "HEAD", "--"])
-            .arg(path)
-            .output()
-        {
-            Ok(output) if output.status.success() => output,
-            _ => continue,
-        };
-        let diff = String::from_utf8_lossy(&output.stdout);
-        if !diff.trim().is_empty() {
-            out.push(FileDiff {
-                path: path.clone(),
-                diff: diff.into_owned(),
-            });
+    let output = match std::process::Command::new("git")
+        .arg("-C")
+        .arg(workspace_root)
+        .args(["diff", "--no-ext-diff", "--unified=3", "HEAD", "--"])
+        .args(paths.iter().map(|p| p.as_path()))
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return Vec::new(),
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_diff_sections(&text)
+}
+
+/// Split combined `git diff HEAD -- <paths>` output into per-file diffs. Each
+/// file section begins with a `diff --git` header line; the destination path
+/// is taken from the `b/...` argument of that header.
+pub fn parse_diff_sections(text: &str) -> Vec<FileDiff> {
+    let mut out: Vec<FileDiff> = Vec::new();
+    let mut current: Option<String> = None;
+    let mut buf = String::new();
+    for line in text.lines() {
+        if line.starts_with("diff --git ") {
+            if let Some(path) = current.take() {
+                if !buf.trim().is_empty() {
+                    out.push(FileDiff {
+                        path: PathBuf::from(path),
+                        diff: std::mem::take(&mut buf),
+                    });
+                } else {
+                    buf.clear();
+                }
+            }
+            let path = line.split_whitespace().nth(3).unwrap_or("");
+            let path = path.strip_prefix("b/").unwrap_or(path);
+            current = Some(path.to_string());
+        } else if current.is_some() {
+            buf.push_str(line);
+            buf.push('\n');
         }
+    }
+    if let Some(path) = current
+        && !buf.trim().is_empty()
+    {
+        out.push(FileDiff {
+            path: PathBuf::from(path),
+            diff: buf,
+        });
     }
     out
 }
@@ -218,6 +251,31 @@ mod tests {
     #[test]
     fn empty_input_yields_no_entries() {
         assert!(parse_porcelain("").is_empty());
+    }
+
+    #[test]
+    fn parse_diff_sections_splits_multiple_files() {
+        let text = "\
+diff --git a/a.rs b/a.rs\nindex 111..222 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 \
+                    @@\n-old\n+new\ndiff --git a/b.rs b/b.rs\nindex 333..444 100644\n--- \
+                    a/b.rs\n+++ b/b.rs\n@@ -5 +5 @@\n-x\n+y\n";
+        let diffs = parse_diff_sections(text);
+        assert_eq!(diffs.len(), 2);
+        assert_eq!(diffs[0].path, PathBuf::from("a.rs"));
+        assert!(diffs[0].diff.contains("+new"));
+        assert_eq!(diffs[1].path, PathBuf::from("b.rs"));
+        assert!(diffs[1].diff.contains("+y"));
+    }
+
+    #[test]
+    fn parse_diff_sections_empty_input() {
+        assert!(parse_diff_sections("").is_empty());
+    }
+
+    #[test]
+    fn parse_diff_sections_skips_empty_sections() {
+        // A `diff --git` header with no hunks produces no entry.
+        assert!(parse_diff_sections("diff --git a/x.rs b/x.rs\n").is_empty());
     }
 
     #[test]
