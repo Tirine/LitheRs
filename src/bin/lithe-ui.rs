@@ -422,6 +422,9 @@ struct LitheApp {
     skill_override_status:  String,
     /// Git status markers for the workspace tree.
     git_status:             lithe_proxy::proxy::agent::git_status::GitStatus,
+    /// Unified diffs for tracked workspace changes (66.2), refreshed with
+    /// `git_status`.
+    git_diffs:              Vec<lithe_proxy::proxy::agent::git_status::FileDiff>,
     /// Tool-test form: selected tool, its form model, and field input state.
     tool_test_tool:         Option<String>,
     tool_test_model:        Option<FormModel>,
@@ -604,6 +607,7 @@ impl LitheApp {
             skill_override_drafts,
             skill_override_status: String::new(),
             git_status: lithe_proxy::proxy::agent::git_status::GitStatus::default(),
+            git_diffs: Vec::new(),
             tool_test_tool: None,
             tool_test_model: None,
             tool_test_model_for: None,
@@ -1590,6 +1594,8 @@ impl LitheApp {
                 let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
                 self.git_status =
                     lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
+                self.git_diffs =
+                    lithe_proxy::proxy::agent::git_status::worktree_diffs(&workspace_root);
                 self.last_workspace_refresh = std::time::Instant::now();
             }
         }
@@ -1792,6 +1798,8 @@ impl LitheApp {
             if ui.button("Refresh git status").clicked() {
                 self.git_status =
                     lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
+                self.git_diffs =
+                    lithe_proxy::proxy::agent::git_status::worktree_diffs(&workspace_root);
             }
             if !self.git_status.is_repo {
                 ui.weak("not a git repository");
@@ -1801,6 +1809,32 @@ impl LitheApp {
         let status_map = self.git_status.entries.clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             self.show_tree(ui, &workspace_root, "", &status_map);
+        });
+
+        // Multi-file diff view (66.2): unified diffs for tracked changes.
+        ui.separator();
+        let diff_count = self.git_diffs.len();
+        ui.collapsing(format!("Diffs ({diff_count})"), |ui| {
+            if diff_count == 0 {
+                ui.weak("no tracked changes");
+                return;
+            }
+            for (i, file_diff) in self.git_diffs.iter().enumerate() {
+                let path_display = file_diff.path.display().to_string();
+                ui.push_id((i, "diff"), |ui| {
+                    ui.collapsing(path_display, |ui| {
+                        let diff = file_diff.diff.as_str();
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Copy").clicked() {
+                                ui.ctx().copy_text(diff.to_owned());
+                            }
+                        });
+                        egui::ScrollArea::horizontal().show(ui, |ui| {
+                            ui.monospace(diff);
+                        });
+                    });
+                });
+            }
         });
     }
 

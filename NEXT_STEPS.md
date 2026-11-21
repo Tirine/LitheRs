@@ -1619,9 +1619,9 @@ diffs and file references are plain text with no link between them.
 - [x] 66.1 — Clickable file references
   - [x] 66.1.1 Render file/line references in chat and agent events as links that jump the file editor (or open a peek overlay) to that location.
   - [x] 66.1.2 Handle both workspace-relative and absolute paths.
-- [ ] 66.2 — Multi-file diff view
-  - [ ] 66.2.1 When a turn edits several files, render a unified/side-by-side diff view over all of them instead of raw text blobs.
-  - [ ] 66.2.2 Reuse/derive from the existing git-status plumbing where possible.
+- [x] 66.2 — Multi-file diff view
+  - [x] 66.2.1 When a turn edits several files, render a unified/side-by-side diff view over all of them instead of raw text blobs. Implementation: `git_status::worktree_diffs` collects `git diff HEAD` unified diffs for every tracked modified/staged file; the Workspace panel gains a collapsible "Diffs (N)" section with per-file copy + horizontal-scroll monospace view.
+  - [x] 66.2.2 Reuse/derive from the existing git-status plumbing where possible. `worktree_diffs` reuses `worktree_status` to find changed paths and degrades to empty on non-repo/git absence.
 - [ ] 66.3 — Review-before-apply for edits
   - [ ] 66.3.1 Tool-produced edits are staged as proposals; a Pending Changes panel lists them with Apply/Revert per file.
   - [ ] 66.3.2 Only applied edits reach the disk/write tools.

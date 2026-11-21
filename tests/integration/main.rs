@@ -3754,6 +3754,49 @@ fn worktree_status_reports_staged_modified_and_untracked() {
     assert!(b.untracked, "b.txt untracked");
 }
 
+#[test]
+fn worktree_diffs_reports_modified_files() {
+    use lithe_proxy::proxy::agent::git_status::worktree_diffs;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(tmp.path())
+            .args(args)
+            .output()
+    };
+    if !git(&["init", "-q"]).is_ok_and(|o| o.status.success()) {
+        // git unavailable in this environment: nothing to assert.
+        return;
+    }
+    git(&["config", "user.email", "test@example.com"]).unwrap();
+    git(&["config", "user.name", "Test"]).unwrap();
+    std::fs::write(tmp.path().join("a.txt"), "v1\n").unwrap();
+    assert!(git(&["add", "a.txt"]).unwrap().status.success());
+    assert!(
+        git(&["commit", "-q", "-m", "init"])
+            .unwrap()
+            .status
+            .success()
+    );
+
+    // Modify a tracked file; leave b.txt untracked (no diff against HEAD).
+    std::fs::write(tmp.path().join("a.txt"), "v2\n").unwrap();
+    std::fs::write(tmp.path().join("b.txt"), "brand new\n").unwrap();
+
+    let diffs = worktree_diffs(tmp.path());
+    assert_eq!(diffs.len(), 1, "only the tracked modification is reported");
+    assert_eq!(diffs[0].path, PathBuf::from("a.txt"));
+    assert!(diffs[0].diff.contains("-v1"), "removed line present");
+    assert!(diffs[0].diff.contains("+v2"), "added line present");
+
+    // A non-repository workspace degrades to an empty diff list.
+    let plain = tempfile::TempDir::new().unwrap();
+    std::fs::write(plain.path().join("x.txt"), "hi\n").unwrap();
+    assert!(worktree_diffs(plain.path()).is_empty());
+}
+
 #[tokio::test]
 async fn agent_loop_applies_active_skill_overrides_to_request_body() {
     let (port, bodies) = start_recording_upstream().await;

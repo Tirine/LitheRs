@@ -35,6 +35,15 @@ pub struct GitStatus {
     pub entries: HashMap<PathBuf, FileStatus>,
 }
 
+/// Unified diff text for one workspace path.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FileDiff {
+    /// Path relative to the workspace root.
+    pub path: PathBuf,
+    /// Unified diff text produced by `git diff` for this path.
+    pub diff: String,
+}
+
 /// Distinct git states for the workspace tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusKind {
@@ -74,6 +83,49 @@ pub fn worktree_status(workspace_root: &Path) -> GitStatus {
         is_repo: true,
         entries: parse_porcelain(&text),
     }
+}
+
+/// Collect unified diffs for every tracked file with staged or unstaged
+/// changes. Reuses `worktree_status` to find which paths to diff, then runs
+/// `git diff HEAD -- <path>` per changed file. Degrades to an empty list when
+/// `git` is unavailable, the workspace is not a repository, or there is no
+/// HEAD commit yet; untracked files have no diff against HEAD and are skipped.
+pub fn worktree_diffs(workspace_root: &Path) -> Vec<FileDiff> {
+    let status = worktree_status(workspace_root);
+    if !status.is_repo {
+        return Vec::new();
+    }
+
+    let mut paths: Vec<&PathBuf> = status
+        .entries
+        .iter()
+        .filter(|(_, s)| s.staged || s.modified)
+        .map(|(p, _)| p)
+        .collect();
+    // Deterministic order for reproducible rendering.
+    paths.sort();
+
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        let output = match std::process::Command::new("git")
+            .arg("-C")
+            .arg(workspace_root)
+            .args(["diff", "--no-ext-diff", "--unified=3", "HEAD", "--"])
+            .arg(path)
+            .output()
+        {
+            Ok(output) if output.status.success() => output,
+            _ => continue,
+        };
+        let diff = String::from_utf8_lossy(&output.stdout);
+        if !diff.trim().is_empty() {
+            out.push(FileDiff {
+                path: path.clone(),
+                diff: diff.into_owned(),
+            });
+        }
+    }
+    out
 }
 
 /// Parse `git status --porcelain=v1` text into per-path file status.
