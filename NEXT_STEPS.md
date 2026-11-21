@@ -1670,10 +1670,16 @@ on; the workspace tree is static, and the chat is strictly linear.
 - [x] 69.1 — Active working-set panel
   - [x] 69.1.1 Sidebar shows the "Working Set": files opened/read/recently touched by the current agent run, updated live.
   - [x] 69.1.2 Clicking a file focuses the editor and highlights it in the workspace tree.
-- [ ] 69.2 — Click-to-navigate from chat
-  - [ ] 69.2.1 Paths in tool-call lines and results navigate the editor to the file/line (superset of 62.1 in agent context).
+- [x] 69.2 — Click-to-navigate from chat
+  - [x] 69.2.1 Paths in tool-call lines and results navigate the editor to the file/line (superset of 62.1 in agent context).
 - [ ] 69.3 — Persistent agent scratchpad
   - [ ] 69.3.1 A dedicated side panel for plans/notes outside the linear chat flow; persisted per session and optionally fed to the agent as context.
+
+### Completed — Phase 69.2 (click-to-navigate from chat)
+
+- Tool-call lines (`name(arguments)`) and result snippets in the conversation now render through the existing reference linker (`render_text_with_references`), so file/line paths open the editor — the same mechanism chat content uses (superset of 62.1).
+- Harness test drives the real UI: opens the "Tools (N)" group, clicks the linked path (`src/main.rs`), and asserts the editor opened. Uses `run_steps` after opening (editor scroll area repaints continuously, so `run()` never settles).
+- Verification: fmt, clippy `-D warnings`, `cargo test --all-targets` (330 lib + 32 UI bin + 69 integration), release build — all green.
 
 ### Completed — Phase 69.1 (active working set)
 

@@ -1,5 +1,11 @@
 use {
-    super::{MAX_STORED_TOOL_RESULT_LEN, TOOL_RESULT_SNIPPET_LEN, build_tool_step, truncate_chars},
+    super::{
+        MAX_STORED_TOOL_RESULT_LEN,
+        Message,
+        TOOL_RESULT_SNIPPET_LEN,
+        build_tool_step,
+        truncate_chars,
+    },
     eframe::egui::MissingGlyphPolicy,
     egui_kittest::kittest::Queryable,
     lithe_proxy::proxy::agent::AgentEvent,
@@ -536,5 +542,38 @@ fn harness_workspace_working_set_row_opens_editor_and_expands_tree() {
     assert!(
         state.expanded_dirs.contains("src/sub"),
         "expected src/sub expanded"
+    );
+}
+
+#[test]
+fn harness_conversation_tool_call_path_navigates_editor() {
+    let (_dir, mut app) = test_app();
+    app.show_tool_calls = true;
+    app.messages.push(Message {
+        role:       "assistant".into(),
+        content:    String::new(),
+        reasoning:  None,
+        tool_calls: vec![json!({
+            "function": { "name": "read_file", "arguments": r#"{"path":"src/main.rs"}"# },
+            "result": "file contents"
+        })],
+    });
+    app.visible = app.messages.len();
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("Tools (1)")
+        .expect("tools header")
+        .click_accesskit();
+    harness.run();
+    harness
+        .query_by_label("src/main.rs")
+        .expect("file link")
+        .click_accesskit();
+    harness.run_steps(5);
+    assert_eq!(
+        harness.state().open_file.as_deref(),
+        Some("src/main.rs"),
+        "expected the tool-call path to open the editor"
     );
 }

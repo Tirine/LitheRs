@@ -3035,11 +3035,23 @@ impl LitheApp {
                                         let name = call["function"]["name"].as_str().unwrap_or("?");
                                         let arguments =
                                             call["function"]["arguments"].as_str().unwrap_or("");
-                                        ui.monospace(format!("{name}({arguments})"));
+                                        // Link-aware rendering: file/line paths
+                                        // in the
+                                        // call (and its result) open the editor
+                                        // (69.2).
+                                        self.render_text_with_references(
+                                            ui,
+                                            &format!("{name}({arguments})"),
+                                            &mut open_requested,
+                                        );
                                         if let Some(result) = call["result"].as_str() {
                                             let snippet =
                                                 truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
-                                            ui.weak(format!("→ {snippet}"));
+                                            self.render_text_with_references(
+                                                ui,
+                                                &format!("→ {snippet}"),
+                                                &mut open_requested,
+                                            );
                                         }
                                     }
                                 });
