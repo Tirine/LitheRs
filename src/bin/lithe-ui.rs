@@ -420,7 +420,10 @@ struct LitheApp {
     model:                         String,
     input:                         String,
     loading:                       bool,
-    queue:                         VecDeque<String>,
+    queue: lithe_proxy::utils::deque::HybridDeque<
+        String,
+        { lithe_proxy::utils::budgets::ui::PENDING_QUEUE },
+    >,
     visible:                       usize,
     active_abort:                  Option<tokio::task::AbortHandle>,
     mode:                          Mode,
@@ -506,7 +509,10 @@ struct LitheApp {
     /// Whether search query is a regex.
     search_regex:                  bool,
     /// Indices of messages matching the search query.
-    search_results:                Vec<usize>,
+    search_results: lithe_proxy::utils::vec::HybridVec<
+        usize,
+        { lithe_proxy::utils::budgets::ui::SEARCH_RESULTS },
+    >,
     /// Currently selected match index in `search_results`.
     current_match:                 Option<usize>,
     /// Message index to scroll to (search navigation).
@@ -699,7 +705,7 @@ impl LitheApp {
             model: DEFAULT_MODEL.to_string(),
             input: String::new(),
             loading: false,
-            queue: VecDeque::new(),
+            queue: lithe_proxy::utils::deque::HybridDeque::new(),
             visible,
             active_abort: None,
             mode,
@@ -750,7 +756,7 @@ impl LitheApp {
             automation_editor: None,
             search_query: String::new(),
             search_regex: false,
-            search_results: Vec::new(),
+            search_results: lithe_proxy::utils::vec::HybridVec::new(),
             current_match: None,
             need_scroll_to: None,
             global_search_query: String::new(),
@@ -1735,7 +1741,9 @@ impl LitheApp {
             &contents,
             &self.search_query,
             self.search_regex,
-        );
+        )
+        .into_iter()
+        .collect();
         if self.search_results.is_empty() {
             self.current_match = None;
         } else {

@@ -218,3 +218,23 @@ fn fixed_vec_iter_mut_mutates_all_elements() {
     }
     assert_eq!(fv.as_slice(), &[100, 101, 102, 103]);
 }
+
+#[test]
+fn hybrid_vec_search_results_pattern_matches_std() {
+    // Mirrors the UI's `search_results`: assign through FromIterator, then use
+    // slice ops (len, is_empty, get, contains, indexing) and clear.
+    const N: usize = 4;
+    let matches: Vec<usize> = vec![0, 3, 7, 12, 20, 33];
+    let mut hv: HybridVec<usize, N> = matches.clone().into_iter().collect();
+    assert_eq!(hv.len(), matches.len());
+    assert!(!hv.is_empty());
+    assert_eq!(hv.first(), matches.first());
+    assert_eq!(hv[1], matches[1]);
+    assert!(hv.contains(&7));
+    assert!(!hv.contains(&99));
+    assert_eq!(hv.iter().copied().collect::<Vec<_>>(), matches);
+
+    hv.clear();
+    assert!(hv.is_empty());
+    assert_eq!(hv.len(), 0);
+}

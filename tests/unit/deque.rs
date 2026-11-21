@@ -195,7 +195,7 @@ fn hybrid_deque_randomized_differential_vs_vec_deque() {
     let mut std_vd = VecDeque::new();
 
     for step in 0..2000 {
-        match rng.range(7) {
+        match rng.range(8) {
             0 => {
                 let v = rng.next_u64() as i64;
                 hd.push_back(v);
@@ -224,6 +224,16 @@ fn hybrid_deque_randomized_differential_vs_vec_deque() {
                     *std_vd.get_mut(i).unwrap() = v;
                 }
             },
+            6 => {
+                if !hd.is_empty() {
+                    let i = rng.range(hd.len());
+                    assert_eq!(
+                        hd.remove(i),
+                        std_vd.remove(i),
+                        "remove mismatch at step {step}"
+                    );
+                }
+            },
             _ => {
                 hd.clear();
                 std_vd.clear();
@@ -237,6 +247,80 @@ fn hybrid_deque_randomized_differential_vs_vec_deque() {
         let h_seq: Vec<i64> = hd.iter().copied().collect();
         let s_seq: Vec<i64> = std_vd.iter().copied().collect();
         assert_eq!(h_seq, s_seq, "sequence mismatch at step {step}");
+    }
+}
+
+#[test]
+fn fixed_deque_remove_by_index() {
+    let mut fd: FixedDeque<i32, 5> = FixedDeque::new();
+    for i in 0..4 {
+        fd.push_back(i).unwrap();
+    }
+    // [0, 1, 2, 3]. Remove index 1 (value 1).
+    assert_eq!(fd.remove(1), Some(1));
+    assert_eq!(fd.len(), 3);
+    assert_eq!(fd.iter().copied().collect::<Vec<_>>(), vec![0, 2, 3]);
+
+    // Remove front (index 0).
+    assert_eq!(fd.remove(0), Some(0));
+    assert_eq!(fd.iter().copied().collect::<Vec<_>>(), vec![2, 3]);
+
+    // Remove out of bounds.
+    assert_eq!(fd.remove(5), None);
+}
+
+#[test]
+fn hybrid_deque_remove_by_index_inline_and_spilled() {
+    let mut hd: HybridDeque<i32, 3> = HybridDeque::new();
+    for i in 0..3 {
+        hd.push_back(i);
+    }
+    // Inline removal (index 1 -> value 1)
+    assert_eq!(hd.remove(1), Some(1));
+    assert_eq!(hd.iter().copied().collect::<Vec<_>>(), vec![0, 2]);
+
+    // Spill by pushing more
+    hd.push_back(10);
+    hd.push_back(20);
+    hd.push_back(30); // spilled
+    // Spilled removal (index 1 -> value 2)
+    assert_eq!(hd.remove(1), Some(2));
+    assert_eq!(hd.iter().copied().collect::<Vec<_>>(), vec![0, 10, 20, 30]);
+}
+
+#[test]
+fn hybrid_deque_queue_drain_and_delete_pattern_matches_std() {
+    // Mirrors the UI's queued-send list: push_back prompts, pop_front to send,
+    // delete arbitrary entries by index (with `remove`), and iterate to render.
+    const N: usize = 4;
+    let mut hd: HybridDeque<String, N> = HybridDeque::new();
+    let mut std_vd = VecDeque::new();
+
+    for step in 0..50 {
+        match step % 4 {
+            0 => {
+                let p = format!("prompt_{step}");
+                hd.push_back(p.clone());
+                std_vd.push_back(p);
+            },
+            1 => assert_eq!(hd.pop_front(), std_vd.pop_front()),
+            2 => {
+                if !hd.is_empty() {
+                    let i = step % hd.len();
+                    assert_eq!(
+                        hd.remove(i),
+                        std_vd.remove(i),
+                        "remove mismatch at step {step}"
+                    );
+                }
+            },
+            _ => {
+                let h: Vec<_> = hd.iter().cloned().collect();
+                let s: Vec<_> = std_vd.iter().cloned().collect();
+                assert_eq!(h, s, "sequence mismatch at step {step}");
+            },
+        }
+        assert_eq!(hd.len(), std_vd.len(), "len mismatch at step {step}");
     }
 }
 

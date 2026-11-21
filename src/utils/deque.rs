@@ -150,6 +150,25 @@ impl<T, const N: usize> FixedDeque<T, N> {
         }
     }
 
+    /// Removes and returns the element at the given logical index.
+    pub fn remove(&mut self, index: usize) -> Option<T> {
+        if index >= self.len {
+            return None;
+        }
+        let actual = (self.head + index) % N;
+        let val = unsafe { self.buf[actual].assume_init_read() };
+
+        // Shift remaining elements down.
+        for i in index..self.len - 1 {
+            let src = (self.head + i + 1) % N;
+            let dst = (self.head + i) % N;
+            let next = unsafe { self.buf[src].assume_init_read() };
+            self.buf[dst].write(next);
+        }
+        self.len -= 1;
+        Some(val)
+    }
+
     /// Clears the deque, removing all values.
     pub fn clear(&mut self) { while self.pop_front().is_some() {} }
 
@@ -416,6 +435,14 @@ impl<T, const N: usize> HybridDeque<T, N> {
         match &mut self.state {
             HybridState::Inline(fd) => fd.get_mut(index),
             HybridState::Spill(vd) => vd.get_mut(index),
+        }
+    }
+
+    /// Removes and returns the element at the given logical index.
+    pub fn remove(&mut self, index: usize) -> Option<T> {
+        match &mut self.state {
+            HybridState::Inline(fd) => fd.remove(index),
+            HybridState::Spill(vd) => vd.remove(index),
         }
     }
 

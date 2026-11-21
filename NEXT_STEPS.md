@@ -1941,16 +1941,17 @@ Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
 - [x] U3 — `RingBuffer` (fixed; overwrite vs reject modes). Verified with Miri
       (5 ring-buffer tests passed clean) and full verification gates.
 - [x] U4 — Port hot sites: `SlidingWindow.events` (HybridDeque) and window
-      vectors in `src/limiter.rs` (`HybridVec<SlidingWindow>`). Limiter port
-      verified with Miri (12 limiter tests pass clean) and full gates; added
-      `iter_mut`/reference-`IntoIterator` parity tests for all containers
+      vectors in `src/limiter.rs` (`HybridVec<SlidingWindow>`). Ported UI sites
+      `queue` and `search_results` to `HybridDeque` and `HybridVec` respectively.
+      Limiter port verified with Miri (12 limiter tests pass clean) and full gates;
+      added `iter_mut`/reference-`IntoIterator` parity tests for all containers
       (32 utils tests Miri-clean). Deferred: SSE reassembly tail (unused in
       source; real tail is a runtime-capped 8 MiB capture in `src/proxy/sse.rs`)
-      and UI sites (`queue`/`search_results`/`pending_tool_calls` in
-      `src/bin/lithe-ui.rs`, owned by the other agent; `pending_tool_calls`
-      needs `HybridMap`, U5).
+      and UI sites (`pending_tool_calls` in `src/bin/lithe-ui.rs` ported in U5).
 - [x] U5 — `HybridMap`/`FixedMap` (dual-backed, inline + heap spill) with
       randomized differential tests vs `std::collections::HashMap` (2000 ops)
+      and Miri-clean verification. Ported `lithe-ui.rs` `pending_tool_calls`
+      to `HybridMap` and verified pairing logic with regression test.
       and Miri-clean verification. Ported `lithe-ui.rs` `pending_tool_calls`
       to `HybridMap` and verified pairing logic with regression test.
 - [ ] U6+ — `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList`
