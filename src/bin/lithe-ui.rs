@@ -75,6 +75,13 @@ const SELECTION_CONTEXT_MAX_LEN: usize = 4000;
 /// Max width of the left side panels; keeps the conversation area usable at
 /// narrow window sizes (the panels are resizable up to this bound).
 const SIDE_PANEL_MAX_WIDTH: f32 = 300.0;
+/// Minimum width kept for the central pane when side panels are open, so
+/// conversation/input controls never get crushed below a usable size.
+const MIN_CENTRAL_WIDTH: f32 = 460.0;
+/// Preferred default width of a side panel (clamped by the per-panel budget).
+const DEFAULT_SIDE_PANEL_WIDTH: f32 = 220.0;
+/// Default width of the agent timeline (right) panel.
+const AGENT_TIMELINE_DEFAULT_WIDTH: f32 = 320.0;
 
 /// Background for non-current search matches.
 const SEARCH_MATCH_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(110, 95, 60);
@@ -4034,9 +4041,37 @@ impl LitheApp {
             self.status_footer(ui);
         });
 
+        // Budget the side-panel widths so the central pane keeps a usable
+        // minimum width: left panels share whatever remains after the central
+        // minimum and any right-side panel, capped per panel. Without this,
+        // several open panels can consume the whole window and crush the
+        // conversation/input area into a sliver that clips its controls.
+        let visible_left = [
+            panels::Panel::Sessions,
+            panels::Panel::Workspace,
+            panels::Panel::Skills,
+            panels::Panel::Automations,
+            panels::Panel::Scratchpad,
+        ]
+        .iter()
+        .filter(|p| self.panel_visibility.is_visible(**p))
+        .count();
+        let reserved_right = if self.show_agent_events {
+            AGENT_TIMELINE_DEFAULT_WIDTH
+        } else {
+            0.0
+        };
+        let left_budget = (ui.available_width() - MIN_CENTRAL_WIDTH - reserved_right).max(0.0);
+        let per_panel_max = if visible_left > 0 {
+            (left_budget / visible_left as f32).min(SIDE_PANEL_MAX_WIDTH)
+        } else {
+            SIDE_PANEL_MAX_WIDTH
+        };
+
         if self.panel_visibility.is_visible(panels::Panel::Sessions) {
             egui::Panel::left("sessions_panel")
-                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
+                .max_size(per_panel_max)
                 .show(ui, |ui| {
                     self.sessions_panel(ui);
                 });
@@ -4044,7 +4079,8 @@ impl LitheApp {
 
         if self.panel_visibility.is_visible(panels::Panel::Workspace) {
             egui::Panel::left("workspace_panel")
-                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
+                .max_size(per_panel_max)
                 .show(ui, |ui| {
                     self.workspace_panel(ui);
                 });
@@ -4052,7 +4088,8 @@ impl LitheApp {
 
         if self.panel_visibility.is_visible(panels::Panel::Skills) {
             egui::Panel::left("skills_panel")
-                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
+                .max_size(per_panel_max)
                 .show(ui, |ui| {
                     self.skills_panel(ui);
                 });
@@ -4060,7 +4097,8 @@ impl LitheApp {
 
         if self.panel_visibility.is_visible(panels::Panel::Automations) {
             egui::Panel::left("automations_panel")
-                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
+                .max_size(per_panel_max)
                 .show(ui, |ui| {
                     self.automations_panel(ui);
                 });
@@ -4068,7 +4106,8 @@ impl LitheApp {
 
         if self.panel_visibility.is_visible(panels::Panel::Scratchpad) {
             egui::Panel::left("scratchpad_panel")
-                .max_size(SIDE_PANEL_MAX_WIDTH)
+                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
+                .max_size(per_panel_max)
                 .show(ui, |ui| {
                     self.scratchpad_panel(ui);
                 });
@@ -4076,7 +4115,7 @@ impl LitheApp {
 
         if self.show_agent_events {
             egui::Panel::right("agent_timeline_panel")
-                .default_size(320.0)
+                .default_size(AGENT_TIMELINE_DEFAULT_WIDTH)
                 .show(ui, |ui| {
                     self.agent_events_inspector(ui);
                 });

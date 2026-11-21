@@ -711,6 +711,52 @@ fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
 }
 
 #[test]
+fn smoke_central_area_keeps_minimum_width_with_all_panels_open() {
+    // Regression (2026-11-21 user report): opening several side panels crushed
+    // the central pane into a sliver that clipped conversation/input controls;
+    // the side panels must yield so the central pane keeps a usable width.
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.sessions = true;
+    app.panel_visibility.workspace = true;
+    app.panel_visibility.skills = true;
+    app.panel_visibility.automations = true;
+    app.input = "hello".to_string();
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(900.0, 700.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(8);
+
+    let editor = harness
+        .query_all_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .into_iter()
+        .find(|n| n.value().is_some_and(|v| !v.trim().is_empty()))
+        .expect("chat input TextEdit node");
+    assert!(
+        editor.rect().width() >= 300.0,
+        "central pane should keep a usable width with all panels open, got {:?}",
+        editor.rect()
+    );
+    assert!(
+        editor.rect().right() <= 900.0,
+        "chat input should stay within the window, got {:?}",
+        editor.rect()
+    );
+    let send = harness.query_by_label("Send").expect("Send button");
+    assert!(
+        send.rect().right() <= 900.0 && send.rect().left() >= 0.0,
+        "Send stays reachable with all panels open, got {:?}",
+        send.rect()
+    );
+}
+
+#[test]
 fn smoke_message_input_remains_visible_with_default_panels_at_900px() {
     let (_dir, app) = test_app();
     let mut harness = egui_kittest::Harness::builder()
