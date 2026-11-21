@@ -608,6 +608,31 @@ impl Config {
         }
         Ok(())
     }
+
+    /// Whether any upstream model across all endpoints is a compaction-only
+    /// deployment. The proxy uses these to summarize oversized histories; the
+    /// context-buffering feature silently no-ops without one.
+    pub fn has_compactor(&self) -> bool {
+        self.models.iter().any(|endpoint| {
+            endpoint
+                .upstream_models
+                .iter()
+                .any(|model| model.compaction_only)
+        })
+    }
+
+    /// Emit warnings for settings that are not hard validation errors but
+    /// silently disable features. Call once logging is live (startup and after
+    /// a successful hot-reload).
+    pub fn warn_config_warnings(&self) {
+        if self.context_buffer_size_turns > 0 && !self.has_compactor() {
+            tracing::warn!(
+                turns = self.context_buffer_size_turns,
+                "context_buffer_size_turns is set but no compactor model is configured; context \
+                 buffering stays disabled until a model with compaction_only=true is added"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

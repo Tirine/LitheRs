@@ -27,6 +27,7 @@ pub struct Bootstrapped {
 /// both embed the exact same runtime.
 pub fn build_state(config: &Config) -> anyhow::Result<Bootstrapped> {
     let router = Arc::new(router::Router::from_config(config));
+    config.warn_config_warnings();
 
     // Restore persisted rate-limit windows so a restart does not reset limits.
     let limits_state_path = config.limits_state_path.clone().map(PathBuf::from);

@@ -401,6 +401,34 @@ fn phase62_flags_default_and_parse() {
 }
 
 #[test]
+fn has_compactor_detects_compaction_only_models() {
+    let no_compactor = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert!(!no_compactor.has_compactor());
+
+    let with_compactor = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "u",
+                        "upstream_models": [
+                            { "id": "c", "compaction_only": true },
+                            { "id": "m" },
+                        ],
+                    },
+                ],
+            }"#,
+    );
+    assert!(with_compactor.has_compactor());
+}
+
+#[test]
 fn otel_exporter_endpoint_defaults_and_parses() {
     // Missing field defaults to None (OTel disabled).
     let cfg: Config = parse(

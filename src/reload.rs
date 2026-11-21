@@ -28,6 +28,7 @@ pub fn spawn_config_watcher(
             match Config::load(&path) {
                 Ok(new_config) => {
                     let new_router = Router::from_config(&new_config);
+                    new_config.warn_config_warnings();
                     let old_router = state.router.read().unwrap().clone();
                     let snaps = old_router.limiter_snapshot();
                     new_router.restore_limiter_snapshots(&snaps);
