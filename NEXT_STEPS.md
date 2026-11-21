@@ -1427,7 +1427,7 @@ duplicate `mode_name` computation in the toolbar).
   - [x] 58.3.1 The two ui-state save blocks each recomputed `mode_name`; it is now computed once after the mode ComboBox.
 - [ ] 58.4 — Verification
   - [x] 58.4.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (264 lib + 5 UI bin + 64 integration), release build.
-  - [ ] 58.4.2 Manual smoke: abort an agent run mid-tool and confirm no stale partial tool step appears on the next run; a large `read_file` result shows a truncated snippet.
+  - [x] 58.4.2 Stale-tool suppression after abort is now automated (`smoke_stop_terminates_blocking_tool_and_suppresses_late_step`); large-`read_file` truncation still manual.
 
 ## Phase 59 — Config: strip client `reasoning: "none"` upstream (2026-11-20)
 
@@ -1484,6 +1484,23 @@ the fix there.
   - [x] 61.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
   - [x] 61.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
   - [x] 61.6.3 Prevent late completion events from an aborted run appearing in a subsequent turn; cover the lifecycle with regression tests.
+
+### Completed — 61.6 tool lifecycle + Stop kills blocking commands (2026-11-21)
+
+- 61.6.1 Pending-tool row: `LitheApp::ui_body` renders a "Running tools" group
+  from `pending_tool_calls` while a tool executes; rows clear on Stop. Covered
+  by `smoke_pending_tool_row_visible_while_running`.
+- 61.6.2 Cooperative cancellation: `AgentRunOptions.cancel` threads a
+  `CancellationToken` into the agent loop; `RunCommandTool` kills the child
+  process group when cancelled, and `Stop` cancels the token (plus the abort
+  handle). Covered by `smoke_stop_terminates_blocking_tool_and_suppresses_late_step`
+  and the `cancel_terminates_blocking_command_promptly` unit test.
+- 61.6.3 Late-event suppression: `record_agent_tool_step` drops tool events once
+  `run_stopped` is set, and `stop()` clears pending rows (covered above).
+
+Gate at commit `85dc597`: fmt clean, clippy `-D warnings` clean, `cargo test
+--all-targets` = 401 lib + 56 UI bin + 69 integration.
+
 - [ ] 61.7 — Automated UI test harness (`egui_kittest`)
   - [x] 61.7.1 Add `egui_kittest` 0.37 as a dev-dependency (matches `eframe`/`egui` 0.37); enable `wgpu` + `snapshot` features for headless snapshots (software Vulkan `lvp` is available).
   - [x] 61.7.2 Extract the body of `LitheApp::update` into `fn ui(&mut self, ctx: &egui::Context)` so a `Harness::builder().build_state(...)` can drive the real UI code; `update` becomes a thin wrapper.
@@ -1517,10 +1534,9 @@ Coverage:
 
 - Closed: 56.5.2 (tool steps shown/hidden + paging).
 - Mechanism automated, broader manual smoke still open: 46.5.2 (only `read_file`
-  exercised, not run_command/git/MCP/skills), 58.4.2 (tool-step rendering yes;
-  mid-tool abort no), 61.6.1 (lifecycle events + result update yes; pending-row
-  intermediate state and cancellation no).
-- Still manual: 45.5.2, 59.3.2, 61.6.2, 61.6.3, 61.7.5, 61.8.1.
+  exercised, not run_command/git/MCP/skills), 58.4.2 (large-`read_file` result
+  truncation still visual).
+- Still manual: 45.5.2, 59.3.2, 61.7.5, 61.8.1.
 
 ### Resolved — file-open overlay (egui widget-ID clash), 2026-11-21
 
