@@ -1940,8 +1940,19 @@ Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
       and full verification gates.
 - [x] U3 — `RingBuffer` (fixed; overwrite vs reject modes). Verified with Miri
       (5 ring-buffer tests passed clean) and full verification gates.
-- [ ] U4 — Port hot sites: `SlidingWindow.events` (HybridDeque), window vectors,
-      SSE reassembly tail, UI `queue`/`search_results`/`pending_tool_calls`;
-      each port carries a regression test.
+- [x] U4 — Port hot sites: `SlidingWindow.events` (HybridDeque) and window
+      vectors in `src/limiter.rs` (`HybridVec<SlidingWindow>`). Limiter port
+      verified with Miri (12 limiter tests pass clean) and full gates; added
+      `iter_mut`/reference-`IntoIterator` parity tests for all containers
+      (32 utils tests Miri-clean). Deferred: SSE reassembly tail (unused in
+      source; real tail is a runtime-capped 8 MiB capture in `src/proxy/sse.rs`)
+      and UI sites (`queue`/`search_results`/`pending_tool_calls` in
+      `src/bin/lithe-ui.rs`, owned by the other agent; `pending_tool_calls`
+      needs `HybridMap`, U5+).
 - [ ] U5+ — `HybridMap`, `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList`
       only when profiling justifies.
+
+Miri note: the crate uses `SystemTime::now()` (`src/limiter.rs`), so Miri goes
+run with `MIRIFLAGS=-Zmiri-disable-isolation`. The full-suite Miri run fails on
+`proxy::agent::native_tools` (spawns a real OS process; unsupported, unrelated to
+U-series). Scope Miri to `--lib utils limiter`.
