@@ -355,6 +355,15 @@ impl eframe::App for LitheApp {
 
 #[cfg(test)]
 mod tests {
-    include!("../../../tests/unit/ui.rs");
-    include!("../../../tests/unit/ui_smoke.rs");
+    include!("../../../tests/unit/ui/harness.rs");
+    include!("../../../tests/unit/ui/util.rs");
+    include!("../../../tests/unit/ui/conversation.rs");
+    include!("../../../tests/unit/ui/agent.rs");
+    include!("../../../tests/unit/ui/panels.rs");
+    include!("../../../tests/unit/ui_smoke/harness.rs");
+    include!("../../../tests/unit/ui_smoke/agent.rs");
+    include!("../../../tests/unit/ui_smoke/conversation.rs");
+    include!("../../../tests/unit/ui_smoke/editor.rs");
+    include!("../../../tests/unit/ui_smoke/input.rs");
+    include!("../../../tests/unit/ui_smoke/panels.rs");
 }

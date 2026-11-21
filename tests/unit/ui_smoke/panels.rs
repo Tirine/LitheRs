@@ -1,0 +1,162 @@
+#[test]
+fn smoke_no_widget_id_clash_in_workspace_tree() {
+    // Regression guard for the user-reported file-open red overlay (NEXT_STEPS
+    // "Resolved — file-open overlay", 2026-11-21): rendering the full UI
+    // (workspace tree, message list with tool steps, open file editor) must
+    // not produce egui's painted widget-ID clash warnings. Before the fix the
+    // message list and file editor each made a vertical `ScrollArea` on the
+    // same `Ui` with the default `"scroll_area"` salt, so they shared an `Id`
+    // and this test failed with 4 warnings.
+    let (_dir, mut app) = test_app_with_config(
+        r#"{
+            "listen_addr": "127.0.0.1:0",
+            "models": [
+                { "id": "ep", "base_url": "http://127.0.0.1:9/v1",
+                  "upstream_models": [ { "id": "m" } ] }
+            ]
+        }"#,
+    );
+    for i in 0..3 {
+        app.messages.push(super::Message {
+            role:       "assistant".to_string(),
+            content:    format!("answer {i}"),
+            reasoning:  None,
+            tool_calls: vec![json!({
+                "id": format!("call_{i}"),
+                "function": { "name": "read_file", "arguments": "{}" },
+                "result": format!("fn main() {{}}\n// line {i}\n")
+            })],
+        });
+    }
+    app.open_file_by_path("Cargo.toml");
+    let mut harness = create_harness(app);
+    harness.run_steps(8);
+    let clashes = count_id_clash_warnings(&harness);
+    if clashes > 0 {
+        for s in harness.output().shapes.iter() {
+            if let eframe::egui::epaint::Shape::Text(t) = &s.shape {
+                let text = t.galley.text();
+                if text.contains("use of widget ID") {
+                    eprintln!("CLASH-GALLEY: {text:?}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        clashes, 0,
+        "expected no widget-ID clash warnings, found {clashes}"
+    );
+}
+
+#[test]
+fn smoke_toolbar_stop_reachable_at_narrow_width() {
+    // Regression (Phase 54 / manual-smoke follow-up): the top toolbar must wrap
+    // onto multiple rows when the window is narrow so every control (including
+    // Stop) stays inside the window instead of overflowing off the right edge.
+    let (_rt, addr) = start_mock();
+    let (_dir, mut app) = test_app_with_config(&format!(
+        r#"{{
+            "listen_addr": "127.0.0.1:0",
+            "models": [
+                {{ "id": "ep", "base_url": "http://{addr}/v1",
+                   "upstream_models": [ {{ "id": "m", "tool_calling": true }} ] }}
+            ]
+        }}"#
+    ));
+    app.mode = Mode::Agent;
+    app.model = "m".to_string();
+    app.input = "USE_RUN_COMMAND".to_string();
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(700.0, 640.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run();
+
+    harness
+        .query_by_label("Send")
+        .expect("Send button")
+        .click_accesskit();
+
+    // Wait until a blocking tool is visibly running so Stop is present.
+    pump_until(&mut harness, |st| !st.pending_tool_calls.is_empty());
+
+    let stop = harness.query_by_label("Stop").expect("Stop button").rect();
+    assert!(
+        stop.left() >= 0.0 && stop.right() <= 700.0,
+        "Stop should fit within the 700px window, got {stop:?}"
+    );
+}
+
+#[test]
+fn smoke_central_area_keeps_minimum_width_with_all_panels_open() {
+    // Regression (2026-11-21 user report): opening several side panels crushed
+    // the central pane into a sliver that clipped conversation/input controls;
+    // the side panels must yield so the central pane keeps a usable width.
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.sessions = true;
+    app.panel_visibility.workspace = true;
+    app.panel_visibility.skills = true;
+    app.panel_visibility.automations = true;
+    app.input = "hello".to_string();
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(900.0, 700.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(8);
+
+    let editor = harness
+        .query_all_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .into_iter()
+        .find(|n| n.value().is_some_and(|v| !v.trim().is_empty()))
+        .expect("chat input TextEdit node");
+    assert!(
+        editor.rect().width() >= 300.0,
+        "central pane should keep a usable width with all panels open, got {:?}",
+        editor.rect()
+    );
+    assert!(
+        editor.rect().right() <= 900.0,
+        "chat input should stay within the window, got {:?}",
+        editor.rect()
+    );
+    let send = harness.query_by_label("Send").expect("Send button");
+    assert!(
+        send.rect().right() <= 900.0 && send.rect().left() >= 0.0,
+        "Send stays reachable with all panels open, got {:?}",
+        send.rect()
+    );
+}
+
+#[test]
+fn smoke_message_input_remains_visible_with_default_panels_at_900px() {
+    let (_dir, app) = test_app();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(900.0, 700.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(8);
+
+    let send = harness.query_by_label("Send").expect("Send button");
+    assert!(
+        send.rect().right() <= 900.0,
+        "Send button should fit in the 900px window with default panels, got {:?}",
+        send.rect()
+    );
+}

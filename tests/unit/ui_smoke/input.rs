@@ -1,0 +1,125 @@
+#[test]
+fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
+    // Regression (2026-11-21 user report): typing past ~2-3 lines in the chat
+    // input was invisible — the fixed-height multiline TextEdit clips overflow
+    // without scrolling. The editor must auto-grow with the draft (up to a row
+    // cap) inside a stick-to-bottom scroll area, so content stays within the
+    // window and Send remains reachable.
+    let (_dir, mut app) = test_app();
+    app.input = (0..30)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(900.0, 700.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(8);
+
+    let editor = harness
+        .query_all_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .into_iter()
+        .find(|n| n.value().is_some_and(|v| !v.trim().is_empty()))
+        .expect("chat input TextEdit node");
+    // With 30 hard lines the editor must grow well past the old fixed 3-row
+    // box (pre-fix height was ~70px).
+    assert!(
+        editor.rect().height() >= 150.0,
+        "chat input should auto-grow with the draft, got height {:?}",
+        editor.rect().height()
+    );
+    assert!(
+        editor.rect().right() <= 900.0,
+        "chat input should stay within the window width, got {:?}",
+        editor.rect()
+    );
+    let send = harness.query_by_label("Send").expect("Send button");
+    assert!(
+        send.rect().top() >= 0.0 && send.rect().bottom() <= 700.0,
+        "Send stays reachable with a long draft, got {:?}",
+        send.rect()
+    );
+}
+
+#[test]
+fn smoke_selection_button_appends_selected_text_to_input() {
+    // User report (2026-11-21): in agent mode with a file open, the
+    // "+ Selection" button becomes clickable but appends nothing to the
+    // draft input. The button's enabled state depends on `editor_selection`
+    // being populated, so seed that exactly as `file_editor` does and verify
+    // the click path appends the snippet.
+    let (_dir, mut app) = test_app();
+    app.mode = Mode::Agent;
+    app.open_file_by_path("Cargo.toml");
+    app.editor_selection = Some("fn main() {}".to_string());
+
+    let mut harness = create_harness(app);
+    harness.run();
+
+    let btn = harness
+        .query_by_label("+ Selection")
+        .expect("+ Selection button should be present in agent mode with a file open");
+    btn.click_accesskit();
+    harness.run();
+
+    let app = harness.into_state();
+    assert!(
+        app.input.contains("fn main() {}"),
+        "expected the editor selection to be appended to the draft input, got {:?}",
+        app.input
+    );
+}
+
+#[test]
+fn smoke_selection_button_appends_real_editor_selection() {
+    // Faithful reproduction of the user report (2026-11-21): open a file in
+    // agent mode, select text in the editor (focus + Ctrl+A), then click the
+    // "+ Selection" button. The selection must be captured and appended to
+    // the draft input.
+    use egui_kittest::kittest::Queryable;
+
+    let (_dir, mut app) = test_app();
+    app.mode = Mode::Agent;
+    app.open_file_by_path("Cargo.toml");
+    let mut harness = create_harness(app);
+    harness.run();
+
+    // Focus the editor and select its whole content.
+    let editor = harness
+        .query_all_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .into_iter()
+        .find(|n| n.value().is_some_and(|v| !v.trim().is_empty()))
+        .expect("file editor TextEdit node");
+    editor.focus();
+    harness.key_combination_modifiers(eframe::egui::Modifiers::COMMAND, &[eframe::egui::Key::A]);
+    harness.run();
+
+    // The live selection must have been captured by `file_editor`.
+    let captured = harness.state().editor_selection.clone();
+    assert!(
+        captured.as_ref().is_some_and(|s| !s.trim().is_empty()),
+        "expected the editor selection to be captured, got {captured:?}"
+    );
+
+    // Click the "+ Selection" button with a real pointer click (press +
+    // release), which exercises egui's pointer/focus pipeline the same way a
+    // user's click does.
+    harness
+        .query_by_label("+ Selection")
+        .expect("+ Selection button")
+        .click();
+    harness.run();
+
+    let app = harness.into_state();
+    assert!(
+        app.input.contains("[selection]"),
+        "expected the selection snippet to be appended to the draft input, got {:?}",
+        app.input
+    );
+}

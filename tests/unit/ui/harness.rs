@@ -1,0 +1,80 @@
+// Unit and harness tests for the lithe-ui binary, split by source module.
+// All files are include!d into `mod tests` in src/bin/lithe-ui/main.rs, so
+// `super::` refers to the binary's crate root and helpers are module-scoped.
+
+use {
+    super::{
+        MAX_STORED_TOOL_RESULT_LEN,
+        Message,
+        TOOL_RESULT_SNIPPET_LEN,
+        build_tool_step,
+        truncate_chars,
+    },
+    eframe::egui::MissingGlyphPolicy,
+    egui_kittest::kittest::Queryable,
+    lithe_proxy::proxy::agent::AgentEvent,
+    serde_json::json,
+};
+
+/// Build a `LitheApp` against a minimal proxy config on an ephemeral port,
+/// with history/session storage isolated in a temp dir (61.7.3).
+fn test_app() -> (tempfile::TempDir, super::LitheApp) {
+    test_app_with_config(
+        r#"{
+        "listen_addr": "127.0.0.1:0",
+        "models": [
+            { "id": "ep", "base_url": "http://localhost/v1",
+              "upstream_models": [ { "id": "m" } ] }
+        ]
+    }"#,
+    )
+}
+
+/// Same as [`test_app`] but with the given raw config text, so tests can vary
+/// the model pool (e.g. enable reasoning effort).
+fn test_app_with_config(config_json: &str) -> (tempfile::TempDir, super::LitheApp) {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_path = dir.path().join("config.json");
+    std::fs::write(&cfg_path, config_json).unwrap();
+    let config = lithe_proxy::config::Config::load(&cfg_path).unwrap();
+    let boot = lithe_proxy::bootstrap::build_state(&config).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let app = super::LitheApp::new(
+        boot,
+        runtime,
+        10,
+        30,
+        30,
+        10,
+        dir.path()
+            .join("history.json")
+            .to_string_lossy()
+            .into_owned(),
+        dir.path().join("sessions").to_string_lossy().into_owned(),
+        cfg_path,
+    );
+    (dir, app)
+}
+
+/// Build a harness around the real `ui_body`, installing the same fallback
+/// fonts the production app installs at startup (61.7.4).
+fn create_harness(app: super::LitheApp) -> egui_kittest::Harness<'static, super::LitheApp> {
+    egui_kittest::Harness::builder()
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app)
+}
+
+/// 61.7.4: drive the real `ui_body` under an `egui_kittest` harness for a
+/// few frames; the test fails if the UI panics or a build error occurs.
+#[test]
+fn harness_drives_real_ui_idle_render() {
+    let (_dir, app) = test_app();
+    let mut harness = create_harness(app);
+    harness.run_steps(5);
+    // The harness ran the real UI code for 5 frames without panicking.
+}

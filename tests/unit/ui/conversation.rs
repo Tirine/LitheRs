@@ -1,0 +1,147 @@
+#[test]
+fn conversation_messages_includes_extra_fields() {
+    let (_dir, mut app) = test_app();
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "hi".to_string(),
+        reasoning:  Some("think".to_string()),
+        tool_calls: vec![json!({"id": "x", "function": {"name": "f", "arguments": "{}"}})],
+    });
+    let vals = app.conversation_messages();
+    assert_eq!(vals.len(), 1);
+    assert_eq!(vals[0]["role"], "assistant");
+    assert_eq!(vals[0]["content"], "hi");
+    assert_eq!(vals[0]["reasoning"], "think");
+    assert_eq!(vals[0]["tool_calls"][0]["id"], "x");
+}
+
+#[test]
+fn conversation_tokens_matches_direct_estimate() {
+    let (_dir, mut app) = test_app();
+    app.messages.push(super::Message {
+        role:       "user".to_string(),
+        content:    "word ".repeat(200),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    app.mark_messages_changed();
+    let cached = app.conversation_tokens();
+    let msgs = app.conversation_messages();
+    assert_eq!(cached, lithe_proxy::proxy::estimate_messages_tokens(&msgs));
+}
+
+#[test]
+fn conversation_tokens_cache_tracks_message_version() {
+    let (_dir, mut app) = test_app();
+    assert_eq!(app.conversation_tokens(), 0);
+    assert_eq!(app.cached_token_estimate_version, app.messages_version);
+
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "hello".to_string(),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    app.mark_messages_changed();
+    assert!(app.conversation_tokens() > 0);
+    assert_eq!(app.cached_token_estimate_version, app.messages_version);
+
+    // A second read with no change reuses the cached value.
+    let v = app.conversation_tokens();
+    assert_eq!(v, app.conversation_tokens());
+}
+
+#[test]
+fn switch_session_loads_target_scratchpad() {
+    let (_dir, mut app) = test_app();
+    let first = app.current_session_id.clone().unwrap();
+    app.scratchpad = "first notes".to_string();
+    app.scratchpad_dirty = true;
+    let second = app.store.create("second");
+    app.store.save_scratchpad(&second, "second notes");
+    app.switch_session(&second);
+    assert_eq!(app.scratchpad, "second notes");
+    assert!(!app.scratchpad_dirty);
+    // Switching back restores the first session's notes.
+    app.switch_session(&first);
+    assert_eq!(app.scratchpad, "first notes");
+}
+
+#[test]
+fn pending_turn_token_estimate_includes_input_and_scratchpad() {
+    let (_dir, mut app) = test_app();
+    app.input = "word ".repeat(40);
+    let mut msgs = app.conversation_messages();
+    msgs.push(json!({"role": "user", "content": app.input.clone()}));
+    assert_eq!(
+        app.pending_turn_token_estimate(),
+        lithe_proxy::proxy::estimate_messages_tokens(&msgs)
+    );
+
+    app.include_scratchpad_in_context = true;
+    app.scratchpad = "notes".to_string();
+    let mut msgs = app.conversation_messages();
+    msgs.push(json!({"role": "user", "content": app.input.clone()}));
+    msgs.insert(0, json!({"role": "system", "content": "notes"}));
+    assert_eq!(
+        app.pending_turn_token_estimate(),
+        lithe_proxy::proxy::estimate_messages_tokens(&msgs)
+    );
+}
+
+#[test]
+fn harness_renders_error_tool_step_with_retry_button() {
+    let (_dir, mut app) = test_app();
+    app.show_tool_calls = true;
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    String::new(),
+        reasoning:  None,
+        tool_calls: vec![json!({
+            "id": "call_a",
+            "function": { "name": "read_file", "arguments": r#"{"path":"a.rs"}"# },
+            "result": "Error executing tool 'read_file': nope"
+        })],
+    });
+    app.visible = app.messages.len();
+    let mut harness = create_harness(app);
+    harness.run();
+    // The error step's Retry button renders without panicking.
+    assert!(
+        harness.query_all_by_label("Retry").next().is_some(),
+        "expected a Retry button on the failed tool step"
+    );
+}
+
+#[test]
+fn harness_conversation_tool_call_path_navigates_editor() {
+    let (_dir, mut app) = test_app();
+    app.show_tool_calls = true;
+    app.messages.push(Message {
+        role:       "assistant".into(),
+        content:    String::new(),
+        reasoning:  None,
+        tool_calls: vec![json!({
+            "function": { "name": "read_file", "arguments": r#"{"path":"src/main.rs"}"# },
+            "result": "file contents"
+        })],
+    });
+    app.visible = app.messages.len();
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("Tools (1)")
+        .expect("tools header")
+        .click_accesskit();
+    harness.run();
+    harness
+        .query_by_label("src/main.rs")
+        .expect("file link")
+        .click_accesskit();
+    harness.run_steps(5);
+    assert_eq!(
+        harness.state().open_file.as_deref(),
+        Some("src/main.rs"),
+        "expected the tool-call path to open the editor"
+    );
+}
