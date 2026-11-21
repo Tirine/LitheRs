@@ -522,6 +522,32 @@ pub async fn chat_completions(
     chat_completions_inner(&state.0, body).await
 }
 
+/// Decide whether a tool-carrying request must be steered toward deployments
+/// that can repair its echoed function calls. A request is steered when it
+/// carries tool calls missing a usable stored thought signature and no
+/// deployment in the routed pool supplies a fallback signature. The
+/// `enable_tool_steering` config switch gates this entirely: when disabled,
+/// no steering happens regardless of the request.
+fn should_steer_only_capable(
+    tool_steering: bool,
+    body: &Value,
+    signatures: &HashMap<String, String>,
+    has_fallback_signature: bool,
+) -> bool {
+    if !tool_steering {
+        return false;
+    }
+    let has_tools = has_tool_calls(body);
+    let missing = missing_echo_signatures(body, signatures);
+    tracing::debug!(
+        has_tool_calls = has_tools,
+        missing_echo_signatures = missing,
+        has_fallback_signature,
+        "tool-capability steering"
+    );
+    has_tools && missing && !has_fallback_signature
+}
+
 async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response {
     let request_id = new_request_id();
     let span = tracing::info_span!("request", request_id = %request_id);
@@ -619,21 +645,12 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
         // repair them: an echoed function call with no stored/inline
         // thought signature AND no fallback signature configured for
         // the deployment.
-        let has_tools = has_tool_calls(&body);
-        let only_capable = if tool_steering {
-            let signatures = state.signatures.lock().unwrap();
-            let missing = missing_echo_signatures(&body, &signatures);
-            let has_fallback = state.router().has_fallback_signature(routed_model);
-            tracing::debug!(
-                has_tool_calls = has_tools,
-                missing_echo_signatures = missing,
-                has_fallback_signature = has_fallback,
-                "tool-capability steering"
-            );
-            has_tools && missing && !has_fallback
-        } else {
-            false
-        };
+        let only_capable = should_steer_only_capable(
+            tool_steering,
+            &body,
+            &state.signatures.lock().unwrap(),
+            state.router().has_fallback_signature(routed_model),
+        );
 
         // For mix mode, when the request exceeds every response deployment's
         // context window, compact the history with a compaction-only model and

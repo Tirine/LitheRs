@@ -5,6 +5,20 @@
 
 use crate::config::Config;
 
+/// Max characters of the compaction instruction shown in the config snapshot;
+/// the full value stays in `config.json`.
+const MAX_COMPACTION_PROMPT_PREVIEW: usize = 80;
+
+fn truncate_prompt_preview(prompt: &str) -> String {
+    if prompt.chars().count() > MAX_COMPACTION_PROMPT_PREVIEW {
+        let mut preview: String = prompt.chars().take(MAX_COMPACTION_PROMPT_PREVIEW).collect();
+        preview.push('…');
+        preview
+    } else {
+        prompt.to_string()
+    }
+}
+
 /// Format the top-level operational fields plus one line per model into a
 /// deterministic, human-readable summary.
 pub fn config_snapshot_lines(config: &Config) -> Vec<String> {
@@ -51,10 +65,8 @@ pub fn config_snapshot_lines(config: &Config) -> Vec<String> {
         "strict_request_validation: {}",
         config.strict_request_validation
     ));
-    lines.push(format!(
-        "compaction_summarize_instruction: {}",
-        config.compaction_summarize_instruction
-    ));
+    let preview = truncate_prompt_preview(&config.compaction_summarize_instruction);
+    lines.push(format!("compaction_summarize_instruction: {preview}"));
     lines.push(format!(
         "tool_elision_placeholder: {}",
         config.tool_elision_placeholder
@@ -155,6 +167,46 @@ mod tests {
         let joined = lines.join("\n");
         assert!(!joined.contains("hunter2"));
         assert!(!joined.contains("sk-secret"));
+    }
+
+    #[test]
+    fn long_compaction_prompt_is_truncated_in_snapshot() {
+        let dir = std::env::temp_dir().join("lithe-config-view-6.json");
+        let long = "x".repeat(200);
+        let json = format!(
+            r#"{{"compaction_summarize_instruction":"{long}",
+            "models":[{{"id":"ep1","base_url":"http://localhost",
+            "upstream_models":[{{"id":"m1"}}]}}]}}"#
+        );
+        let config = load(&dir, &json);
+        let lines = config_snapshot_lines(&config);
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with("compaction_summarize_instruction:"))
+            .expect("compaction line present");
+        assert!(line.ends_with('…'), "got {line}");
+        assert!(
+            line.chars().count()
+                <= "compaction_summarize_instruction: ".chars().count()
+                    + super::MAX_COMPACTION_PROMPT_PREVIEW
+                    + 1,
+            "line too long: {line}"
+        );
+    }
+
+    #[test]
+    fn short_compaction_prompt_is_not_truncated() {
+        let dir = std::env::temp_dir().join("lithe-config-view-7.json");
+        let json = r#"{"compaction_summarize_instruction":"summarize concisely",
+            "models":[{"id":"ep1","base_url":"http://localhost",
+            "upstream_models":[{"id":"m1"}]}]}"#;
+        let config = load(&dir, json);
+        let lines = config_snapshot_lines(&config);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "compaction_summarize_instruction: summarize concisely")
+        );
     }
 
     #[test]

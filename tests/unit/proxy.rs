@@ -948,3 +948,88 @@ fn remove_none_reasoning_strips_only_when_enabled_and_string_none() {
     let mut body = json!({ "model": "m" });
     assert!(!maybe_remove_none_reasoning(&mut body, true));
 }
+
+#[test]
+fn steering_disabled_never_steers_even_when_unrepairable() {
+    // `enable_tool_steering: false` (effect test): an unrepairable tool echo
+    // with no fallback must NOT be steered, so `only_capable` stays false.
+    let body = json!({
+        "messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "bash", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+        ]
+    });
+    assert!(!should_steer_only_capable(
+        false,
+        &body,
+        &HashMap::new(),
+        false
+    ));
+}
+
+#[test]
+fn steering_enabled_steers_unrepairable_without_fallback() {
+    let body = json!({
+        "messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "bash", "arguments": "{}"}}
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+        ]
+    });
+    assert!(should_steer_only_capable(
+        true,
+        &body,
+        &HashMap::new(),
+        false
+    ));
+}
+
+#[test]
+fn steering_enabled_does_not_steer_when_fallback_exists() {
+    let body = json!({
+        "messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "bash", "arguments": "{}"}}
+            ]}
+        ]
+    });
+    assert!(!should_steer_only_capable(
+        true,
+        &body,
+        &HashMap::new(),
+        true
+    ));
+}
+
+#[test]
+fn steering_enabled_does_not_steer_when_signature_stored() {
+    let sigs = HashMap::from([("call_1".to_string(), "ts-1".to_string())]);
+    let body = json!({
+        "messages": [
+            {"role": "assistant", "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "bash", "arguments": "{}"}}
+            ]}
+        ]
+    });
+    assert!(!should_steer_only_capable(true, &body, &sigs, false));
+}
+
+#[test]
+fn steering_enabled_does_not_steer_without_tool_calls() {
+    let body = json!({
+        "messages": [{"role": "user", "content": "hi"}]
+    });
+    assert!(!should_steer_only_capable(
+        true,
+        &body,
+        &HashMap::new(),
+        false
+    ));
+}

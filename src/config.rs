@@ -161,19 +161,37 @@ pub struct Config {
     /// reasoning effort that upstreams may reject with a 400. Default false.
     #[serde(default = "default_remove_none_reasoning")]
     pub remove_none_reasoning:            bool,
+    /// Instruction prompt used when compacting oversized conversations.
+    /// Defaults to [`SUMMARIZE_INSTRUCTION`].
     #[serde(default = "default_compaction_summarize_instruction")]
     pub compaction_summarize_instruction: String,
+    /// Placeholder text that replaces an elided tool result in a summarization
+    /// chunk. Defaults to [`TOOL_ELISION_PLACEHOLDER`].
     #[serde(default = "default_tool_elision_placeholder")]
     pub tool_elision_placeholder:         String,
-    #[serde(default = "default_true")]
+    /// When true (default), rewrite a streaming `finish_reason: "stop"` into
+    /// `"tool_calls"` when the stream carried tool calls, so clients wait for
+    /// the tool-call payload instead of treating the turn as finished.
+    #[serde(default = "default_enabled")]
     pub normalize_finish_reason:          bool,
-    #[serde(default = "default_true")]
+    /// When true (default), an upstream content-filter refusal returns 400 to
+    /// the client immediately instead of entering the retry/cooldown path.
+    #[serde(default = "default_enabled")]
     pub treat_content_filter_as_terminal: bool,
-    #[serde(default = "default_true")]
+    /// When true (default), steer tool-carrying requests away from deployments
+    /// that cannot repair echoed function calls (missing thought signature, no
+    /// fallback) and re-inject stored thought signatures on relayed calls.
+    #[serde(default = "default_enabled")]
     pub enable_tool_steering:             bool,
-    #[serde(default = "default_true")]
+    /// When true (default), prepend active-skill instructions as a `[Skills]`
+    /// system message at the start of each agent run.
+    #[serde(default = "default_enabled")]
     pub inject_active_skill_instructions: bool,
-    #[serde(default = "default_true")]
+    /// When true (default), strictly validate optional request fields
+    /// (`stream`, `tools`, `temperature`, …) and reject malformed ones with
+    /// 400. When false, only required fields (`model`, `messages`, roles) are
+    /// enforced; unknown/invalid optional fields are ignored.
+    #[serde(default = "default_enabled")]
     pub strict_request_validation:        bool,
     /// Endpoint list. Each endpoint serves one or more upstream models.
     pub models:                           Vec<ModelConfig>,
@@ -319,7 +337,7 @@ pub const SUMMARIZE_INSTRUCTION: &str = "Summarize the conversation above concis
 /// chunk.
 pub const TOOL_ELISION_PLACEHOLDER: &str = "[tool result omitted]";
 
-fn default_true() -> bool { true }
+fn default_enabled() -> bool { true }
 
 fn default_compaction_summarize_instruction() -> String { SUMMARIZE_INSTRUCTION.to_string() }
 fn default_tool_elision_placeholder() -> String { TOOL_ELISION_PLACEHOLDER.to_string() }

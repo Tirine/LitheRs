@@ -55,6 +55,25 @@ pub struct AgentLoop {
     events:         Option<UnboundedSender<AgentEvent>>,
 }
 
+/// Whether active-skill instructions should be prepended as a `[Skills]`
+/// system message at the start of an agent run: enabled by config, non-empty
+/// instructions for the active skills, and the conversation does not already
+/// carry a `[Skills]` system message.
+fn should_prepend_skill_instructions(
+    inject_skills: bool,
+    skill_instructions: &str,
+    messages: &[Value],
+) -> bool {
+    inject_skills
+        && !skill_instructions.is_empty()
+        && !messages.first().is_some_and(|m| {
+            m.get("role").and_then(|r| r.as_str()) == Some("system")
+                && m.get("content")
+                    .and_then(|c| c.as_str())
+                    .is_some_and(|c| c.contains("[Skills]"))
+        })
+}
+
 impl AgentLoop {
     pub fn new(
         state: Arc<AppState>,
@@ -119,15 +138,7 @@ impl AgentLoop {
 
         // Prepend active-skill instructions as a system message once per run.
         let skill_instructions = self.agent_state.active_instructions();
-        if inject_skills
-            && !skill_instructions.is_empty()
-            && !messages.first().is_some_and(|m| {
-                m.get("role").and_then(|r| r.as_str()) == Some("system")
-                    && m.get("content")
-                        .and_then(|c| c.as_str())
-                        .is_some_and(|c| c.contains("[Skills]"))
-            })
-        {
+        if should_prepend_skill_instructions(inject_skills, &skill_instructions, messages) {
             messages.insert(
                 0,
                 json!({"role": "system", "content": format!("[Skills] {}", skill_instructions)}),
@@ -249,5 +260,48 @@ impl AgentLoop {
         Err(AgentRunError::CapReached {
             iterations: self.max_iterations,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {super::should_prepend_skill_instructions, serde_json::json};
+
+    #[test]
+    fn skill_instructions_skipped_when_disabled() {
+        // `inject_active_skill_instructions: false` -> never prepended, even
+        // when instructions exist and no `[Skills]` message is present.
+        let messages = vec![json!({"role": "user", "content": "hi"})];
+        assert!(!should_prepend_skill_instructions(
+            false,
+            "[Skills] Read-only.",
+            &messages
+        ));
+    }
+
+    #[test]
+    fn skill_instructions_injected_when_enabled_and_absent() {
+        let messages = vec![json!({"role": "user", "content": "hi"})];
+        assert!(should_prepend_skill_instructions(
+            true,
+            "[Skills] Read-only.",
+            &messages
+        ));
+    }
+
+    #[test]
+    fn skill_instructions_not_duplicated_when_already_present() {
+        let messages = vec![json!({"role": "system", "content": "[Skills] Read-only."})];
+        assert!(!should_prepend_skill_instructions(
+            true,
+            "[Skills] Read-only.",
+            &messages
+        ));
+    }
+
+    #[test]
+    fn skill_instructions_skipped_when_no_instructions() {
+        let messages = vec![json!({"role": "user", "content": "hi"})];
+        assert!(!should_prepend_skill_instructions(true, "", &messages));
     }
 }

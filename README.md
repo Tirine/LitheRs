@@ -322,7 +322,8 @@ Top-level settings:
 - `enable_tool_steering` (default true): master switch for tool steering,
   relay-failed exclusion, and thought-signature re-injection.
 - `strict_request_validation` (default true): when true, unknown/invalid
-  optional request fields return 400; when false they are ignored.
+  optional request fields return 400; when false they are ignored (required
+  fields — `model`, `messages`, roles — are always validated).
 - `compaction_summarize_instruction`: custom instruction prompt used by
   compactors when summarizing oversized histories.
 - `tool_elision_placeholder`: placeholder text replacing elided tool results

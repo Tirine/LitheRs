@@ -1523,6 +1523,14 @@ Audited (2026-11-21): already configurable are `remove_none_reasoning`, `fallbac
 - [x] 62.7 — Verification
   - [x] 62.7.1 Unit tests for each new flag's default and effect; integration test
         for at least one opt-out case.
+    - Defaults + explicit overrides: `tests/unit/config.rs` `phase62_flags_default_and_parse`.
+    - Effect tests: `should_steer_only_capable` (covers `enable_tool_steering` off)
+      in `tests/unit/proxy.rs`; `should_prepend_skill_instructions` (covers
+      `inject_active_skill_instructions` off) in `agent_loop.rs`;
+      `normalize_finish_reason` off in `sse.rs`; strict off in `validate.rs`.
+    - Integration opt-outs: `non_strict_validation_forwards_request_with_invalid_optional_field`
+      (strict off) and `content_filter_opt_out_retries_and_recovers`
+      (`treat_content_filter_as_terminal` off).
   - [x] 62.7.2 Update README config docs, `config.example.json`, and the config
         view in lithe-ui.
 

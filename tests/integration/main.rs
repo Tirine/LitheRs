@@ -531,6 +531,38 @@ async fn rejects_invalid_chat_bodies_with_400() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn non_strict_validation_forwards_request_with_invalid_optional_field() {
+    // Opt-out case for `strict_request_validation: false`: a malformed
+    // optional field (`stream` not a boolean) is ignored and the request is
+    // forwarded upstream instead of returning 400.
+    let (p1, hits) = start_mock_upstream().await;
+    let mut cfg = config_with(
+        vec![model("m", &format!("http://127.0.0.1:{p1}/v1"), None, None)],
+        5,
+    );
+    cfg.strict_request_validation = false;
+    let proxy = start_proxy(cfg).await;
+
+    let body = json!({
+        "model": "m",
+        "messages": [{"role": "user", "content": "hello"}],
+        "stream": "not-a-bool",
+    });
+    let resp = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "request must reach upstream in non-strict mode"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn routes_across_two_limited_deployments() {
     let (p1, hits1) = start_mock_upstream().await;
     let (p2, hits2) = start_mock_upstream().await;
@@ -847,6 +879,90 @@ async fn content_filter_refusal_returns_400_immediately_without_retries() {
         hits_filter.load(Ordering::SeqCst),
         2,
         "each request must hit upstream exactly once (no retries)"
+    );
+}
+
+/// An upstream that refuses its first request with a content-filter error
+/// (502), then serves normal completions. Used to show the retry/cooldown
+/// path recovers when `treat_content_filter_as_terminal` is off.
+#[derive(Clone)]
+struct ContentFilterThenOkUpstream {
+    port: u16,
+    hits: Arc<AtomicUsize>,
+}
+
+async fn content_filter_then_ok_chat(
+    State(mock): State<ContentFilterThenOkUpstream>,
+    Json(_body): Json<Value>,
+) -> Response {
+    let n = mock.hits.fetch_add(1, Ordering::SeqCst);
+    if n == 0 {
+        let error = json!({
+            "error": {
+                "message": "I'm sorry, but I can't help with this because it involves \
+                            potentially dangerous or harmful content.",
+                "type": "content_filter_error",
+                "param": null,
+                "code": "content_filter",
+            }
+        });
+        return (StatusCode::BAD_GATEWAY, Json(error)).into_response();
+    }
+    let payload = json!({
+        "id": "cmpl-1",
+        "object": "chat.completion",
+        "model": "up",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"},
+                     "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+        "x_upstream": mock.port,
+    });
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+async fn start_content_filter_then_ok_upstream() -> (u16, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let mock = ContentFilterThenOkUpstream {
+        port,
+        hits: hits.clone(),
+    };
+    let app = AxumRouter::new()
+        .route("/v1/chat/completions", post(content_filter_then_ok_chat))
+        .with_state(mock);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (port, hits)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn content_filter_opt_out_retries_and_recovers() {
+    // `treat_content_filter_as_terminal: false`: the first refusal goes
+    // through the retry/cooldown path and the follow-up attempt succeeds,
+    // instead of the terminal-400 shortcut.
+    let (p_filter, hits_filter) = start_content_filter_then_ok_upstream().await;
+    let mut cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{p_filter}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    cfg.treat_content_filter_as_terminal = false;
+    cfg.upstream_cooldown_secs = 1;
+    let proxy = start_proxy(cfg).await;
+
+    let (status, value) = chat(&proxy, "m", false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["x_upstream"], Value::from(p_filter));
+    assert_eq!(
+        hits_filter.load(Ordering::SeqCst),
+        2,
+        "must retry once after the refusal"
     );
 }
 
