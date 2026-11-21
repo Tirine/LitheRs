@@ -7,10 +7,12 @@
 //! generated-style aliases rather than raw numbers.
 //!
 //! - [`deque`] — `FixedDeque` and `HybridDeque`.
+//! - [`map`] — `FixedMap` and `HybridMap`.
 //! - [`ring_buffer`] — `RingBuffer` (fixed; reject or overwrite on full).
 //! - [`vec`] — `FixedVec` and `HybridVec`.
 
 pub mod budgets;
 pub mod deque;
+pub mod map;
 pub mod ring_buffer;
 pub mod vec;

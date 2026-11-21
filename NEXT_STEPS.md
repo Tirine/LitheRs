@@ -1948,8 +1948,12 @@ Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
       source; real tail is a runtime-capped 8 MiB capture in `src/proxy/sse.rs`)
       and UI sites (`queue`/`search_results`/`pending_tool_calls` in
       `src/bin/lithe-ui.rs`, owned by the other agent; `pending_tool_calls`
-      needs `HybridMap`, U5+).
-- [ ] U5+ — `HybridMap`, `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList`
+      needs `HybridMap`, U5).
+- [x] U5 — `HybridMap`/`FixedMap` (dual-backed, inline + heap spill) with
+      randomized differential tests vs `std::collections::HashMap` (2000 ops)
+      and Miri-clean verification. The `pending_tool_calls` UI port is still
+      deferred (owned by the other agent).
+- [ ] U6+ — `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList`
       only when profiling justifies.
 
 Miri note: the crate uses `SystemTime::now()` (`src/limiter.rs`), so Miri goes
