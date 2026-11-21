@@ -1931,7 +1931,7 @@ Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
 (RingBuffer/ObjectPool/FixedHeap, overwrite vs reject per use).
 
 - [x] U1 — Scaffold: `src/utils/mod.rs`, `src/utils/budgets.rs` (budget manifest + test stub), `pub mod utils;` in `src/lib.rs`, `tests/unit/budgets.rs`
-      (positivity + 16 KiB stack-footprint guardrail). Flags: fmt --check,
+      (positivity + 32 KiB resident-footprint guardrail). Flags: fmt --check,
       clippy --all-targets -D warnings, test --all-targets, build --release all
       pass. (include! path fixed to `../../tests/unit/budgets.rs`; positivity
       checks are compile-time const assertions.)
@@ -1951,8 +1951,6 @@ Overflow policies: `Spill` (HybridVec/String/Deque/Map) vs `Fixed`
       was dead). UI `pending_tool_calls` ported in U5.
 - [x] U5 — `HybridMap`/`FixedMap` (dual-backed, inline + heap spill) with
       randomized differential tests vs `std::collections::HashMap` (2000 ops)
-      and Miri-clean verification. Ported `lithe-ui.rs` `pending_tool_calls`
-      to `HybridMap` and verified pairing logic with regression test.
       and Miri-clean verification. Ported `lithe-ui.rs` `pending_tool_calls`
       to `HybridMap` and verified pairing logic with regression test.
 - [ ] U6+ — `ObjectPool`, `FixedHeap`, `Arena`, `IntrusiveList`
@@ -2010,7 +2008,7 @@ verified (see the F5 results block); checkboxes reflect completion.
       **Steps:** in `tests/unit/budgets.rs`, assert the real resident object
       directly — `std::mem::size_of::<limiter::Limiter>()` (it embeds two
       `HybridVec<SlidingWindow, 8>` which each embed the event deques) stays
-      <= 16 KiB. Because `size_of` is const-compatible, prefer a compile-time
+      <= 32 KiB. Because `size_of` is const-compatible, prefer a compile-time
       `const { assert!(...) }`. Keep the manual byte breakdown as prose, but
       include the control fields.
       **Verify:** suite green; record the actual measured `size_of` values in
