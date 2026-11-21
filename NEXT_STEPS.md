@@ -1701,13 +1701,37 @@ on; the workspace tree is static, and the chat is strictly linear.
 Goal: the input area treats every query as a plain chat message; agent tasks that
 involve files, selection, or iteration are expressed by typing paths manually.
 
-- [ ] 70.1 — Contextual input affordances in Agent mode
-  - [ ] 70.1.1 Context buttons (+ File, + Directory, + Current Selection) that inject explicit path/selection context into the request body.
-  - [ ] 70.1.2 Show these only in agent mode; keep chat mode clean.
-- [ ] 70.2 — Retry vs regenerate differentiation
-  - [ ] 70.2.1 Separate actions: retry the whole turn vs retry a specific failed tool call/step (agent mode).
-- [ ] 70.3 — Token/cost estimator in the input footer
-  - [ ] 70.3.1 Show estimated tokens (and optionally USD cost from configured pricing) for the pending turn before sending, using the existing estimate path.
+- [x] 70.1 — Contextual input affordances in Agent mode
+  - [x] 70.1.1 Context buttons (+ File, + Directory, + Current Selection) that inject explicit path/selection context into the request body.
+  - [x] 70.1.2 Show these only in agent mode; keep chat mode clean.
+- [x] 70.2 — Retry vs regenerate differentiation
+  - [x] 70.2.1 Separate actions: retry the whole turn vs retry a specific failed tool call/step (agent mode).
+- [x] 70.3 — Token/cost estimator in the input footer
+  - [x] 70.3.1 Show estimated tokens (and optionally USD cost from configured pricing) for the pending turn before sending, using the existing estimate path.
+
+### Completed — Phase 70 (intent-based prompting)
+
+- 70.1: agent-mode input shows `+ File` / `+ Directory` / `+ Selection` buttons;
+  `+ File` appends the open file's path, `+ Directory` the open file's parent
+  (falling back to the workspace root), `+ Selection` the live editor selection
+  (capped at `SELECTION_CONTEXT_MAX_LEN` = 4000 chars, wrapped in a code block).
+  Buttons appear only in agent mode; `+ File` / `+ Selection` disable when no
+  file / selection is available.
+- 70.2: tool-step events now carry their `id`, so the conversation view offers a
+  per-step **Retry** button on failed (`Error`-prefixed) tool outputs. Retry
+  truncates preserved agent history to just before the assistant message that
+  issued the call (`truncated_history_for_retry`) and resumes the agent from
+  there; the error banner offers **Resume** (continue from the last completed
+  step) alongside the existing whole-turn **Try again**.
+- 70.3: the input footer shows `≈ N tokens` for the pending turn (conversation +
+  draft input + optional scratchpad system message) via
+  `pending_turn_token_estimate` → `estimate_messages_tokens`. USD cost display
+  deferred (no configured pricing).
+- Verification: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test --all-targets` (333 lib + 45 UI bin + 69 integration),
+  `cargo build --release` — all green. The kittest harness covers rendering of
+  the Retry/Resume controls; a manual smoke of the full Resume/Retry flow
+  against a real agent run is still pending.
 
 ## Phase 71 — Release Readiness (Packaging)
 

@@ -120,7 +120,8 @@ fn truncate_never_splits_a_multibyte_scalar() {
 #[test]
 fn build_tool_step_caps_stored_result_length() {
     let long = "z".repeat(10_000);
-    let step = build_tool_step("read_file", &json!({ "path": "a.rs" }), &long);
+    let step = build_tool_step("call_1", "read_file", &json!({ "path": "a.rs" }), &long);
+    assert_eq!(step["id"], "call_1");
     assert_eq!(step["function"]["name"], "read_file");
     assert_eq!(step["function"]["arguments"], r#"{"path":"a.rs"}"#);
     let result = step["result"].as_str().unwrap();
@@ -129,7 +130,8 @@ fn build_tool_step_caps_stored_result_length() {
 
 #[test]
 fn build_tool_step_preserves_short_results() {
-    let step = build_tool_step("search", &json!([1]), "done");
+    let step = build_tool_step("call_2", "search", &json!([1]), "done");
+    assert_eq!(step["id"], "call_2");
     assert_eq!(step["result"], "done");
 }
 
@@ -625,6 +627,125 @@ fn switch_session_loads_target_scratchpad() {
     // Switching back restores the first session's notes.
     app.switch_session(&first);
     assert_eq!(app.scratchpad, "first notes");
+}
+
+#[test]
+fn file_context_snippet_reflects_open_file() {
+    let (_dir, mut app) = test_app();
+    assert!(app.file_context_snippet().is_none());
+    app.open_file = Some("src/main.rs".to_string());
+    assert_eq!(
+        app.file_context_snippet().as_deref(),
+        Some("[file: src/main.rs]")
+    );
+}
+
+#[test]
+fn selection_context_snippet_wraps_selection() {
+    let (_dir, mut app) = test_app();
+    assert!(app.selection_context_snippet().is_none());
+    app.editor_selection = Some("fn main() {}".to_string());
+    assert_eq!(
+        app.selection_context_snippet().as_deref(),
+        Some("[selection]\n```\nfn main() {}\n```")
+    );
+    app.editor_selection = Some("   ".to_string());
+    assert!(app.selection_context_snippet().is_none());
+}
+
+#[test]
+fn append_context_appends_to_input() {
+    let (_dir, mut app) = test_app();
+    app.append_context("[file: a.rs]".to_string());
+    assert_eq!(app.input, "[file: a.rs]");
+    app.append_context("[directory: src]".to_string());
+    assert_eq!(app.input, "[file: a.rs]\n[directory: src]");
+}
+
+#[test]
+fn harness_agent_mode_context_buttons_append_file() {
+    let (_dir, mut app) = test_app();
+    app.mode = super::Mode::Agent;
+    app.open_file = Some("src/main.rs".to_string());
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("+ File")
+        .expect("+ File button")
+        .click_accesskit();
+    harness.run();
+    assert!(
+        harness.state().input.contains("[file: src/main.rs]"),
+        "expected the + File button to append the open file path"
+    );
+}
+
+#[test]
+fn pending_turn_token_estimate_includes_input_and_scratchpad() {
+    let (_dir, mut app) = test_app();
+    app.input = "word ".repeat(40);
+    let mut msgs = app.conversation_messages();
+    msgs.push(json!({"role": "user", "content": app.input.clone()}));
+    assert_eq!(
+        app.pending_turn_token_estimate(),
+        lithe_proxy::proxy::estimate_messages_tokens(&msgs)
+    );
+
+    app.include_scratchpad_in_context = true;
+    app.scratchpad = "notes".to_string();
+    let mut msgs = app.conversation_messages();
+    msgs.push(json!({"role": "user", "content": app.input.clone()}));
+    msgs.insert(0, json!({"role": "system", "content": "notes"}));
+    assert_eq!(
+        app.pending_turn_token_estimate(),
+        lithe_proxy::proxy::estimate_messages_tokens(&msgs)
+    );
+}
+
+#[test]
+fn truncated_history_for_retry_cuts_before_issuing_assistant() {
+    let history = vec![
+        json!({"role": "user", "content": "hi"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [
+            {"id": "call_a", "function": {"name": "read_file", "arguments": "{}"}}
+        ]}),
+        json!({"role": "tool", "tool_call_id": "call_a",
+               "content": "Error executing tool 'read_file': nope"}),
+        json!({"role": "assistant", "content": "try again"}),
+    ];
+    let cut = super::truncated_history_for_retry(&history, "call_a").unwrap();
+    assert_eq!(cut.len(), 1);
+    assert_eq!(cut[0]["role"], "user");
+}
+
+#[test]
+fn truncated_history_for_retry_returns_none_when_id_missing() {
+    let history = vec![json!({"role": "user", "content": "hi"})];
+    assert!(super::truncated_history_for_retry(&history, "call_x").is_none());
+}
+
+#[test]
+fn harness_renders_error_tool_step_with_retry_button() {
+    let (_dir, mut app) = test_app();
+    app.show_tool_calls = true;
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    String::new(),
+        reasoning:  None,
+        tool_calls: vec![json!({
+            "id": "call_a",
+            "function": { "name": "read_file", "arguments": r#"{"path":"a.rs"}"# },
+            "result": "Error executing tool 'read_file': nope"
+        })],
+    });
+    app.visible = app.messages.len();
+    let mut harness = create_harness(app);
+    harness.run();
+    // The error step's Retry button renders without panicking.
+    assert!(
+        harness.query_all_by_label("Retry").next().is_some(),
+        "expected a Retry button on the failed tool step"
+    );
 }
 
 #[test]

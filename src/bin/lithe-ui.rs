@@ -59,6 +59,8 @@ const TIMELINE_RESULT_SNIPPET_LEN: usize = 120;
 /// Upper bound on distinct cached file-reference scans (R18). Overflow clears
 /// the whole cache; entries are cheap to recompute.
 const REFERENCE_CACHE_MAX: usize = 256;
+/// Max characters of the editor selection injected by the "+ Selection" button.
+const SELECTION_CONTEXT_MAX_LEN: usize = 4000;
 
 /// Background for non-current search matches.
 const SEARCH_MATCH_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(110, 95, 60);
@@ -155,9 +157,34 @@ fn find_file_references(text: &str, workspace_root: &std::path::Path) -> Vec<Fil
 
 /// Build the conversation-visible JSON for a completed tool step, capping the
 /// stored result length so large tool outputs cannot bloat persisted sessions.
-fn build_tool_step(name: &str, arguments: &serde_json::Value, result: &str) -> serde_json::Value {
+fn build_tool_step(
+    id: &str,
+    name: &str,
+    arguments: &serde_json::Value,
+    result: &str,
+) -> serde_json::Value {
     let result = truncate_chars(result, MAX_STORED_TOOL_RESULT_LEN);
-    lithe_proxy::proxy::agent::tool_call_step_value(name, arguments, &result)
+    lithe_proxy::proxy::agent::tool_call_step_value(id, name, arguments, &result)
+}
+
+/// Truncate preserved agent history to just before the assistant message that
+/// issued the given tool call, so re-running lets the model re-attempt that
+/// step with prior context intact (70.2). `None` if the call id is not found.
+fn truncated_history_for_retry(history: &[Value], call_id: &str) -> Option<Vec<Value>> {
+    for (i, msg) in history.iter().enumerate() {
+        let issued = msg
+            .get("tool_calls")
+            .and_then(|c| c.as_array())
+            .is_some_and(|calls| {
+                calls
+                    .iter()
+                    .any(|c| c.get("id").and_then(|i| i.as_str()) == Some(call_id))
+            });
+        if issued {
+            return Some(history[..i].to_vec());
+        }
+    }
+    None
 }
 
 /// Deterministic badge label and color for a tool kind in the event timeline.
@@ -544,6 +571,9 @@ struct LitheApp {
     scratchpad_dirty:              bool,
     /// Whether the scratchpad is fed to the agent as system context.
     include_scratchpad_in_context: bool,
+    /// Current text selection in the open file editor (for the "+ Selection"
+    /// context button), refreshed each frame while a file is open.
+    editor_selection:              Option<String>,
 }
 
 /// Draft for the automation editor; built into an `Automation` on save.
@@ -745,6 +775,7 @@ impl LitheApp {
             scratchpad: initial_scratchpad,
             scratchpad_dirty: false,
             include_scratchpad_in_context,
+            editor_selection: None,
         };
 
         app.spawn_background_tickers();
@@ -1064,6 +1095,45 @@ impl LitheApp {
         messages
     }
 
+    /// Snippet for the "+ File" context button: the open file's path.
+    fn file_context_snippet(&self) -> Option<String> {
+        self.open_file.as_ref().map(|p| format!("[file: {p}]"))
+    }
+
+    /// Snippet for the "+ Directory" context button: the open file's parent
+    /// directory, falling back to the workspace root when no file is open.
+    fn directory_context_snippet(&self) -> String {
+        if let Some(path) = &self.open_file
+            && let Some(parent) = std::path::Path::new(path).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            return format!("[directory: {}]", parent.display());
+        }
+        let root = self.agent_state.lock().unwrap().workspace_root.clone();
+        format!("[directory: {}]", root.display())
+    }
+
+    /// Snippet for the "+ Selection" context button: the live editor
+    /// selection, wrapped in a code block and truncated to a bound.
+    fn selection_context_snippet(&self) -> Option<String> {
+        let sel = self.editor_selection.as_ref()?.trim();
+        if sel.is_empty() {
+            return None;
+        }
+        let sel = truncate_chars(sel, SELECTION_CONTEXT_MAX_LEN);
+        Some(format!("[selection]\n```\n{sel}\n```"))
+    }
+
+    /// Append a context snippet to the draft input.
+    fn append_context(&mut self, snippet: String) {
+        if self.input.is_empty() {
+            self.input = snippet;
+        } else {
+            self.input.push('\n');
+            self.input.push_str(&snippet);
+        }
+    }
+
     /// Build the chat-mode request body: the user prompt (streaming), the
     /// selected model when not mix mode, and the per-run reasoning-effort
     /// override when one is set (client-set, so it wins over config injection).
@@ -1112,7 +1182,29 @@ impl LitheApp {
         let Some(history) = self.last_agent_history.take() else {
             return;
         };
-        let mut history = history;
+        self.resume_agent(history);
+    }
+
+    /// Retry a specific failed tool step: resume the agent from the history
+    /// truncated to just before the assistant message that issued that tool
+    /// call, so the model re-attempts it with prior context intact (70.2).
+    fn retry_tool_step(&mut self, call_id: &str) {
+        if self.loading {
+            return;
+        }
+        let Some(history) = self.last_agent_history.take() else {
+            return;
+        };
+        let Some(history) = truncated_history_for_retry(&history, call_id) else {
+            return;
+        };
+        self.resume_agent(history);
+    }
+
+    /// Spawn a fresh agent run from a preserved (or truncated) history, with
+    /// the scratchpad prefix, an appended assistant placeholder, and a fresh
+    /// iteration budget.
+    fn resume_agent(&mut self, mut history: Vec<Value>) {
         if let Some(system) = self.scratchpad_system_message() {
             history.insert(0, system);
         }
@@ -1477,6 +1569,20 @@ impl LitheApp {
             self.cached_token_estimate_version = self.messages_version;
         }
         self.cached_token_estimate
+    }
+
+    /// Estimate tokens for the pending turn: the current conversation plus the
+    /// draft input (and any injected scratchpad context), via the proxy's
+    /// estimate path (70.3).
+    fn pending_turn_token_estimate(&self) -> u64 {
+        let mut msgs = self.conversation_messages();
+        if !self.input.trim().is_empty() {
+            msgs.push(json!({"role": "user", "content": self.input}));
+        }
+        if let Some(system) = self.scratchpad_system_message() {
+            msgs.insert(0, system);
+        }
+        lithe_proxy::proxy::estimate_messages_tokens(&msgs)
     }
 
     /// Bump the message version so cached per-frame values are recomputed.
@@ -1896,7 +2002,7 @@ impl LitheApp {
                     .pending_tool_calls
                     .remove(call_id)
                     .unwrap_or_else(|| (name.clone(), serde_json::Value::Null));
-                let step = build_tool_step(name, &arguments, result);
+                let step = build_tool_step(call_id, name, &arguments, result);
                 if let Some(last) = self.messages.last_mut()
                     && last.role == "assistant"
                 {
@@ -2980,6 +3086,7 @@ impl LitheApp {
     fn message_list(&mut self, ui: &mut egui::Ui) {
         // Message list.
         let mut retry_requested = false;
+        let mut tool_retry_requested: Option<String> = None;
         let mut open_requested: Option<FileReference> = None;
         let scroll_target = self.need_scroll_to.take();
         let search_active = !self.search_query.trim().is_empty() && !self.search_results.is_empty();
@@ -3106,6 +3213,7 @@ impl LitheApp {
                             if self.show_tool_calls && !msg.tool_calls.is_empty() {
                                 ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
                                     for call in &msg.tool_calls {
+                                        let id = call["id"].as_str().unwrap_or("");
                                         let name = call["function"]["name"].as_str().unwrap_or("?");
                                         let arguments =
                                             call["function"]["arguments"].as_str().unwrap_or("");
@@ -3121,11 +3229,24 @@ impl LitheApp {
                                         if let Some(result) = call["result"].as_str() {
                                             let snippet =
                                                 truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
-                                            self.render_text_with_references(
-                                                ui,
-                                                &format!("→ {snippet}"),
-                                                &mut open_requested,
-                                            );
+                                            let is_error = result.trim_start().starts_with("Error");
+                                            ui.horizontal(|ui| {
+                                                self.render_text_with_references(
+                                                    ui,
+                                                    &format!("→ {snippet}"),
+                                                    &mut open_requested,
+                                                );
+                                                // Per-step retry (70.2): resume
+                                                // from just before this failed
+                                                // tool call.
+                                                if is_error
+                                                    && !self.loading
+                                                    && !id.is_empty()
+                                                    && ui.small_button("Retry").clicked()
+                                                {
+                                                    tool_retry_requested = Some(id.to_string());
+                                                }
+                                            });
                                         }
                                     }
                                 });
@@ -3221,6 +3342,9 @@ impl LitheApp {
         if retry_requested {
             self.retry();
         }
+        if let Some(call_id) = tool_retry_requested {
+            self.retry_tool_step(&call_id);
+        }
         if let Some(r) = open_requested {
             self.open_file_at(&r);
         }
@@ -3251,8 +3375,20 @@ impl LitheApp {
                 Some(AgentOutcome::Error) => {
                     ui.horizontal(|ui| {
                         ui.label("Agent run errored.");
-                        if ui.button("Try again").clicked() {
+                        if ui
+                            .button("Try again")
+                            .on_hover_text("Re-run the whole last turn")
+                            .clicked()
+                        {
                             self.retry();
+                        }
+                        if self.last_agent_history.is_some()
+                            && ui
+                                .button("Resume")
+                                .on_hover_text("Continue from the last completed step")
+                                .clicked()
+                        {
+                            self.continue_agent();
                         }
                     });
                 },
@@ -3372,6 +3508,7 @@ impl LitheApp {
                 just_jumped = true;
             }
 
+            let mut selection: Option<String> = None;
             egui::ScrollArea::vertical()
                 .max_height(FILE_EDITOR_HEIGHT)
                 .show(ui, |ui| {
@@ -3381,6 +3518,16 @@ impl LitheApp {
                         .desired_rows(8)
                         .desired_width(f32::INFINITY)
                         .show(ui);
+                    // Remember the current selection for the "+ Selection"
+                    // context button (70.1).
+                    selection = output.cursor_range.and_then(|range| {
+                        let (a, b) = (range.primary.index, range.secondary.index);
+                        (a != b).then(|| {
+                            let lo: usize = a.min(b).into();
+                            let hi: usize = a.max(b).into();
+                            content.chars().skip(lo).take(hi - lo).collect()
+                        })
+                    });
                     if just_jumped && let Some(cursor) = output.cursor_range {
                         let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
                         let rect = egui::text_selection::text_cursor_state::cursor_rect(
@@ -3393,6 +3540,7 @@ impl LitheApp {
                     }
                 });
             self.edited_content = content;
+            self.editor_selection = selection;
             ui.separator();
         }
     }
@@ -3414,6 +3562,42 @@ impl LitheApp {
             submit_after = true;
         }
 
+        // Agent-mode context buttons (70.1): inject explicit path/selection
+        // context into the draft prompt. Shown only in agent mode.
+        if self.mode == Mode::Agent {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        self.file_context_snippet().is_some(),
+                        egui::Button::new("+ File"),
+                    )
+                    .on_hover_text("Append the open file's path to the prompt")
+                    .clicked()
+                    && let Some(s) = self.file_context_snippet()
+                {
+                    self.append_context(s);
+                }
+                if ui
+                    .button("+ Directory")
+                    .on_hover_text("Append the directory of the open file (or the workspace root)")
+                    .clicked()
+                {
+                    self.append_context(self.directory_context_snippet());
+                }
+                if ui
+                    .add_enabled(
+                        self.selection_context_snippet().is_some(),
+                        egui::Button::new("+ Selection"),
+                    )
+                    .on_hover_text("Append the current editor selection")
+                    .clicked()
+                    && let Some(s) = self.selection_context_snippet()
+                {
+                    self.append_context(s);
+                }
+            });
+        }
+
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut self.input)
@@ -3427,6 +3611,10 @@ impl LitheApp {
             }
             if ui.button("Send").clicked() {
                 self.submit();
+            }
+            if !self.input.trim().is_empty() {
+                let est = self.pending_turn_token_estimate();
+                ui.weak(format!("≈ {est} tokens"));
             }
             if ui.button("Send later…").clicked() {
                 self.show_schedule_form = !self.show_schedule_form;

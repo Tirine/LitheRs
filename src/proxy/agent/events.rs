@@ -6,8 +6,9 @@ use serde_json::Value;
 /// call name and serialized arguments plus the result string. Mirrors the
 /// shape of upstream OpenAI tool-call chunks so the message-list renderer can
 /// treat both uniformly.
-pub fn tool_call_step_value(name: &str, arguments: &Value, result: &str) -> Value {
+pub fn tool_call_step_value(id: &str, name: &str, arguments: &Value, result: &str) -> Value {
     serde_json::json!({
+        "id": id,
         "function": {
             "name": name,
             "arguments": serde_json::to_string(arguments).unwrap_or_default(),
@@ -182,8 +183,14 @@ mod tests {
     use {super::tool_call_step_value, serde_json::json};
 
     #[test]
-    fn tool_step_value_includes_name_arguments_and_result() {
-        let value = tool_call_step_value("read_file", &json!({ "path": "src/main.rs" }), "ok");
+    fn tool_step_value_includes_id_name_arguments_and_result() {
+        let value = tool_call_step_value(
+            "call_1",
+            "read_file",
+            &json!({ "path": "src/main.rs" }),
+            "ok",
+        );
+        assert_eq!(value["id"], "call_1");
         assert_eq!(value["function"]["name"], "read_file");
         assert_eq!(value["function"]["arguments"], r#"{"path":"src/main.rs"}"#);
         assert_eq!(value["result"], "ok");
@@ -191,7 +198,7 @@ mod tests {
 
     #[test]
     fn tool_step_value_serializes_non_string_arguments() {
-        let value = tool_call_step_value("search", &json!([1, 2]), "done");
+        let value = tool_call_step_value("call_2", "search", &json!([1, 2]), "done");
         assert_eq!(value["function"]["arguments"], "[1,2]");
     }
 
