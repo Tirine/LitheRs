@@ -119,49 +119,10 @@ impl<T, const N: usize> IntrusiveList<T, N> {
         Ok(idx)
     }
 
-    /// Removes and returns the node at the front of the list, or `None` if
-    /// empty.
-    pub fn pop_front(&mut self) -> Option<T> {
-        let h = self.head?;
-        let value = self.free_node(h);
-        match self.next[h] {
-            NONE => {
-                self.head = None;
-                self.tail = None;
-            },
-            n => {
-                self.prev[n] = NONE;
-                self.head = Some(n);
-            },
-        }
-        Some(value)
-    }
-
-    /// Removes and returns the node at the back of the list, or `None` if
-    /// empty.
-    pub fn pop_back(&mut self) -> Option<T> {
-        let t = self.tail?;
-        let value = self.free_node(t);
-        match self.prev[t] {
-            NONE => {
-                self.head = None;
-                self.tail = None;
-            },
-            p => {
-                self.next[p] = NONE;
-                self.tail = Some(p);
-            },
-        }
-        Some(value)
-    }
-
-    /// Removes and returns the node stored at index `idx`, or `None` if `idx`
-    /// is not an occupied node.
-    pub fn remove(&mut self, idx: usize) -> Option<T> {
-        if idx >= N || !self.occupied[idx] {
-            return None;
-        }
-        let value = self.free_node(idx);
+    /// Unlinks node `idx` from the list without freeing its storage. Must be
+    /// called before `free_node`, which reuses `next[idx]` as the free-list
+    /// head.
+    fn unlink(&mut self, idx: usize) {
         match self.prev[idx] {
             NONE => {
                 self.head = if self.next[idx] == NONE {
@@ -182,7 +143,32 @@ impl<T, const N: usize> IntrusiveList<T, N> {
             },
             n => self.prev[n] = self.prev[idx],
         }
-        Some(value)
+    }
+
+    /// Removes and returns the node at the front of the list, or `None` if
+    /// empty.
+    pub fn pop_front(&mut self) -> Option<T> {
+        let h = self.head?;
+        self.unlink(h);
+        Some(self.free_node(h))
+    }
+
+    /// Removes and returns the node at the back of the list, or `None` if
+    /// empty.
+    pub fn pop_back(&mut self) -> Option<T> {
+        let t = self.tail?;
+        self.unlink(t);
+        Some(self.free_node(t))
+    }
+
+    /// Removes and returns the node stored at index `idx`, or `None` if `idx`
+    /// is not an occupied node.
+    pub fn remove(&mut self, idx: usize) -> Option<T> {
+        if idx >= N || !self.occupied[idx] {
+            return None;
+        }
+        self.unlink(idx);
+        Some(self.free_node(idx))
     }
 
     /// Returns a reference to the node at the front of the list, or `None` if
