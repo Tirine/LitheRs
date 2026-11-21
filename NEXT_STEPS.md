@@ -1479,7 +1479,7 @@ the fix there.
   - [x] 61.4.2 Support horizontal scrolling or wrapping for long config/session content; manually verify narrow and short windows.
 - [x] 61.5 — Fix duplicate egui widget IDs
   - [x] 61.5.1 Give repeated message widgets (Thinking, Tools, Copy, Retry, and similar controls) stable per-message IDs.
-  - [ ] 61.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears with multiple messages/tool sections.
+  - [ ] 61.5.2 Reproduce the "Second use of Widget ID" warning and confirm it no longer appears with multiple messages/tool sections. A baseline guard exists (`smoke_no_widget_id_clash_in_workspace_tree`, 61.7.4); the user-reported file-open overlay is not yet reproduced — see the "Open issue — file-open overlay" note below.
 - [ ] 61.6 — Show tools while running and make Stop terminate blocking commands
   - [ ] 61.6.1 Render a pending tool row on `ToolCallStarted` and update it with the result on `ToolCallFinished`; remove or mark interrupted rows on cancellation.
   - [ ] 61.6.2 Thread cooperative cancellation into blocking tool execution; `run_command` must kill and reap the child/process group promptly when Stop is pressed, rather than waiting for its timeout.
@@ -1488,7 +1488,7 @@ the fix there.
   - [x] 61.7.1 Add `egui_kittest` 0.37 as a dev-dependency (matches `eframe`/`egui` 0.37); enable `wgpu` + `snapshot` features for headless snapshots (software Vulkan `lvp` is available).
   - [x] 61.7.2 Extract the body of `LitheApp::update` into `fn ui(&mut self, ctx: &egui::Context)` so a `Harness::builder().build_state(...)` can drive the real UI code; `update` becomes a thin wrapper.
   - [x] 61.7.3 Make the UI storage paths injectable (`HISTORY_FILE` / `SESSION_DIR` currently consts) so tests run against a temp dir instead of the user's real session files; keep the proxy config separate (Phase 62 note).
-  - [x] 61.7.4 Automated smoke tests (`tests/unit/ui_smoke.rs`, included into the UI binary and driven by the `egui_kittest` harness against a local mock upstream): chat send/stream, agent run with a tool-call roundtrip, "See older…"/"Hide older" paging, and the "Tool calls" toggle. Run with `cargo test --bin lithe-ui smoke_`. Not yet automated (see 61.7.5 / 61.8.1): queue visibility/cancel, panel scroll, widget-ID no-warning sanity, snapshots.
+  - [x] 61.7.4 Automated smoke tests (`tests/unit/ui_smoke.rs`, included into the UI binary and driven by the `egui_kittest` harness against a local mock upstream): chat send/stream, agent run with a tool-call roundtrip, "See older…"/"Hide older" paging, and the "Tool calls" toggle. Run with `cargo test --bin lithe-ui smoke_`. The smoke set includes a widget-ID no-warning baseline guard (`smoke_no_widget_id_clash_in_workspace_tree`). Still manual (see 61.7.5 / 61.8.1): queue visibility/cancel, panel scroll, snapshots.
   - [ ] 61.7.5 Generate baseline snapshots (`tests/snapshots/*.png`) and verify a human/agent can inspect them; use them to close 61.5.2 and 61.6.1 visually.
 
 ### Completed — 61.7.4 automated smoke tests (2026-11-21)
@@ -1506,6 +1506,9 @@ the fix there.
   "See older…" expands and "Hide older" collapses back to the 30-message window.
 - `smoke_tool_calls_toggle_gates_visibility` — toggles the "Tool calls"
   checkbox and verifies `show_tool_calls` and the "Tools (1)" section.
+- `smoke_no_widget_id_clash_in_workspace_tree` — baseline guard: renders the
+  full UI with tool-step messages and an open file editor; asserts zero painted
+  widget-ID clash warnings (see the "Open issue — file-open overlay" note).
 
 Gate at commit: fmt clean, clippy `-D warnings` clean, `cargo test --all-targets`
 = 333 lib + 49 UI bin + 69 integration, release build.
@@ -1519,6 +1522,38 @@ Coverage:
   intermediate state and cancellation no).
 - Still manual: 45.5.2, 59.3.2, 61.5.2 (visual repro), 61.6.2, 61.6.3,
   61.7.5, 61.8.1.
+
+### Open issue — file-open overlay (egui widget-ID clash), 2026-11-21
+
+User report: clicking a file in the UI shows a red overlay box ("Second use of
+Widget ID …") instead of / over the file editor. Findings so far:
+
+- The red overlay is egui's painted `check_for_id_clash` debug warning: two
+  interactive widgets share an `Id`. It is drawn on the Debug layer (topmost),
+  never logged, does not panic (unless the missing-glyph fallback is hit), and
+  does not affect hit-testing — the file may still open underneath.
+- `output-debug-ui.log` (17:07–17:08 run) contains no app-level error, panic,
+  or widget-ID warning, so runtime logs cannot detect it.
+- Added `smoke_no_widget_id_clash_in_workspace_tree` as a baseline guard (see
+  61.7.4): it renders the full UI (workspace tree, tool-step messages, open
+  `Cargo.toml`) and asserts zero painted clash warnings. It passes today, and a
+  shape-scan of the user's real session file also found none — so the exercised
+  states do not reproduce the report.
+- Added `tracing::debug!`/`warn!` to the two open paths (`open_file_by_path`,
+  `open_file_at`) so a run with `RUST_LOG=lithe_ui=debug` records which open
+  path was taken and whether the read failed.
+
+Reproduction candidates still to try (pick these next):
+
+- Open via a file-reference link (`open_file_at`, Phase 66.1) rather than the
+  tree button; open the same file both ways.
+- Render two drafts sharing a constant hint text (automation drafts, skill
+  overrides) or duplicate session titles in the sessions panel — both render
+  looped `TextEdit`/`selectable_label`s without explicit IDs.
+- Open a large file that overflows the editor area, or open while the message
+  list is scrolled / the paging window is small.
+- If a clash is found: fix with explicit per-row/per-instance IDs (pattern from
+  61.5.1). Do not disable `warn_on_id_clash` globally.
 
 - [ ] 61.8 — Manual verification
   - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.

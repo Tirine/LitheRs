@@ -968,12 +968,14 @@ impl LitheApp {
         let read = lithe_proxy::proxy::agent::ReadFileTool::new(root);
         match read.execute(&json!({"path": path})) {
             Ok(text) => {
+                tracing::debug!(path, len = text.len(), "open file in editor");
                 self.open_file = Some(path.to_string());
                 self.edited_content = text;
                 self.open_file_line = None;
                 self.pending_editor_scroll_line = None;
             },
             Err(e) => {
+                tracing::warn!(path, error = %e, "failed to open file in editor");
                 self.open_file = Some(path.to_string());
                 self.edited_content = format!("# Error reading file\n{e}");
                 self.open_file_line = None;
@@ -1651,6 +1653,12 @@ impl LitheApp {
         };
         match std::fs::read_to_string(&resolved) {
             Ok(text) => {
+                tracing::debug!(
+                    path = %reference.path,
+                    resolved = %resolved.display(),
+                    len = text.len(),
+                    "open referenced file in editor"
+                );
                 self.open_file = Some(reference.path.clone());
                 self.edited_content = text;
                 self.open_file_line = reference.line;

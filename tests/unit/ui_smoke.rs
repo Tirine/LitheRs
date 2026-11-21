@@ -124,6 +124,58 @@ where
     }
 }
 
+/// Count egui's painted widget-ID clash warnings ("First/Second use of … ID …")
+/// in the last rendered frame's shapes. These are painted by
+/// `Context::check_for_id_clash` when two widgets share an `Id`; they show up
+/// as red overlay text in the UI but are not logged and do not panic.
+fn count_id_clash_warnings(harness: &egui_kittest::Harness<'static, super::LitheApp>) -> usize {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .filter(|s| {
+            matches!(&s.shape, eframe::egui::epaint::Shape::Text(t) if t.galley.text().contains("use of Widget ID"))
+        })
+        .count()
+}
+
+#[test]
+fn smoke_no_widget_id_clash_in_workspace_tree() {
+    // Baseline guard: rendering the full UI (workspace tree, message list with
+    // tool steps, and an open file editor) must not produce egui's painted
+    // widget-ID clash warnings. See NEXT_STEPS "Open issue" note (2026-11-21):
+    // the user-reported overlay on file open is not reproduced by this state.
+    let (_dir, mut app) = test_app_with_config(
+        r#"{
+            "listen_addr": "127.0.0.1:0",
+            "models": [
+                { "id": "ep", "base_url": "http://127.0.0.1:9/v1",
+                  "upstream_models": [ { "id": "m" } ] }
+            ]
+        }"#,
+    );
+    for i in 0..3 {
+        app.messages.push(super::Message {
+            role:       "assistant".to_string(),
+            content:    format!("answer {i}"),
+            reasoning:  None,
+            tool_calls: vec![json!({
+                "id": format!("call_{i}"),
+                "function": { "name": "read_file", "arguments": "{}" },
+                "result": format!("fn main() {{}}\n// line {i}\n")
+            })],
+        });
+    }
+    app.open_file_by_path("Cargo.toml");
+    let mut harness = create_harness(app);
+    harness.run_steps(8);
+    let clashes = count_id_clash_warnings(&harness);
+    assert_eq!(
+        clashes, 0,
+        "expected no widget-ID clash warnings, found {clashes}"
+    );
+}
+
 #[test]
 fn smoke_chat_send_streams_reply() {
     let (_rt, addr) = start_mock();
