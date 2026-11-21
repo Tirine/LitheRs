@@ -478,3 +478,63 @@ fn harness_timeline_raw_log_shows_raw_lines() {
         "expected the raw log line"
     );
 }
+
+#[test]
+fn harness_workspace_shows_working_set_rows() {
+    let (_dir, mut app) = test_app();
+    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+        call_id:   "1".into(),
+        name:      "read_file".into(),
+        arguments: json!({ "path": "a.rs" }),
+    });
+    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+        call_id:   "2".into(),
+        name:      "write_file".into(),
+        arguments: json!({ "path": "src/b.rs", "content": "x" }),
+    });
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label_contains("Working Set (2)")
+            .next()
+            .is_some(),
+        "expected the working-set heading with both files"
+    );
+    assert!(
+        harness.query_all_by_label_contains("a.rs").next().is_some(),
+        "expected the read file in the working set"
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("src/b.rs")
+            .next()
+            .is_some(),
+        "expected the written file in the working set"
+    );
+}
+
+#[test]
+fn harness_workspace_working_set_row_opens_editor_and_expands_tree() {
+    let (_dir, mut app) = test_app();
+    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+        call_id:   "1".into(),
+        name:      "read_file".into(),
+        arguments: json!({ "path": "src/sub/touched.txt" }),
+    });
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("src/sub/touched.txt")
+        .expect("working set row")
+        .click_accesskit();
+    harness.run();
+    let state = harness.state();
+    assert_eq!(state.open_file.as_deref(), Some("src/sub/touched.txt"));
+    assert_eq!(state.highlight_path.as_deref(), Some("src/sub/touched.txt"));
+    assert!(state.expanded_dirs.contains("src"), "expected src expanded");
+    assert!(
+        state.expanded_dirs.contains("src/sub"),
+        "expected src/sub expanded"
+    );
+}

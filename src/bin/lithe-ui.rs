@@ -160,9 +160,9 @@ fn build_tool_step(name: &str, arguments: &serde_json::Value, result: &str) -> s
     lithe_proxy::proxy::agent::tool_call_step_value(name, arguments, &result)
 }
 
-/// Deterministic badge label and color for a tool name in the event timeline.
-fn tool_badge(name: &str) -> (&'static str, egui::Color32) {
-    match ToolKind::of(name) {
+/// Deterministic badge label and color for a tool kind in the event timeline.
+fn tool_kind_badge(kind: ToolKind) -> (&'static str, egui::Color32) {
+    match kind {
         ToolKind::Read => ("READ", egui::Color32::GREEN),
         ToolKind::Write => ("WRITE", egui::Color32::ORANGE),
         ToolKind::Search => ("SEARCH", egui::Color32::PURPLE),
@@ -171,6 +171,9 @@ fn tool_badge(name: &str) -> (&'static str, egui::Color32) {
         ToolKind::Generic => ("TOOL", egui::Color32::LIGHT_BLUE),
     }
 }
+
+/// Deterministic badge label and color for a tool name in the event timeline.
+fn tool_badge(name: &str) -> (&'static str, egui::Color32) { tool_kind_badge(ToolKind::of(name)) }
 
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
@@ -398,6 +401,8 @@ struct LitheApp {
     skills:                        Vec<Arc<dyn Skill>>,
     expanded_dirs:                 HashSet<String>,
     open_file:                     Option<String>,
+    /// Workspace-relative path highlighted in the tree (last opened).
+    highlight_path:                Option<String>,
     edited_content:                String,
     /// Line to jump to after opening a file via a reference (66.1).
     open_file_line:                Option<usize>,
@@ -655,6 +660,7 @@ impl LitheApp {
             skills,
             expanded_dirs: HashSet::new(),
             open_file: None,
+            highlight_path: None,
             edited_content: String::new(),
             open_file_line: None,
             pending_editor_scroll_line: None,
@@ -890,32 +896,57 @@ impl LitheApp {
             } else {
                 ui.horizontal(|ui| {
                     if ui.small_button("📄").clicked() {
-                        // Open the file through the read_file tool (path
-                        // rules).
-                        let root = self.agent_state.lock().unwrap().workspace_root.clone();
-                        let read = lithe_proxy::proxy::agent::ReadFileTool::new(root);
-                        match read.execute(&json!({"path": key})) {
-                            Ok(text) => {
-                                self.open_file = Some(key.clone());
-                                self.edited_content = text;
-                                self.open_file_line = None;
-                                self.pending_editor_scroll_line = None;
-                            },
-                            Err(e) => {
-                                self.open_file = Some(key);
-                                self.edited_content = format!("# Error reading file\n{e}");
-                                self.open_file_line = None;
-                                self.pending_editor_scroll_line = None;
-                            },
-                        }
+                        self.open_file_by_path(&key);
                     }
                     if let Some(file_status) = status.get(&entry.rel_path).copied() {
                         self.git_marker(ui, file_status);
                     }
-                    ui.weak(entry.name.clone());
+                    if self.highlight_path.as_deref() == Some(key.as_str()) {
+                        ui.label(
+                            egui::RichText::new(entry.name.clone())
+                                .background_color(SEARCH_CURRENT_BACKGROUND),
+                        );
+                    } else {
+                        ui.weak(entry.name.clone());
+                    }
                 });
             }
         }
+    }
+
+    /// Open a workspace-relative file in the editor (mirrors the tree's file
+    /// button), expand its parent directories in the tree, and remember it as
+    /// the highlighted path. Uses the same read path as the `read_file` tool.
+    fn open_file_by_path(&mut self, path: &str) {
+        let root = self.agent_state.lock().unwrap().workspace_root.clone();
+        let read = lithe_proxy::proxy::agent::ReadFileTool::new(root);
+        match read.execute(&json!({"path": path})) {
+            Ok(text) => {
+                self.open_file = Some(path.to_string());
+                self.edited_content = text;
+                self.open_file_line = None;
+                self.pending_editor_scroll_line = None;
+            },
+            Err(e) => {
+                self.open_file = Some(path.to_string());
+                self.edited_content = format!("# Error reading file\n{e}");
+                self.open_file_line = None;
+                self.pending_editor_scroll_line = None;
+            },
+        }
+        let components: Vec<&str> = path.split('/').collect();
+        let mut prefix = String::new();
+        for component in &components[..components.len().saturating_sub(1)] {
+            if component.is_empty() {
+                continue;
+            }
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(component);
+            self.expanded_dirs.insert(prefix.clone());
+        }
+        self.highlight_path = Some(path.to_string());
     }
 
     /// Render the git status marker for a file-tree entry.
@@ -1989,6 +2020,25 @@ impl LitheApp {
         ui.separator();
         let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
         ui.label(format!("Root: {:?}", workspace_root));
+        ui.separator();
+        // Active working set: files opened/read/written by the current agent
+        // run, most recent first. Clicking a row opens it in the editor.
+        let working = lithe_proxy::proxy::agent::working_files(self.agent_events.iter());
+        ui.heading(format!("Working Set ({})", working.len()));
+        if working.is_empty() {
+            ui.weak("no files touched yet");
+        } else {
+            for file in &working {
+                let (badge, color) = tool_kind_badge(file.kind);
+                ui.horizontal(|ui| {
+                    ui.colored_label(color, badge);
+                    if ui.small_button(&file.path).clicked() {
+                        self.open_file_by_path(&file.path);
+                    }
+                });
+            }
+        }
+        ui.separator();
         ui.horizontal(|ui| {
             if ui.button("Refresh git status").clicked() {
                 self.request_workspace_refresh();

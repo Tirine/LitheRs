@@ -1667,13 +1667,20 @@ scan during a run.
 Goal: the user has little visibility into which files the agent is currently focused
 on; the workspace tree is static, and the chat is strictly linear.
 
-- [ ] 69.1 — Active working-set panel
-  - [ ] 69.1.1 Sidebar shows the "Working Set": files opened/read/recently touched by the current agent run, updated live.
-  - [ ] 69.1.2 Clicking a file focuses the editor and highlights it in the workspace tree.
+- [x] 69.1 — Active working-set panel
+  - [x] 69.1.1 Sidebar shows the "Working Set": files opened/read/recently touched by the current agent run, updated live.
+  - [x] 69.1.2 Clicking a file focuses the editor and highlights it in the workspace tree.
 - [ ] 69.2 — Click-to-navigate from chat
   - [ ] 69.2.1 Paths in tool-call lines and results navigate the editor to the file/line (superset of 62.1 in agent context).
 - [ ] 69.3 — Persistent agent scratchpad
   - [ ] 69.3.1 A dedicated side panel for plans/notes outside the linear chat flow; persisted per session and optionally fed to the agent as context.
+
+### Completed — Phase 69.1 (active working set)
+
+- `events.rs` gains `WorkingFile` + `working_files()` (egui-free): files from `read_file`/`write_file` tool calls, most-recent-first, deduped, keeps latest kind. Unit-tested.
+- Workspace sidebar shows a "Working Set (N)" section (live from the current run's events) with a per-kind badge and a clickable path row.
+- Clicking a row opens the file in the editor via a new shared `open_file_by_path` (extracted from the tree's file button — DRY), expands ancestor dirs in the tree, and highlights the row (background). Tree reuses the same open path.
+- Verification: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets` (330 lib + 31 UI bin + 69 integration), `cargo build --release` — all green. Harness uses `click_accesskit()` for row clicks (pointer clicks do not register headless).
 
 ## Phase 70 — Intent-Based Prompting ("Agent-First" UX)
 

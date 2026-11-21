@@ -133,6 +133,50 @@ pub fn summary_line(summary: &TurnSummary) -> String {
     }
 }
 
+/// A file referenced by a tool call during a turn (working-set entry).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkingFile {
+    /// Workspace-relative path.
+    pub path: String,
+    /// How the file was touched.
+    pub kind: ToolKind,
+}
+
+/// Collect files opened/read/written during a turn, most recent first.
+///
+/// Only file-touching tools (`read_file`, `write_file`) contribute; each path
+/// appears once, keeping its latest kind.
+pub fn working_files<'a>(events: impl IntoIterator<Item = &'a AgentEvent>) -> Vec<WorkingFile> {
+    let mut out: Vec<WorkingFile> = Vec::new();
+    for event in events {
+        let AgentEvent::ToolCallStarted {
+            name, arguments, ..
+        } = event
+        else {
+            continue;
+        };
+        let kind = match ToolKind::of(name) {
+            kind @ (ToolKind::Read | ToolKind::Write) => kind,
+            _ => continue,
+        };
+        let Some(path) = arguments.get("path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if path.is_empty() {
+            continue;
+        }
+        if let Some(pos) = out.iter().position(|w| w.path == path) {
+            out.remove(pos);
+        }
+        out.push(WorkingFile {
+            path: path.to_string(),
+            kind,
+        });
+    }
+    out.reverse();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use {super::tool_call_step_value, serde_json::json};
@@ -222,5 +266,69 @@ mod tests {
             super::summary_line(&running),
             "0 tool calls, 0 files touched"
         );
+    }
+
+    #[test]
+    fn working_files_lists_read_write_most_recent_first_and_dedups() {
+        use super::{AgentEvent, ToolKind, WorkingFile};
+        let events = [
+            AgentEvent::ToolCallStarted {
+                call_id:   "1".into(),
+                name:      "read_file".into(),
+                arguments: json!({ "path": "a.rs" }),
+            },
+            AgentEvent::ToolCallStarted {
+                call_id:   "2".into(),
+                name:      "write_file".into(),
+                arguments: json!({ "path": "a.rs", "content": "x" }),
+            },
+            AgentEvent::ToolCallStarted {
+                call_id:   "3".into(),
+                name:      "run_command".into(),
+                arguments: json!({ "cmd": "ls" }),
+            },
+            AgentEvent::ToolCallStarted {
+                call_id:   "4".into(),
+                name:      "read_file".into(),
+                arguments: json!({ "path": "src/b.rs" }),
+            },
+            AgentEvent::AgentFinished {
+                content: "done".into(),
+            },
+        ];
+        let files = super::working_files(events.iter());
+        assert_eq!(files.len(), 2);
+        assert_eq!(
+            files[0],
+            WorkingFile {
+                path: "src/b.rs".into(),
+                kind: ToolKind::Read,
+            }
+        );
+        assert_eq!(
+            files[1],
+            WorkingFile {
+                path: "a.rs".into(),
+                kind: ToolKind::Write,
+            }
+        );
+    }
+
+    #[test]
+    fn working_files_ignores_non_file_tools_and_missing_path() {
+        use super::AgentEvent;
+        let events = [
+            AgentEvent::ToolCallStarted {
+                call_id:   "1".into(),
+                name:      "search".into(),
+                arguments: json!({ "query": "x" }),
+            },
+            AgentEvent::ToolCallStarted {
+                call_id:   "2".into(),
+                name:      "read_file".into(),
+                arguments: json!({}),
+            },
+        ];
+        assert!(super::working_files(events.iter()).is_empty());
     }
 }
