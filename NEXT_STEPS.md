@@ -1675,8 +1675,18 @@ panels-closed) and 1200×700, asserts no text row extends past its clip rect, th
 the paragraph wraps near the pane width, and that closing panels or widening the
 window widens the wrap.
 
+Bullet-list items (`markdown::Block::ListItem`) had the same non-wrapping
+`ui.label` inside `ui.horizontal` behavior and widened scroll content up to ~3300px
+(the `•` + text row never wrapped), clipping the whole conversation and pushing
+the chat input off-window. They now allocate the full pane width via
+`allocate_ui_with_layout` + `render_text_with_references` like paragraphs.
+Regression: `smoke_list_item_wraps_at_pane_width_and_does_not_widen_scroll` and
+`smoke_tool_call_snippet_does_not_widen_scroll` run the real UI at 900×700 and
+assert the message-list scroll content stays within a 32px viewport tolerance
+(catches the ~1000–4000px widening).
+
 Gate at commit (2026-11-21): fmt clean, clippy `-D warnings` clean, `cargo test
---all-targets` 401 lib + 61 UI bin + 69 integration pass.
+--all-targets` 401 lib + 63 UI bin + 69 integration pass.
 
 - [ ] 61.8 — Manual verification
   - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
