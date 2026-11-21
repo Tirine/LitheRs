@@ -1487,18 +1487,23 @@ the fix there.
 
 ### Completed — 61.6 tool lifecycle + Stop kills blocking commands (2026-11-21)
 
-- 61.6.1 Pending-tool row: `LitheApp::ui_body` renders a "Running tools" group
-  from `pending_tool_calls` while a tool executes; rows clear on Stop. Covered
-  by `smoke_pending_tool_row_visible_while_running`.
+- 61.6.1 Pending-tool row: the live status box renders outside the scrolling
+  message list (always visible while a tool executes) and is independent of the
+  "Tool calls" conversation toggle. Covered by
+  `smoke_pending_tool_row_visible_while_running`.
 - 61.6.2 Cooperative cancellation: `AgentRunOptions.cancel` threads a
   `CancellationToken` into the agent loop; `RunCommandTool` kills the child
   process group when cancelled, and `Stop` cancels the token (plus the abort
   handle). Covered by `smoke_stop_terminates_blocking_tool_and_suppresses_late_step`
   and the `cancel_terminates_blocking_command_promptly` unit test.
-- 61.6.3 Late-event suppression: `record_agent_tool_step` drops tool events once
-  `run_stopped` is set, and `stop()` clears pending rows (covered above).
+- 61.6.3 Stop semantics (final): a started-but-unfinished tool call remains
+  visible and marked interrupted after Stop, so the user sees what was cut off.
+  Late Finished events from an aborted run are dropped (`record_agent_tool_step`
+  returns while `run_stopped` is set), and a continued run adds a fresh row per
+  new call while the interrupted one stays. A brand-new Send starts a fresh
+  turn and clears pending rows (covered above).
 
-Gate at commit `85dc597`: fmt clean, clippy `-D warnings` clean, `cargo test
+Gate at commit `d98af8c`: fmt clean, clippy `-D warnings` clean, `cargo test
 --all-targets` = 401 lib + 56 UI bin + 69 integration.
 
 - [ ] 61.7 — Automated UI test harness (`egui_kittest`)
