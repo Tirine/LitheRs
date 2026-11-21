@@ -2911,9 +2911,11 @@ impl LitheApp {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
-        // Top toolbar. Panel-visibility selectors come first so they stay
-        // reachable in narrow/portrait windows where the toolbar overflows.
-        ui.horizontal(|ui| {
+        // Top toolbar. Items wrap onto additional rows when the window is too
+        // narrow to fit them on one line, so every control (including Stop)
+        // stays reachable without widening the window. Panel-visibility
+        // selectors come first so they wrap last.
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut self.panel_visibility.sessions, "Sessions");
             ui.checkbox(&mut self.panel_visibility.workspace, "Workspace");
             ui.checkbox(&mut self.panel_visibility.skills, "Skills");
@@ -3979,9 +3981,7 @@ impl LitheApp {
         self.drain_background();
 
         egui::Panel::top("toolbar").show(ui, |ui| {
-            egui::ScrollArea::horizontal().show(ui, |ui| {
-                self.toolbar(ui);
-            });
+            self.toolbar(ui);
         });
 
         egui::Panel::bottom("status_footer").show(ui, |ui| {
