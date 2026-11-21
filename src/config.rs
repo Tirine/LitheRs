@@ -161,8 +161,10 @@ pub struct Config {
     /// running summary are sent. 0 disables (forward full history).
     #[serde(default)]
     pub context_buffer_size_turns:        usize,
-    /// Optional OTLP endpoint (e.g., "http://localhost:4317"). If set, enables
-    /// OpenTelemetry tracing.
+    /// Optional OTLP endpoint for OpenTelemetry tracing/metrics. The proxy
+    /// exports over HTTP/OTLP (default port 4318), e.g.
+    /// "http://localhost:4318". This flag is read once at startup and is NOT
+    /// hot-reloaded: changing it requires a restart.
     pub otel_exporter_otlp_endpoint:      Option<String>,
     /// When true, strip a client-supplied `reasoning: "none"` field from
     /// upstream requests. Some clients (e.g. Zed) send an explicit "none"

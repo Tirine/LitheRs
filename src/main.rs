@@ -44,6 +44,12 @@ async fn main() -> anyhow::Result<()> {
         .with(env_filter)
         .with(fmt_layer);
 
+    // The OTLP exporter is optional and read once at startup (not
+    // hot-reloaded). Providers are kept alive here so we can flush them on
+    // graceful shutdown (R12).
+    let mut tracer_provider: Option<opentelemetry_sdk::trace::SdkTracerProvider> = None;
+    let mut meter_provider: Option<opentelemetry_sdk::metrics::SdkMeterProvider> = None;
+
     if let Some(endpoint) = &config.otel_exporter_otlp_endpoint {
         let resource = Resource::builder().with_service_name("lithe-proxy").build();
 
@@ -51,22 +57,24 @@ async fn main() -> anyhow::Result<()> {
             .with_http()
             .with_endpoint(endpoint)
             .build()?;
-        let tracer_provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
+        let built_tracer_provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
             .with_batch_exporter(span_exporter)
             .with_resource(resource.clone())
             .build();
-        let tracer = tracer_provider.tracer("lithe-proxy");
+        let tracer = built_tracer_provider.tracer("lithe-proxy");
         let otel_layer = tracing_opentelemetry::layer().with_tracer(tracer);
+        tracer_provider = Some(built_tracer_provider);
 
         let metric_exporter = opentelemetry_otlp::MetricExporter::builder()
             .with_http()
             .with_endpoint(endpoint)
             .build()?;
-        let meter_provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder()
+        let built_meter_provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder()
             .with_periodic_exporter(metric_exporter)
             .with_resource(resource)
             .build();
-        opentelemetry::global::set_meter_provider(meter_provider);
+        opentelemetry::global::set_meter_provider(built_meter_provider.clone());
+        meter_provider = Some(built_meter_provider);
 
         registry.with(otel_layer).init();
     } else {
@@ -135,6 +143,19 @@ async fn main() -> anyhow::Result<()> {
         } else {
             tracing::info!(path = %path.display(), "persisted final signature cache");
         }
+    }
+
+    // Flush OTel providers so buffered spans/metrics reach the collector before
+    // the process exits (R12).
+    if let Some(provider) = tracer_provider.take()
+        && let Err(error) = provider.shutdown()
+    {
+        tracing::warn!(%error, "failed to flush tracer provider");
+    }
+    if let Some(provider) = meter_provider.take()
+        && let Err(error) = provider.shutdown()
+    {
+        tracing::warn!(%error, "failed to flush meter provider");
     }
     Ok(())
 }
