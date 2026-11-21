@@ -1449,10 +1449,10 @@ Goal: the toolbar “Tool calls” checkbox currently governs two data sources
 (agent-generated steps vs chat-mode streamed tool calls); make the semantics
 explicit.
 
-- [ ] 60.1 — Distinguish sources in rendering
-  - [ ] 60.1.1 Label/group tool-call entries by origin so the toggle's effect is
+- [x] 60.1 — Distinguish sources in rendering
+  - [x] 60.1.1 Label/group tool-call entries by origin so the toggle's effect is
         understandable; update the tooltip and docs accordingly.
-  - [ ] 60.1.2 Consider separate toggles or a tri-state if both sources need
+  - [x] 60.1.2 Consider separate toggles or a tri-state if both sources need
         independent control.
 
 ## Phase 61 — Manual-smoke follow-ups: UI bugs and tool lifecycle (2026-11-20)
@@ -1500,29 +1500,30 @@ The following remain hardcoded and need flags:
 
 - [ ] 62.1 — Compaction prompt & placeholders
   - [ ] 62.1.1 Add config `compaction_summarize_instruction` (string, default =
-    current hardcoded `SUMMARIZE_INSTRUCTION`).
+        current hardcoded `SUMMARIZE_INSTRUCTION`).
   - [ ] 62.1.2 Add config `tool_elision_placeholder` (default "[tool result omitted]").
 - [ ] 62.2 — SSE finish_reason normalization toggle
   - [ ] 62.2.1 Add config `normalize_finish_reason` (bool, default true)
-    governing the stop → tool_calls rewrite (commit b0446b3).
+        governing the stop → tool_calls rewrite (commit b0446b3).
 - [ ] 62.3 — Content-filter refusal shortcut
   - [ ] 62.3.1 Add config `treat_content_filter_as_terminal` (bool, default true)
-    to enable/disable the immediate 400 path instead of retry/cooldown.
+        to enable/disable the immediate 400 path instead of retry/cooldown.
 - [ ] 62.4 — Tool steering / signature injection master switch
   - [ ] 62.4.1 Add config `enable_tool_steering` (bool, default true)
-    controlling relay-failed exclusion and thought-signature re-injection.
+        controlling relay-failed exclusion and thought-signature re-injection.
   - [ ] 62.4.2 Keep per-model `fallback_thought_signature` as-is; document precedence.
 - [ ] 62.5 — Agent skill-instruction injection
   - [ ] 62.5.1 Add config `inject_active_skill_instructions` (bool, default true)
-    for the `[Skills]` system message in the agent loop.
+        for the `[Skills]` system message in the agent loop.
 - [ ] 62.6 — Validation strictness
   - [ ] 62.6.1 Add config `strict_request_validation` (bool, default true);
-    when false, unknown/invalid optional fields are ignored instead of 400.
+        when false, unknown/invalid optional fields are ignored instead of 400.
 - [ ] 62.7 — Verification
   - [ ] 62.7.1 Unit tests for each new flag's default and effect; integration test
-    for at least one opt-out case.
+        for at least one opt-out case.
   - [ ] 62.7.2 Update README config docs, `config.example.json`, and the config
-    view in lithe-ui.
+        view in lithe-ui.
+
 ## Phase 63 — API Specification (OpenAPI)
 
 Goal: formalize the proxy's OpenAI-compatible surface as an OpenAPI document so
@@ -1653,4 +1654,3 @@ deployment.
 - [ ] 71.2 — Docs
   - [ ] 71.2.1 Add a `DEPLOYMENT.md` covering Docker, systemd, config-first
         run, hot-reload caveats, and log filtering (`RUST_LOG`).
-

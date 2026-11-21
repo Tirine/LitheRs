@@ -2141,6 +2141,7 @@ impl LitheApp {
             ui.separator();
             if ui
                 .checkbox(&mut self.show_tool_calls, "Tool calls")
+                .on_hover_text("Show tool calls from agent steps and chat-mode streams")
                 .changed()
             {
                 let state = ui_state::UiState {
