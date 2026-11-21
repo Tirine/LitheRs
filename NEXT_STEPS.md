@@ -2001,10 +2001,11 @@ UI is as easy to work with as the rest of the repo.
       holds entry, fonts, the struct, and `impl eframe::App`.
 - [x] 72.4 — No module exceeds ~1500 lines (largest: `conversation.rs` ~770);
       no helper duplicated across modules after extraction.
-- [x] 72.5 — Automated verification: fmt clean, clippy `-D warnings` clean,
-      `cargo test --all-targets` green (401 lib + 63 UI + 69 integration),
-      including every `tests/unit/ui*` smoke test. Manual spot-check of the
-      conversation view (render, scroll, tool calls, chat input) remains open.
+- [ ] 72.5 — Verification: automated gates pass (fmt clean, clippy `-D
+    warnings` clean, `cargo test --all-targets` green: 401 lib + 63 UI + 69
+      integration, including every `tests/unit/ui*` smoke test). Manual
+      spot-check of the conversation view (render, scroll, tool calls, chat
+      input) still open.
 
 ## Phase 73 — Full clean-code review of the UI
 
