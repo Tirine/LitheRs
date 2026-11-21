@@ -1693,3 +1693,81 @@ deployment.
 - [ ] 71.2 — Docs
   - [ ] 71.2.1 Add a `DEPLOYMENT.md` covering Docker, systemd, config-first
         run, hot-reload caveats, and log filtering (`RUST_LOG`).
+
+## Review follow-ups (2026-11-21 code review verdict)
+
+Goal: address findings from the read-only full review of everything since the
+Phase 58 review (Phases 59–66.2, the proxy fixes, and the egui 0.37 upgrade).
+All locations verified against current source. No confirmed high-severity
+correctness bug was found; these are robustness/perf/docs gaps.
+
+### Proxy / SSE
+
+- [ ] R1 — SSE buffering guard: `find_sse_event_end` only recognizes `\n\n` /
+      `\r\n\r\n`; a single-`\n`-terminated upstream stream buffers the whole
+      response until flush, destroying streaming (sse.rs:32-48). Add a guard or
+      documented assumption + test.
+- [ ] R2 — `rewrite_data_payload` finds `data:` by byte-substring search; if an
+      earlier field (event/id/comment) contains `data:` the rebuilt event is
+      corrupted (sse.rs:52-75). Scan lines for one starting with `data:`.
+- [ ] R3 — Normalizer allocation nits: disabled path clones every chunk
+      (`bytes.to_vec()`), enabled path allocates a lossy String + Value per event
+      (sse.rs:156-168, 86-100). Reuse buffers; borrow `Bytes` when disabled.
+- [ ] R4 — Multi-choice streams: the finish_reason rewrite only inspects
+      `choices[0]` (sse.rs:104-124). Fine for single-completion; document or
+      generalize.
+- [ ] R5 — Test gap: no integration test asserts a rewritten finish_reason
+      crosses `stream_response` to the client; `normalize_finish_reason=false`
+      opt-out has no effect test.
+
+### Compaction / context buffering
+
+- [ ] R6 — Turns mode never enforces a token bound: a single oversized message or
+      tool payload is preserved verbatim regardless of budget, contradicting the
+      `plan_compaction` contract (compaction.rs:54-58). Cap the tail or document
+      the tradeoff.
+- [ ] R7 — Forced tool-exchange user messages increment `kept_turns`, so a
+      multi-turn pending exchange can inflate the retained window past
+      `window_size_turns` (compaction.rs:89-98). Skip counting forced pulls.
+- [ ] R8 — `buffer_preview` uses `DEFAULT_COMPACTOR_BUDGET` while `compact_history`
+      uses `router.min_response_context_any()`; preview counts can diverge from
+      the applied plan (compaction.rs:156 vs 405-411). Use the same budget source.
+- [ ] R9 — `context_buffer_size_turns > 0` is a silent no-op without a compactor
+      model (`router.has_compactor_any()`) (mod.rs:701-702). Warn at
+      validate/startup.
+- [ ] R10 — Test gaps: compaction window edge cases (empty history, window >=
+      history turns, summary retained as head on the next compaction).
+
+### Observability (OTel)
+
+- [ ] R11 — Config doc example uses OTLP gRPC port 4317 but the code builds HTTP
+      exporters (default port 4318); users following the docs hit the wrong
+      port/protocol and silently lose telemetry (config.rs:132, main.rs:47-74).
+- [ ] R12 — OTel is startup-only: hot-reload of
+      `otel_exporter_otlp_endpoint` silently has no effect; no graceful shutdown /
+      flush of the tracer/meter providers (main.rs:47-74). Document the
+      non-hot-reloadable flag; add shutdown hooks.
+
+### OpenAPI
+
+- [ ] R13 — Spec documents 4 of 7 served routes; add `/openapi.json`,
+      `/v1/admin/`, `/v1/admin/signatures` (docs/openapi.json vs main.rs:101-109)
+      and extend the endpoint-list test.
+
+### UI
+
+- [ ] R14 — Status footer serializes and re-tokenizes the whole conversation every
+      frame (lithe-ui.rs:2944-2945). Cache keyed on message change/append.
+- [ ] R15 — Workspace refresh runs git synchronously on the UI thread;
+      `worktree_diffs` spawns one subprocess per changed file (lithe-ui.rs:
+      1584-1600, git_status.rs:93-129). Move to a background task and/or batch
+      into one `git diff HEAD -- <all>` invocation.
+- [ ] R16 — `open_file_line` is stored and shown in the title but never jumps the
+      editor to that line (lithe-ui.rs:345-351, 1308-1312, 2788-2791). Implement
+      the jump.
+- [ ] R17 — Stale search state after a summarize replaces messages; clear search
+      after applying a summary (lithe-ui.rs:1557-1568).
+- [ ] R18 — Reference rendering re-runs the regex and an `is_file()` stat per match
+      per frame (lithe-ui.rs:1272-1274). Cache per text span.
+- [ ] R19 — Harness test `harness_ui_has_toolbar_heading` is a no-op TODO
+      asserting nothing (tests/unit/ui.rs:67-74). Replace with a working query.

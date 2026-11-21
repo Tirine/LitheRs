@@ -2230,6 +2230,62 @@ async fn streaming_reasoning_delta_passes_through() {
     assert!(raw.contains("\"content\":\"hi\""));
 }
 
+const TOOL_CALLS_CHUNK: &str = concat!(
+    "data: {\"id\":\"1\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_1\",",
+    "\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}]}}]}\n\n"
+);
+const STOP_FINISH_CHUNK: &str =
+    "data: {\"id\":\"1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stream_tool_calls_stop_is_rewritten_for_client() {
+    // Gemini sends a tool_calls delta then a terminal finish_reason="stop";
+    // the proxy must rewrite that "stop" to "tool_calls" in what the client
+    // receives so agent loops continue.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = AxumRouter::new()
+        .route(
+            "/v1/chat/completions",
+            post(|Json(_body): Json<Value>| {
+                async move {
+                    let chunks: Vec<Result<bytes::Bytes, std::convert::Infallible>> = vec![
+                        Ok(bytes::Bytes::from_static(TOOL_CALLS_CHUNK.as_bytes())),
+                        Ok(bytes::Bytes::from_static(STOP_FINISH_CHUNK.as_bytes())),
+                        Ok(bytes::Bytes::from_static(b"data: [DONE]\n\n")),
+                    ];
+                    let stream = futures::stream::iter(chunks)
+                        .map(|c| c.map_err(|_| axum::Error::new("never")));
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from_stream(stream))
+                        .unwrap()
+                }
+            }),
+        )
+        .with_state(());
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        5,
+    );
+    let proxy = start_proxy(cfg).await;
+    let (status, value) = chat(&proxy, "m", true).await;
+    assert_eq!(status, StatusCode::OK);
+    let raw = value["raw"].as_str().unwrap_or("");
+    assert!(raw.contains("\"finish_reason\":\"tool_calls\""), "{raw}");
+    assert!(!raw.contains("\"finish_reason\":\"stop\""), "{raw}");
+}
+
 async fn start_reasoning_upstream() -> (u16, Arc<AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
