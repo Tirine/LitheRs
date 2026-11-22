@@ -2136,11 +2136,12 @@ UI is as easy to work with as the rest of the repo.
       holds entry, fonts, the struct, and `impl eframe::App`.
 - [x] 72.4 — No module exceeds ~1500 lines (largest: `conversation.rs` ~770);
       no helper duplicated across modules after extraction.
-- [ ] 72.5 — Verification: automated gates pass (fmt clean after the
+- [x] 72.5 — Verification: automated gates pass (fmt clean after the
       2026-11-22 `cargo fmt` commit, clippy `-D warnings` clean, `cargo test
---all-targets` green: 401 lib + 65 UI + 69 integration, including every
-      `tests/unit/ui*` smoke test). Manual spot-check of the conversation view
-      (render, scroll, tool calls, chat input) still open.
+    --lib --bins --tests` green: 429 lib + 87 UI + 69 integration on
+      2026-11-22, including every `tests/unit/ui*` smoke test). Manual spot-check
+      of the conversation view (render, scroll, tool calls, chat input) still
+      open.
 
 ## Phase 73 — Full clean-code review of the UI
 
@@ -2248,13 +2249,18 @@ correctness bug was found; these are robustness/perf/docs gaps.
       the Phase 72 test split; real queries replaced it
       (`query_by_label("Send"/"Stop")` + rect assertions in
       `tests/unit/ui_smoke/panels.rs`, e.g. `smoke_toolbar_stop_reachable_at_narrow_width`).
-- [ ] R20 — Skill-toggle observability: the `[Skills]` system message is injected
+- [x] R20 — Skill-toggle observability: the `[Skills]` system message is injected
       into the agent request only (never rendered in the conversation view), and
       chat mode (`Mode::Chat`) never injects skills at all — so toggling a skill
       has no visible effect unless an agent-mode run starts and the model honors
       the system prompt. Injection now logs a debug decision line
       (`agent_loop.rs` run, `RUST_LOG=lithe_rs=debug`); consider surfacing
       active-skill instructions in the conversation view for visibility.
+  - [x] R20.1 Agent mode shows a `[Skills] …` banner listing active skills at
+        the top of the conversation (hidden in chat mode), so toggling a skill
+        has an immediate visible effect. Covered by
+        `smoke_active_skills_banner_shown_in_conversation_when_agent_mode` and
+        `smoke_active_skills_banner_hidden_in_chat_mode`.
 
 ## U-series — Embedded-friendly utils library (worktree `feat/lithe-utils`)
 

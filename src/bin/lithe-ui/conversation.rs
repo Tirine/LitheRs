@@ -280,6 +280,25 @@ impl LitheApp {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 self.paging_header(ui);
+                // R20: in agent mode, show the active skills as a `[Skills]`
+                // banner at the top of the conversation so a skill toggle has a
+                // visible effect (the same text is prepended to agent
+                // requests).
+                if self.mode == Mode::Agent {
+                    let active = {
+                        let agent_state = self.agent_state.lock().unwrap();
+                        agent_state.active_skills().to_vec()
+                    };
+                    if !active.is_empty() {
+                        ui.add_space(4.0);
+                        ui.group(|ui| {
+                            ui.label(format!(
+                                "[Skills] {} — active skills for agent runs",
+                                active.join(", ")
+                            ));
+                        });
+                    }
+                }
                 if let Some((preview, _turns)) = self.summarize_preview {
                     ui.add_space(4.0);
                     ui.group(|ui| {

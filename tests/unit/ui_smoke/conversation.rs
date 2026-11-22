@@ -58,6 +58,83 @@ fn smoke_hide_older_paging_toggles() {
     );
 }
 
+/// Minimal skill stub for UI tests: deterministically registerable without
+/// depending on the repository's `.agents/skills/` directory.
+struct TestSkill;
+
+impl lithe_rs::proxy::agent::Skill for TestSkill {
+    fn name(&self) -> &str { "test-skill" }
+
+    fn description(&self) -> &str { "Test skill" }
+
+    fn instructions(&self) -> Option<&str> { Some("Be concise.") }
+}
+
+#[test]
+fn smoke_active_skills_banner_shown_in_conversation_when_agent_mode() {
+    // R20 (2026-11-22): toggling a skill must have a visible effect in the
+    // conversation view. In agent mode with active skills, a `[Skills]`
+    // banner lists them at the top of the message list.
+    let (_dir, mut app) = test_app();
+    app.mode = Mode::Agent;
+    let skill = std::sync::Arc::new(TestSkill) as std::sync::Arc<dyn lithe_rs::proxy::agent::Skill>;
+    {
+        let mut agent_state = app.agent_state.lock().unwrap();
+        assert!(
+            agent_state.register_skill(skill.clone()),
+            "register test skill"
+        );
+        assert!(
+            agent_state.activate_skill("test-skill"),
+            "activate test skill"
+        );
+    }
+    app.skills.push(skill);
+
+    let mut harness = create_harness(app);
+    harness.run();
+
+    let banner = harness
+        .query_all_by(|n| n.value().is_some_and(|v| v.contains("[Skills]")))
+        .next()
+        .expect("active-skills banner");
+    assert!(
+        banner.value().is_some_and(|v| v.contains("test-skill")),
+        "banner lists the active skill, got {:?}",
+        banner.value()
+    );
+}
+
+#[test]
+fn smoke_active_skills_banner_hidden_in_chat_mode() {
+    // Chat mode never injects skills; the banner must not appear there.
+    let (_dir, mut app) = test_app();
+    let skill = std::sync::Arc::new(TestSkill) as std::sync::Arc<dyn lithe_rs::proxy::agent::Skill>;
+    {
+        let mut agent_state = app.agent_state.lock().unwrap();
+        assert!(
+            agent_state.register_skill(skill.clone()),
+            "register test skill"
+        );
+        assert!(
+            agent_state.activate_skill("test-skill"),
+            "activate test skill"
+        );
+    }
+    app.skills.push(skill);
+
+    let mut harness = create_harness(app);
+    harness.run();
+
+    assert_eq!(
+        harness
+            .query_all_by(|n| n.value().is_some_and(|v| v.contains("[Skills]")))
+            .count(),
+        0,
+        "no skills banner in chat mode"
+    );
+}
+
 #[test]
 fn smoke_tool_calls_toggle_gates_visibility() {
     let (_dir, mut app) = test_app_with_config(
