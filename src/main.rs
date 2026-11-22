@@ -81,6 +81,7 @@ async fn main() -> anyhow::Result<()> {
         registry.init();
     }
     tracing::info!(
+        target: "lithe_rs",
         path = %config_path.display(),
         models = config.models.len(),
         listen_addr = %config.listen_addr,
@@ -104,7 +105,7 @@ async fn main() -> anyhow::Result<()> {
 
     let listen_addr = state.0.cfg().listen_addr.clone();
     let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
-    tracing::info!(addr = %listener.local_addr()?, "listening");
+    tracing::info!(target: "lithe_rs", addr = %listener.local_addr()?, "listening");
 
     let app = AxumRouter::new()
         .route("/healthz", get(healthz))
@@ -128,9 +129,9 @@ async fn main() -> anyhow::Result<()> {
         let current_router = state_arc.router.read().unwrap().clone();
         let snap = current_router.limiter_snapshot();
         if let Err(error) = persist::write_state(&path, &snap) {
-            tracing::warn!(%error, "failed to persist final limiter state");
+            tracing::warn!(target: "lithe_rs", %error, "failed to persist final limiter state");
         } else {
-            tracing::info!(path = %path.display(), "persisted final limiter state");
+            tracing::info!(target: "lithe_rs", path = %path.display(), "persisted final limiter state");
         }
     }
     if let Some(handle) = boot.signature_writer {
@@ -139,9 +140,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(path) = boot.signatures_state_path {
         let snap = state_arc.signatures.lock().unwrap().snapshot();
         if let Err(error) = persist::write_signatures(&path, &snap) {
-            tracing::warn!(%error, "failed to persist final signature cache");
+            tracing::warn!(target: "lithe_rs", %error, "failed to persist final signature cache");
         } else {
-            tracing::info!(path = %path.display(), "persisted final signature cache");
+            tracing::info!(target: "lithe_rs", path = %path.display(), "persisted final signature cache");
         }
     }
 
@@ -150,12 +151,12 @@ async fn main() -> anyhow::Result<()> {
     if let Some(provider) = tracer_provider.take()
         && let Err(error) = provider.shutdown()
     {
-        tracing::warn!(%error, "failed to flush tracer provider");
+        tracing::warn!(target: "lithe_rs", %error, "failed to flush tracer provider");
     }
     if let Some(provider) = meter_provider.take()
         && let Err(error) = provider.shutdown()
     {
-        tracing::warn!(%error, "failed to flush meter provider");
+        tracing::warn!(target: "lithe_rs", %error, "failed to flush meter provider");
     }
     Ok(())
 }
@@ -192,11 +193,11 @@ async fn wait_for_signal() {
 /// time instead of waiting for providers to finish streaming.
 async fn shutdown_signal(state: Arc<AppState>) {
     wait_for_signal().await;
-    tracing::info!("shutdown signal received; draining in-flight requests");
+    tracing::info!(target: "lithe_rs", "shutdown signal received; draining in-flight requests");
 
     tokio::spawn(async move {
         wait_for_signal().await;
-        tracing::warn!("second signal received; forcing immediate exit");
+        tracing::warn!(target: "lithe_rs", "second signal received; forcing immediate exit");
         std::process::exit(130);
     });
 
@@ -205,6 +206,7 @@ async fn shutdown_signal(state: Arc<AppState>) {
         tokio::time::sleep(grace).await;
         let aborted = state.inflight_sse.abort_all();
         tracing::info!(
+            target: "lithe_rs",
             aborted,
             "aborted in-flight SSE upstream streams after grace period"
         );
