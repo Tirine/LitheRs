@@ -77,12 +77,22 @@ impl LitheApp {
     }
 
     /// Drain background channels (agent events, pending sends, automations)
-    /// and refresh scheduler lists at most once per second.
+    /// and refresh scheduler lists at most once per second (H3).
     pub(crate) fn drain_background(&mut self) {
-        // Drain any pending agent events into the inspector log and, when the
-        // tool-call view is enabled, surface completed tool steps into the
-        // conversation. Events are collected first so processing does not
-        // hold a borrow of `self` while mutating it.
+        self.drain_agent_events();
+        self.drain_pending_sends();
+        self.drain_automations();
+        self.drain_summarize();
+        self.refresh_scheduler_lists_if_due();
+        self.apply_workspace_scan_if_ready();
+        self.maybe_start_workspace_scan();
+    }
+
+    /// Drain pending agent events into the inspector log and, when the
+    /// tool-call view is enabled, surface completed tool steps into the
+    /// conversation. Events are collected first so processing does not hold a
+    /// borrow of `self` while mutating it.
+    fn drain_agent_events(&mut self) {
         if let Some(rx) = &mut self.agent_events_rx {
             let mut events = Vec::new();
             while let Ok(ev) = rx.try_recv() {
@@ -99,8 +109,10 @@ impl LitheApp {
                 }
             }
         }
+    }
 
-        // Drain due pending sends from the background scheduler.
+    /// Drain due pending sends from the background scheduler.
+    fn drain_pending_sends(&mut self) {
         if let Some(rx) = &mut self.pending_rx {
             while let Ok(send) = rx.try_recv() {
                 self.pending_due.push_back(send);
@@ -109,8 +121,10 @@ impl LitheApp {
         if !self.pending_due.is_empty() && !self.loading {
             self.drain_queue();
         }
+    }
 
-        // Drain due automation runs from the background scheduler.
+    /// Drain due automation runs from the background scheduler.
+    fn drain_automations(&mut self) {
         if let Some(rx) = &mut self.automation_rx {
             while let Ok(run) = rx.try_recv() {
                 self.automation_fire.push_back(run);
@@ -119,8 +133,10 @@ impl LitheApp {
         while let Some(run) = self.automation_fire.pop_front() {
             self.fire_automation(run);
         }
+    }
 
-        // Drain manual summarize result (Phase 65.3).
+    /// Drain a manual summarize result (Phase 65.3).
+    fn drain_summarize(&mut self) {
         if let Some(rx) = &mut self.summarize_rx
             && let Ok(outcome) = rx.try_recv()
         {
@@ -147,15 +163,19 @@ impl LitheApp {
                 },
             }
         }
+    }
 
-        // Refresh the pending-send list at most once per second.
+    /// Refresh the pending-send and automation lists at most once per second.
+    fn refresh_scheduler_lists_if_due(&mut self) {
         if self.last_pending_refresh.elapsed() >= std::time::Duration::from_secs(1) {
             self.refresh_pending_list();
             self.refresh_automations();
             self.last_pending_refresh = std::time::Instant::now();
         }
+    }
 
-        // Apply a completed background workspace scan, then allow the next one.
+    /// Apply a completed background workspace scan, then allow the next one.
+    fn apply_workspace_scan_if_ready(&mut self) {
         if let Some((status, diffs)) = self.workspace_rx.as_mut().and_then(|rx| rx.try_recv().ok())
         {
             self.git_status = status;
@@ -163,9 +183,11 @@ impl LitheApp {
             self.last_workspace_refresh = std::time::Instant::now();
             self.workspace_rx = None;
         }
+    }
 
-        // Periodic workspace refresh: kick off a background scan when the
-        // panel is visible, the interval elapsed, and no scan is running.
+    /// Kick off a background workspace scan when the panel is visible, the
+    /// interval elapsed, and no scan is running.
+    fn maybe_start_workspace_scan(&mut self) {
         if self.panel_visibility.is_visible(panels::Panel::Workspace) && self.workspace_rx.is_none()
         {
             let interval = self

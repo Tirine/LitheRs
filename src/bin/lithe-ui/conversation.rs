@@ -1,5 +1,15 @@
 use crate::*;
 
+/// Deferred actions collected while rendering messages, applied after the
+/// render loop holds no borrows of `self` (H1).
+#[derive(Default)]
+struct MessageActions {
+    retry_requested:      bool,
+    tool_retry_requested: Option<String>,
+    open_requested:       Option<FileReference>,
+    thinking_toggles:     Vec<(usize, bool)>,
+}
+
 impl LitheApp {
     pub(crate) fn save_history(&mut self) {
         let Some(id) = self.current_session_id.clone() else {
@@ -34,18 +44,21 @@ impl LitheApp {
         self.cached_token_estimate
     }
 
-    /// Estimate tokens for the pending turn: the current conversation plus the
-    /// draft input (and any injected scratchpad context), via the proxy's
-    /// estimate path (70.3).
-    pub(crate) fn pending_turn_token_estimate(&self) -> u64 {
-        let mut msgs = self.conversation_messages();
+    /// Estimate tokens for the pending turn: the cached conversation estimate
+    /// plus the draft input (and any injected scratchpad context). Only the
+    /// small draft/scratchpad delta is estimated per frame; the conversation
+    /// base is the version-gated cache, so typing does not re-serialize the
+    /// whole conversation every frame (R14 regression fix, H2).
+    pub(crate) fn pending_turn_token_estimate(&mut self) -> u64 {
+        let base = self.conversation_tokens();
+        let mut extra = Vec::new();
         if !self.input.trim().is_empty() {
-            msgs.push(json!({"role": "user", "content": self.input}));
+            extra.push(json!({"role": "user", "content": self.input}));
         }
         if let Some(system) = self.scratchpad_system_message() {
-            msgs.insert(0, system);
+            extra.insert(0, system);
         }
-        lithe_rs::proxy::estimate_messages_tokens(&msgs)
+        base + lithe_rs::proxy::estimate_messages_tokens(&extra)
     }
 
     /// Bump the message version so cached per-frame values are recomputed.
@@ -241,10 +254,10 @@ impl LitheApp {
     }
 
     pub(crate) fn message_list(&mut self, ui: &mut egui::Ui) {
-        // Message list.
-        let mut retry_requested = false;
-        let mut tool_retry_requested: Option<String> = None;
-        let mut open_requested: Option<FileReference> = None;
+        // Message list: orchestration only; per-message rendering lives in
+        // `render_message_card` (H1). Deferred actions are collected while
+        // rendering (the loop borrows `self.messages`) and applied here.
+        let mut actions = MessageActions::default();
         let scroll_target = self.need_scroll_to.take();
         let search_active = !self.search_query.trim().is_empty() && !self.search_results.is_empty();
         let scroll_out = egui::ScrollArea::vertical()
@@ -252,49 +265,7 @@ impl LitheApp {
             .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if self.visible > self.visible_messages && ui.button("Hide older").clicked() {
-                        self.visible = lithe_rs::proxy::paging::page_collapse(
-                            self.visible,
-                            self.visible_messages,
-                            self.messages.len(),
-                        );
-                    }
-                    if self.messages.len() > self.visible
-                        && ui
-                            .button(format!(
-                                "See older… ({} more)",
-                                self.messages.len() - self.visible
-                            ))
-                            .clicked()
-                    {
-                        self.visible = lithe_rs::proxy::paging::page_more(
-                            self.visible,
-                            self.show_more_increment,
-                            self.messages.len(),
-                        );
-                    }
-                    ui.separator();
-                    if ui.button("Summarize").clicked() {
-                        let msgs = self.conversation_messages();
-                        let window_size = self
-                            .state
-                            .0
-                            .config
-                            .read()
-                            .unwrap()
-                            .context_buffer_size_turns;
-                        let budget = self
-                            .state
-                            .0
-                            .router()
-                            .min_response_context_any()
-                            .unwrap_or(DEFAULT_COMPACTOR_BUDGET);
-                        let preview =
-                            lithe_rs::proxy::compaction::buffer_preview(&msgs, window_size, budget);
-                        self.summarize_preview = Some((preview, window_size));
-                    }
-                });
+                self.paging_header(ui);
                 if let Some((preview, _turns)) = self.summarize_preview {
                     ui.add_space(4.0);
                     ui.group(|ui| {
@@ -322,9 +293,6 @@ impl LitheApp {
                 ui.add_space(4.0);
                 let start =
                     lithe_rs::proxy::paging::visible_start(self.visible, self.messages.len());
-                // Reasoning-block toggle clicks are collected here and applied
-                // after the loop, since the loop borrows `self.messages`.
-                let mut thinking_toggles: Vec<(usize, bool)> = Vec::new();
                 for (i, msg) in self.messages[start..].iter().enumerate() {
                     let index = start + i;
                     let is_match = search_active && self.search_results.contains(&index);
@@ -333,175 +301,7 @@ impl LitheApp {
                         .map(|c| self.search_results.get(c) == Some(&index))
                         .unwrap_or(false);
                     let group_resp = ui.push_id(index, |ui| {
-                        ui.group(|ui| {
-                            // Fill the pane so wrapped text tracks the real
-                            // available width (side panels open/closed and
-                            // resized) instead of the group collapsing to its
-                            // content width and wrapping early.
-                            ui.set_min_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.strong(&msg.role);
-                                if ui.small_button("Copy").clicked() {
-                                    ui.ctx().copy_text(msg.content.clone());
-                                }
-                                // Retry regenerates the most recent completed
-                                // assistant reply (re-runs its turn).
-                                if !self.loading
-                                    && msg.role == "assistant"
-                                    && index == self.messages.len() - 1
-                                    && ui.small_button("Retry").clicked()
-                                {
-                                    retry_requested = true;
-                                }
-                            });
-                            if self.show_reasoning
-                                && let Some(reasoning) = &msg.reasoning
-                            {
-                                let is_streaming = self.loading
-                                    && index == self.messages.len() - 1
-                                    && msg.role == "assistant";
-                                if let Some(now_open) = render_reasoning_block(
-                                    ui,
-                                    is_streaming,
-                                    self.auto_fold_reasoning,
-                                    self.expanded_thinking.contains(&index),
-                                    reasoning,
-                                ) {
-                                    thinking_toggles.push((index, now_open));
-                                }
-                            }
-                            if self.show_tool_calls && !msg.tool_calls.is_empty() {
-                                ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
-                                    for call in &msg.tool_calls {
-                                        let id = call["id"].as_str().unwrap_or("");
-                                        let name = call["function"]["name"].as_str().unwrap_or("?");
-                                        let arguments =
-                                            call["function"]["arguments"].as_str().unwrap_or("");
-                                        // Link-aware rendering: file/line paths
-                                        // in the
-                                        // call (and its result) open the editor
-                                        // (69.2).
-                                        self.render_text_with_references(
-                                            ui,
-                                            &format!("{name}({arguments})"),
-                                            &mut open_requested,
-                                        );
-                                        if let Some(result) = call["result"].as_str() {
-                                            let snippet =
-                                                truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
-                                            let is_error = result.trim_start().starts_with("Error");
-                                            ui.horizontal(|ui| {
-                                                self.render_text_with_references(
-                                                    ui,
-                                                    &format!("→ {snippet}"),
-                                                    &mut open_requested,
-                                                );
-                                                // Per-step retry (70.2): resume
-                                                // from just before this failed
-                                                // tool call.
-                                                if is_error
-                                                    && !self.loading
-                                                    && !id.is_empty()
-                                                    && ui.small_button("Retry").clicked()
-                                                {
-                                                    tool_retry_requested = Some(id.to_string());
-                                                }
-                                            });
-                                        }
-                                    }
-                                });
-                            }
-                            if is_match {
-                                let ranges = lithe_rs::proxy::search::match_ranges(
-                                    &msg.content,
-                                    &self.search_query,
-                                    self.search_regex,
-                                );
-                                render_search_highlighted(ui, &msg.content, &ranges, is_current);
-                            } else {
-                                // Render content as markdown.
-                                for block in markdown::parse(&msg.content) {
-                                    match block {
-                                        markdown::Block::Paragraph(spans) => {
-                                            // Wrap at the full available width
-                                            // so the
-                                            // paragraph tracks the real pane
-                                            // width
-                                            // (side panels open/closed and
-                                            // resized)
-                                            // instead of the layout collapsing
-                                            // toward
-                                            // content. `with_layout` only
-                                            // claims the
-                                            // height the text actually uses.
-                                            ui.with_layout(
-                                                egui::Layout::left_to_right(egui::Align::Min)
-                                                    .with_main_wrap(true),
-                                                |ui| {
-                                                    for span in spans {
-                                                        match span {
-                                                            markdown::Span::Text(t) => {
-                                                                self.render_text_with_references(
-                                                                    ui,
-                                                                    &t,
-                                                                    &mut open_requested,
-                                                                );
-                                                            },
-                                                            markdown::Span::InlineCode(c) => {
-                                                                ui.code(c);
-                                                            },
-                                                            markdown::Span::Bold(b) => {
-                                                                ui.strong(b);
-                                                            },
-                                                        }
-                                                    }
-                                                },
-                                            );
-                                        },
-                                        markdown::Block::CodeBlock { lang, code } => {
-                                            ui.add_space(4.0);
-                                            ui.group(|ui| {
-                                                ui.horizontal(|ui| {
-                                                    let label = if lang.is_empty() {
-                                                        "text"
-                                                    } else {
-                                                        &lang
-                                                    };
-                                                    ui.weak(format!("lang: {label}"));
-                                                    if ui.button("Copy").clicked() {
-                                                        ui.ctx().copy_text(code.clone());
-                                                    }
-                                                });
-                                                ui.add(
-                                                    egui::TextEdit::multiline(&mut code.as_str())
-                                                        .code_editor()
-                                                        .desired_width(f32::INFINITY),
-                                                );
-                                            });
-                                            ui.add_space(4.0);
-                                        },
-                                        markdown::Block::ListItem(item) => {
-                                            // Wrap at the pane width like a
-                                            // paragraph; a flat `ui.label`
-                                            // keeps its natural width and
-                                            // widens the scroll content.
-                                            ui.with_layout(
-                                                egui::Layout::left_to_right(egui::Align::Min)
-                                                    .with_main_wrap(true),
-                                                |ui| {
-                                                    ui.label("•");
-                                                    self.render_text_with_references(
-                                                        ui,
-                                                        &item,
-                                                        &mut open_requested,
-                                                    );
-                                                },
-                                            );
-                                        },
-                                    }
-                                }
-                            }
-                        })
+                        self.render_message_card(ui, index, msg, is_match, is_current, &mut actions)
                     });
                     if scroll_target == Some(index) {
                         ui.scroll_to_rect(
@@ -511,7 +311,7 @@ impl LitheApp {
                     }
                     ui.add_space(4.0);
                 }
-                for (index, now_open) in thinking_toggles {
+                for (index, now_open) in std::mem::take(&mut actions.thinking_toggles) {
                     if now_open {
                         self.expanded_thinking.insert(index);
                     } else {
@@ -532,15 +332,232 @@ impl LitheApp {
             "message_list scroll geometry"
         );
 
-        if retry_requested {
+        if actions.retry_requested {
             self.retry();
         }
-        if let Some(call_id) = tool_retry_requested {
+        if let Some(call_id) = actions.tool_retry_requested {
             self.retry_tool_step(&call_id);
         }
-        if let Some(r) = open_requested {
+        if let Some(r) = actions.open_requested {
             self.open_file_at(&r);
         }
+    }
+
+    /// Paging header row: hide/show older messages and the Summarize entry.
+    fn paging_header(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if self.visible > self.visible_messages && ui.button("Hide older").clicked() {
+                self.visible = lithe_rs::proxy::paging::page_collapse(
+                    self.visible,
+                    self.visible_messages,
+                    self.messages.len(),
+                );
+            }
+            if self.messages.len() > self.visible
+                && ui
+                    .button(format!(
+                        "See older… ({} more)",
+                        self.messages.len() - self.visible
+                    ))
+                    .clicked()
+            {
+                self.visible = lithe_rs::proxy::paging::page_more(
+                    self.visible,
+                    self.show_more_increment,
+                    self.messages.len(),
+                );
+            }
+            ui.separator();
+            if ui.button("Summarize").clicked() {
+                let msgs = self.conversation_messages();
+                let window_size = self
+                    .state
+                    .0
+                    .config
+                    .read()
+                    .unwrap()
+                    .context_buffer_size_turns;
+                let budget = self
+                    .state
+                    .0
+                    .router()
+                    .min_response_context_any()
+                    .unwrap_or(DEFAULT_COMPACTOR_BUDGET);
+                let preview =
+                    lithe_rs::proxy::compaction::buffer_preview(&msgs, window_size, budget);
+                self.summarize_preview = Some((preview, window_size));
+            }
+        });
+    }
+
+    /// Render one message card: role header, reasoning block, tool calls, and
+    /// content (search-highlighted or markdown). Mutations are deferred
+    /// through `actions` so callers can apply them after the render loop ends
+    /// without holding borrows across it.
+    fn render_message_card(
+        &self,
+        ui: &mut egui::Ui,
+        index: usize,
+        msg: &Message,
+        is_match: bool,
+        is_current: bool,
+        actions: &mut MessageActions,
+    ) -> egui::InnerResponse<()> {
+        ui.group(|ui| {
+            // Fill the pane so wrapped text tracks the real available width
+            // (side panels open/closed and resized) instead of the group
+            // collapsing to its content width and wrapping early.
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.strong(&msg.role);
+                if ui.small_button("Copy").clicked() {
+                    ui.ctx().copy_text(msg.content.clone());
+                }
+                // Retry regenerates the most recent completed assistant reply
+                // (re-runs its turn).
+                if !self.loading
+                    && msg.role == "assistant"
+                    && index == self.messages.len() - 1
+                    && ui.small_button("Retry").clicked()
+                {
+                    actions.retry_requested = true;
+                }
+            });
+            if self.show_reasoning
+                && let Some(reasoning) = &msg.reasoning
+            {
+                let is_streaming =
+                    self.loading && index == self.messages.len() - 1 && msg.role == "assistant";
+                if let Some(now_open) = render_reasoning_block(
+                    ui,
+                    is_streaming,
+                    self.auto_fold_reasoning,
+                    self.expanded_thinking.contains(&index),
+                    reasoning,
+                ) {
+                    actions.thinking_toggles.push((index, now_open));
+                }
+            }
+            if self.show_tool_calls && !msg.tool_calls.is_empty() {
+                self.render_tool_calls(ui, msg, actions);
+            }
+            if is_match {
+                let ranges = lithe_rs::proxy::search::match_ranges(
+                    &msg.content,
+                    &self.search_query,
+                    self.search_regex,
+                );
+                render_search_highlighted(ui, &msg.content, &ranges, is_current);
+            } else {
+                // Render content as markdown.
+                for block in markdown::parse(&msg.content) {
+                    match block {
+                        markdown::Block::Paragraph(spans) => {
+                            // Wrap at the full available width so the
+                            // paragraph tracks the real pane width
+                            // (side panels open/closed and resized)
+                            // instead of the layout collapsing toward
+                            // content. `with_layout` only claims the
+                            // height the text actually uses.
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+                                |ui| {
+                                    for span in spans {
+                                        match span {
+                                            markdown::Span::Text(t) => {
+                                                self.render_text_with_references(
+                                                    ui,
+                                                    &t,
+                                                    &mut actions.open_requested,
+                                                );
+                                            },
+                                            markdown::Span::InlineCode(c) => {
+                                                ui.code(c);
+                                            },
+                                            markdown::Span::Bold(b) => {
+                                                ui.strong(b);
+                                            },
+                                        }
+                                    }
+                                },
+                            );
+                        },
+                        markdown::Block::CodeBlock { lang, code } => {
+                            ui.add_space(4.0);
+                            ui.group(|ui| {
+                                ui.horizontal(|ui| {
+                                    let label = if lang.is_empty() { "text" } else { &lang };
+                                    ui.weak(format!("lang: {label}"));
+                                    if ui.button("Copy").clicked() {
+                                        ui.ctx().copy_text(code.clone());
+                                    }
+                                });
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut code.as_str())
+                                        .code_editor()
+                                        .desired_width(f32::INFINITY),
+                                );
+                            });
+                            ui.add_space(4.0);
+                        },
+                        markdown::Block::ListItem(item) => {
+                            // Wrap at the pane width like a paragraph; a flat
+                            // `ui.label` keeps its natural width and widens
+                            // the scroll content.
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+                                |ui| {
+                                    ui.label("•");
+                                    self.render_text_with_references(
+                                        ui,
+                                        &item,
+                                        &mut actions.open_requested,
+                                    );
+                                },
+                            );
+                        },
+                    }
+                }
+            }
+        })
+    }
+
+    /// Render the collapsible tool-call section of a message card.
+    fn render_tool_calls(&self, ui: &mut egui::Ui, msg: &Message, actions: &mut MessageActions) {
+        ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
+            for call in &msg.tool_calls {
+                let id = call["id"].as_str().unwrap_or("");
+                let name = call["function"]["name"].as_str().unwrap_or("?");
+                let arguments = call["function"]["arguments"].as_str().unwrap_or("");
+                // Link-aware rendering: file/line paths in the call (and its
+                // result) open the editor (69.2).
+                self.render_text_with_references(
+                    ui,
+                    &format!("{name}({arguments})"),
+                    &mut actions.open_requested,
+                );
+                if let Some(result) = call["result"].as_str() {
+                    let snippet = truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
+                    let is_error = result.trim_start().starts_with("Error");
+                    ui.horizontal(|ui| {
+                        self.render_text_with_references(
+                            ui,
+                            &format!("→ {snippet}"),
+                            &mut actions.open_requested,
+                        );
+                        // Per-step retry (70.2): resume from just before this
+                        // failed tool call.
+                        if is_error
+                            && !self.loading
+                            && !id.is_empty()
+                            && ui.small_button("Retry").clicked()
+                        {
+                            actions.tool_retry_requested = Some(id.to_string());
+                        }
+                    });
+                }
+            }
+        });
     }
 
     pub(crate) fn agent_run_control(&mut self, ui: &mut egui::Ui) {

@@ -90,6 +90,33 @@ fn pending_turn_token_estimate_includes_input_and_scratchpad() {
 }
 
 #[test]
+fn pending_turn_token_estimate_tracks_conversation_cache() {
+    // H2: the estimate is the cached conversation base plus the draft delta;
+    // it must track message changes through the version gate and stay stable
+    // across frames while nothing changed.
+    let (_dir, mut app) = test_app();
+    app.input = "word ".repeat(40);
+    let before = app.pending_turn_token_estimate();
+    app.messages.push(super::Message {
+        role:       "user".to_string(),
+        content:    "word ".repeat(200),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    app.mark_messages_changed();
+    let after = app.pending_turn_token_estimate();
+    assert!(
+        after > before,
+        "expected the estimate to grow with the conversation"
+    );
+    assert_eq!(
+        after,
+        app.pending_turn_token_estimate(),
+        "expected a stable estimate between frames"
+    );
+}
+
+#[test]
 fn harness_renders_error_tool_step_with_retry_button() {
     let (_dir, mut app) = test_app();
     app.show_tool_calls = true;
