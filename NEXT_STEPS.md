@@ -958,10 +958,14 @@ preserved tail` with `head_tokens`/`history_tokens`/`tail_tokens`/
       fallback to mercury. Verified live: 4/4 compactions succeed, chunks
       9→12, no `compaction failed`. Unit `plan_breaks_tail_at_tool_boundary`
       added; 124 lib + 47 integration.
-- [ ] Still open: 4xx requests should not churn through every deployment
-      (re-select only on 408/429/5xx); optional flag to summarize tool payloads
-      instead of eliding them; threshold basis discussion (conversation vs
-      full estimate including tools).
+- [x] 4xx no longer churn through every deployment: re-routing is limited to
+      transient failures (408/429/5xx) plus the tool-steering 400 fallback
+      (mark relay-failed, try another capable deployment once). Unit
+      `retryable_status_reselects_only_transient_failures` + existing
+      `tool_400_*` integration tests pass.
+- [ ] Still open: optional flag to summarize tool payloads instead of eliding
+      them; threshold basis discussion (conversation vs full estimate
+      including tools).
 
 ### Compaction live verification (2026-11-22)
 
