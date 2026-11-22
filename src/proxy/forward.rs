@@ -34,7 +34,7 @@ enum UpstreamOutcome {
 
 /// Send the request to one deployment once. Returns `Done` on success (or a
 /// non-retryable error) and `Retry` on statuses the caller may want to route
-/// around (429/404/5xx/connection errors).
+/// around (transient failures; see `retryable_status`).
 /// Whether the client request itself already sets a thinking/reasoning
 /// parameter. If so, the per-model reasoning_effort config is not injected
 /// (client wins).
@@ -43,6 +43,17 @@ pub(super) fn client_has_thinking_param(body: &Value) -> bool {
         .iter()
         .any(|key| body.get(key).is_some())
 }
+
+/// Whether a non-success upstream status is worth re-routing to another
+/// deployment. Only transient provider-side failures qualify: 408 (upstream
+/// timeout), 429 (rate limit), and 5xx (server error). Client-side 4xx mean
+/// the request itself was rejected; retrying them elsewhere would churn
+/// through every deployment for the same result.
+///
+/// Callers additionally retry 400 responses that carry tool-call echoes so
+/// tool steering can fall back to another capable deployment (see
+/// `forward_completion`).
+pub(super) fn retryable_status(code: u16) -> bool { code == 408 || code == 429 || code >= 500 }
 
 /// Inject the deployment's configured reasoning effort as the OpenAI-standard
 /// `reasoning_effort` field (Gemini's OpenAI-compat endpoint maps it to its
@@ -567,16 +578,12 @@ pub(super) async fn forward_completion(
                     );
                     continue;
                 }
-                let retryable = code == 429
-                    || code == 404
-                    || code >= 500
-                    || (code == 400 && has_tool_calls(ctx.body));
+                let retryable = retryable_status(code) || (code == 400 && has_tool_calls(ctx.body));
                 if !retryable || Instant::now() >= deadline {
                     return response;
                 }
                 // Gemini rejects unrepairable tool echoes with 400; remember
-                // that so we stop steering this class of
-                // request to it.
+                // that so we stop steering this class of request to it.
                 if tool_steering && code == 400 && has_tool_calls(ctx.body) {
                     state.router().mark_relay_failed(&deployment);
                 }

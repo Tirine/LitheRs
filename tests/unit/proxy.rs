@@ -12,6 +12,22 @@ fn remaining_spacing_covers_only_additional_delay() {
     );
 }
 
+#[test]
+fn retryable_status_reselects_only_transient_failures() {
+    // Client-side 4xx mean the request itself was rejected; they must not
+    // churn through every deployment.
+    assert!(!retryable_status(400));
+    assert!(!retryable_status(404));
+    assert!(!retryable_status(422));
+    // Transient provider-side failures are worth re-routing.
+    assert!(retryable_status(408));
+    assert!(retryable_status(429));
+    assert!(retryable_status(500));
+    assert!(retryable_status(503));
+    // 2xx never enters the retry path.
+    assert!(!retryable_status(200));
+}
+
 #[tokio::test]
 async fn inflight_registry_aborts_tracked_tasks() {
     let registry = InflightSseRegistry::default();
