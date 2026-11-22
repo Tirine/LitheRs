@@ -148,7 +148,8 @@ pub struct Config {
     #[serde(default = "default_run_command_timeout_secs")]
     pub run_command_timeout_secs:         u64,
     /// Interval in seconds to automatically refresh the workspace tree.
-    /// Default 30s.
+    /// Default 1s; each scan runs `git status` + `git diff HEAD`, so the
+    /// cost grows with repo size and change volume.
     #[serde(default = "default_workspace_refresh_interval")]
     pub workspace_refresh_interval_secs:  u64,
     /// Whether `lithe-ui` renders tool calls inside the conversation rather
@@ -220,7 +221,7 @@ pub struct Config {
     pub extra:                            HashMap<String, serde_json::Value>,
 }
 
-fn default_workspace_refresh_interval() -> u64 { 30 }
+fn default_workspace_refresh_interval() -> u64 { 1 }
 
 fn default_run_command_timeout_secs() -> u64 { 30 }
 

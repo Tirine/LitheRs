@@ -1404,7 +1404,7 @@ right edge. Move them to the leftmost position so they are always reachable.
 Goal: when the Workspace panel is open, refresh its git-status markers on a
 config-driven interval instead of only on manual "Refresh git status".
 
-- [x] 55.1 — Config field `workspace_refresh_interval_secs` (default 30)
+- [x] 55.1 — Config field `workspace_refresh_interval_secs` (default 1; was 30, lowered 2026-11-22)
 - [x] 55.2 — Update poll: while Workspace panel visible, refresh `git_status` when the interval has elapsed
 - [ ] 55.3 — Verification: full gates + manual smoke (open Workspace, touch a file, marker appears within interval)
 
@@ -1736,7 +1736,7 @@ than on its own.
 
 Root cause: the "Pending changes" list is agent-produced edits (Phase 66.3
 review-before-apply), not git index state; git-staged files were only visible
-in Diffs. The auto-scan also only ran on the 30s poll interval while the panel
+in Diffs. The auto-scan also only ran on the poll interval while the panel
 was open, so opening the panel could show stale state.
 
 Fix (`src/bin/lithe-ui/panels/workspace.rs`, `agent/events.rs`,
@@ -1750,7 +1750,8 @@ Fix (`src/bin/lithe-ui/panels/workspace.rs`, `agent/events.rs`,
   concepts no longer collide.
 - The workspace scan starts immediately when the panel becomes visible
   (`sync_workspace_scan` tracks visibility), doing exactly the work of the
-  "Refresh git status" button; the 30s poll interval is unchanged.
+  "Refresh git status" button. The default poll interval was lowered from 30s
+  to 1s (still configurable via `workspace_refresh_interval_secs`).
 
 Regression: `harness_workspace_shows_git_staged_section` renders the panel with
 an injected staged entry and asserts the section + row appear; `staged_paths`
