@@ -147,11 +147,11 @@ pub struct Config {
     /// `upstream_timeout_secs` (proxy-to-provider). Default 30.
     #[serde(default = "default_run_command_timeout_secs")]
     pub run_command_timeout_secs:         u64,
-    /// Interval in seconds to automatically refresh the workspace tree.
-    /// Default 1s; each scan runs `git status` + `git diff HEAD`, so the
-    /// cost grows with repo size and change volume.
+    /// Interval in seconds (fractional allowed, e.g. 0.1) to automatically
+    /// refresh the workspace tree. Default 1.0; each scan runs `git status` +
+    /// `git diff HEAD`, so the cost grows with repo size and change volume.
     #[serde(default = "default_workspace_refresh_interval")]
-    pub workspace_refresh_interval_secs:  u64,
+    pub workspace_refresh_interval_secs:  f32,
     /// Whether `lithe-ui` renders tool calls inside the conversation rather
     /// than only in the agent-events inspector. Default off; can be toggled
     /// at runtime from the toolbar (the toggle is persisted across restarts).
@@ -221,7 +221,7 @@ pub struct Config {
     pub extra:                            HashMap<String, serde_json::Value>,
 }
 
-fn default_workspace_refresh_interval() -> u64 { 1 }
+fn default_workspace_refresh_interval() -> f32 { 1.0 }
 
 fn default_run_command_timeout_secs() -> u64 { 30 }
 
@@ -551,7 +551,9 @@ impl Config {
         if self.limits_persist_interval_secs == 0 {
             anyhow::bail!("limits_persist_interval_secs must be positive");
         }
-        if self.workspace_refresh_interval_secs == 0 {
+        if self.workspace_refresh_interval_secs.partial_cmp(&0.0)
+            != Some(std::cmp::Ordering::Greater)
+        {
             anyhow::bail!("workspace_refresh_interval_secs must be positive");
         }
         if self.run_command_timeout_secs == 0 {

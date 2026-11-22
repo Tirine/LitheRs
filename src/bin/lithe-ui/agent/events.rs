@@ -262,7 +262,7 @@ impl LitheApp {
             .workspace_refresh_interval_secs;
         self.request_workspace_refresh();
         self.workspace.next_scan_at =
-            std::time::Instant::now() + std::time::Duration::from_secs(interval);
+            std::time::Instant::now() + std::time::Duration::from_secs_f32(interval);
     }
 
     /// Track started/tool tool calls so the live "Running tools" status row is

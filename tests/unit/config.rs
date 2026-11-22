@@ -608,3 +608,36 @@ fn otel_exporter_endpoint_defaults_and_parses() {
         Some("http://localhost:4318")
     );
 }
+
+#[test]
+fn workspace_refresh_interval_supports_subsecond() {
+    let config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "workspace_refresh_interval_secs": 0.1,
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [ { "id": "m" } ],
+                    },
+                ],
+            }"#,
+    );
+    config.validate().unwrap();
+    assert_eq!(config.workspace_refresh_interval_secs, 0.1);
+}
+
+#[test]
+fn validate_rejects_non_positive_workspace_refresh_interval() {
+    // NaN is rejected by the parser itself, so only finite non-positive
+    // values reach Config::validate.
+    for bad in ["-1", "0"] {
+        let text = format!(
+            r#"{{ "listen_addr": "127.0.0.1:0", "workspace_refresh_interval_secs": {bad}, "models": [ {{ "id": "ep", "base_url": "https://example.com/v1", "upstream_models": [ {{ "id": "m" }} ] }} ] }}"#
+        );
+        let config = parse(&text);
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("workspace_refresh_interval_secs"), "{bad}: got {err}");
+    }
+}
