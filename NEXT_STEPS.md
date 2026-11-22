@@ -4,7 +4,7 @@ Status as of the current session. Check boxes as they are cleared.
 
 **Status:** Phases 1–73.2 complete (73.3 backlog below; some manual-smoke
 sub-items in 45–61 still open). Last full-gate verification: 429 lib + 91 UI
-bin + 69 integration tests pass; `cargo fmt` and clippy `-D warnings` clean.
+bin + 70 integration tests pass; `cargo fmt` and clippy `-D warnings` clean.
 
 **Next up:** remaining manual-smoke items, then the 73.3 backlog (future
 phases start at 74).
@@ -1102,10 +1102,14 @@ per-key auth.
 
 ### Guidelines review additions (2026-11-13)
 
-- [ ] Boot-level gate test: start the real release binary (not a test-built
+- [x] Boot-level gate test: start the real release binary (not a test-built
       axum app) and assert routes (`/healthz`, `/v1/models`, `/v1/admin/*`,
       chat) plus hot-reload work — closes the route-table duplication between
       `main.rs` and `tests/integration/main.rs`
+      (done 2026-11-22: `tests/integration/boot.rs` spawns the built
+      `lithe-proxy` binary against a temp config + in-test mock upstream and
+      asserts healthz/models/admin auth/chat stream + non-stream/hot-reload,
+      and that an invalid reload keeps the previous router serving)
 - [x] Config parity test: `example_config_file_loads_and_validates` loads
       `config.example.json` through laxjson + `Config::validate` (lib test), so
       the documented example stays a valid contract for user configs
