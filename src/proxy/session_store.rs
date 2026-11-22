@@ -20,6 +20,8 @@ pub struct SessionMeta {
     pub id:      String,
     pub title:   String,
     pub created: u64,
+    /// MRU ordering index: strictly increasing on every write; not a
+    /// wall-clock timestamp. The session list sorts by this descending.
     pub updated: u64,
 }
 
@@ -56,13 +58,12 @@ fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
-/// The next strictly-monotonic `updated` value: the larger of the wall clock
-/// and one past the newest existing timestamp. Guarantees each write sorts
-/// uniquely, so rapid same-millisecond activity still reorders by recency
-/// instead of falling back to the id tiebreak.
+/// The next strictly-monotonic MRU index: one past the newest existing
+/// value. Every write (save, rename, touch, create) gets a unique, increasing
+/// index, so the list's recency ordering is deterministic even for rapid
+/// same-millisecond activity.
 fn next_updated(metas: &[SessionMeta]) -> u64 {
-    let max = metas.iter().map(|m| m.updated).max().unwrap_or(0);
-    now_millis().max(max + 1)
+    metas.iter().map(|m| m.updated).max().unwrap_or(0) + 1
 }
 
 impl SessionStore {
@@ -103,6 +104,7 @@ impl SessionStore {
     /// initialized to "Untitled".
     pub fn create(&self, title: &str) -> String {
         let id = format!("s-{}-{}", now_millis(), self.next_seq());
+        let metas = self.list();
         let meta = SessionMeta {
             id:      id.clone(),
             title:   if title.is_empty() {
@@ -111,7 +113,7 @@ impl SessionStore {
                 title.to_string()
             },
             created: now_millis(),
-            updated: now_millis(),
+            updated: next_updated(&metas),
         };
         let _ = std::fs::write(
             self.meta_path(&id),
@@ -156,7 +158,7 @@ impl SessionStore {
                     id:      id.to_string(),
                     title:   "Untitled".to_string(),
                     created: now_millis(),
-                    updated: now_millis(),
+                    updated: next_updated(&metas),
                 }
             });
         meta.updated = next_updated(&metas);
