@@ -205,10 +205,7 @@ impl LitheApp {
                 self.switch_session(&id);
             },
             lithe_rs::proxy::automation::TargetResolution::New => {
-                let Some(id) = self.store.create("Untitled") else {
-                    tracing::warn!("automation target creation skipped: session store full");
-                    return;
-                };
+                let id = self.store.create("Untitled");
                 self.switch_session(&id);
             },
         }

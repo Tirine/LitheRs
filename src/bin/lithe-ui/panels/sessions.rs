@@ -12,9 +12,8 @@ impl LitheApp {
             .show(ui, |ui| {
                 // New + delete buttons. Rename is inline below when active.
                 ui.horizontal(|ui| {
-                    if ui.button("New").clicked()
-                        && let Some(id) = self.store.create("Untitled")
-                    {
+                    if ui.button("New").clicked() {
+                        let id = self.store.create("Untitled");
                         self.switch_session(&id);
                     }
                     if ui.button("Delete").clicked()
@@ -25,12 +24,7 @@ impl LitheApp {
                         if let Some(next) = self.store.list().first().map(|m| m.id.clone()) {
                             self.switch_session(&next);
                         } else {
-                            // The store just became empty, so creation cannot
-                            // fail.
-                            let id = self
-                                .store
-                                .create("Untitled")
-                                .expect("empty store can create");
+                            let id = self.store.create("Untitled");
                             self.messages.clear();
                             self.mark_messages_changed();
                             self.current_session_id = Some(id);
