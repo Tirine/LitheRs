@@ -3356,12 +3356,9 @@ async fn agent_loop_emits_structured_events() {
         "expected ToolCallFinished for read_file, got {events:?}"
     );
     assert!(
-        events.iter().any(|ev| {
-            matches!(
-                ev,
-                lithe_rs::proxy::agent::AgentEvent::AgentFinished { .. }
-            )
-        }),
+        events
+            .iter()
+            .any(|ev| { matches!(ev, lithe_rs::proxy::agent::AgentEvent::AgentFinished { .. }) }),
         "expected AgentFinished, got {events:?}"
     );
 }

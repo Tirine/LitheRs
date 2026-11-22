@@ -268,10 +268,8 @@ struct LitheApp {
     /// Whether search query is a regex.
     search_regex:                  bool,
     /// Indices of messages matching the search query.
-    search_results: lithe_rs::utils::vec::HybridVec<
-        usize,
-        { lithe_rs::utils::budgets::ui::SEARCH_RESULTS },
-    >,
+    search_results:
+        lithe_rs::utils::vec::HybridVec<usize, { lithe_rs::utils::budgets::ui::SEARCH_RESULTS }>,
     /// Currently selected match index in `search_results`.
     current_match:                 Option<usize>,
     /// Message index to scroll to (search navigation).

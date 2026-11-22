@@ -290,11 +290,8 @@ impl LitheApp {
                             .router()
                             .min_response_context_any()
                             .unwrap_or(DEFAULT_COMPACTOR_BUDGET);
-                        let preview = lithe_rs::proxy::compaction::buffer_preview(
-                            &msgs,
-                            window_size,
-                            budget,
-                        );
+                        let preview =
+                            lithe_rs::proxy::compaction::buffer_preview(&msgs, window_size, budget);
                         self.summarize_preview = Some((preview, window_size));
                     }
                 });

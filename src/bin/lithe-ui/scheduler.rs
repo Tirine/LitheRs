@@ -97,9 +97,8 @@ impl LitheApp {
 
     /// Reload automations from disk.
     pub(crate) fn refresh_automations(&mut self) {
-        let path = lithe_rs::proxy::automation::automations_path(std::path::Path::new(
-            &self.session_dir,
-        ));
+        let path =
+            lithe_rs::proxy::automation::automations_path(std::path::Path::new(&self.session_dir));
         self.automations = lithe_rs::proxy::automation::load_automations(&path);
         // Keep the editor's target dropdown in sync with live session ids.
         if let Some(draft) = &mut self.automation_editor {
@@ -114,9 +113,8 @@ impl LitheApp {
 
     /// Persist the current automation list to disk.
     pub(crate) fn save_automations_now(&mut self) {
-        let path = lithe_rs::proxy::automation::automations_path(std::path::Path::new(
-            &self.session_dir,
-        ));
+        let path =
+            lithe_rs::proxy::automation::automations_path(std::path::Path::new(&self.session_dir));
         log_io_error(
             "save_automations",
             lithe_rs::proxy::automation::save_automations(&path, &self.automations),
@@ -250,11 +248,11 @@ impl LitheApp {
             Ok(text) => text,
             Err(e) => return format!("cannot read config: {e}"),
         };
-        let new_text =
-            match lithe_rs::proxy::config_edit::upsert_skill_overrides(&text, &overrides) {
-                Ok(new_text) => new_text,
-                Err(e) => return format!("skill overrides update failed: {e}"),
-            };
+        let new_text = match lithe_rs::proxy::config_edit::upsert_skill_overrides(&text, &overrides)
+        {
+            Ok(new_text) => new_text,
+            Err(e) => return format!("skill overrides update failed: {e}"),
+        };
         if let Err(e) = std::fs::write(&self.config_path, &new_text) {
             return format!("write config failed: {e}");
         }
