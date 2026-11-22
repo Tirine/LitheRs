@@ -218,3 +218,39 @@ fn harness_conversation_tool_call_path_navigates_editor() {
         "expected the tool-call path to open the editor"
     );
 }
+
+
+#[test]
+fn harness_thinking_streaming_spinner_only_in_running_session() {
+    let msg = || super::Message {
+        role: "assistant".to_string(),
+        content: "".to_string(),
+        reasoning: None,
+        tool_calls: Vec::new(),
+    };
+
+    // No active run session: the spinner must not render in any session.
+    let (_dir, mut app) = test_app();
+    app.messages.push(msg());
+    app.visible = app.messages.len();
+    app.loading = true;
+    let mut harness = create_harness(app);
+    harness.run_steps(3);
+    assert!(
+        harness.query_by_label("Thinking / streaming...").is_none(),
+        "spinner must not show when no session owns the run"
+    );
+
+    // Active run session matches the current session: spinner renders.
+    let (_dir, mut app) = test_app();
+    app.messages.push(msg());
+    app.visible = app.messages.len();
+    app.loading = true;
+    app.active_run_session = app.current_session_id.clone();
+    let mut harness = create_harness(app);
+    harness.run_steps(3);
+    assert!(
+        harness.query_by_label("Thinking / streaming...").is_some(),
+        "spinner should show in the session owning the run"
+    );
+}
