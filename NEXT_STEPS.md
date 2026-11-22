@@ -2372,3 +2372,15 @@ Gate verdicts from the data:
 - Limiter hot path ≈ 83 ns per record+availability op; not a bottleneck.
 - The data does not justify changing the spill growth factor; keep
   `SPILL_GROWTH_PERCENT = 200`.
+
+
+## UI improvement suggestions (2026-11-22)
+
+- Message-list horizontal overflow: the conversation scroll area now enables
+  both axes (commit f3e62e2), so anything wider than the pane becomes
+  horizontally scrollable instead of clipped. In practice all tested content
+  wraps at the pane width and no horizontal scrollbar appears, so no further
+  change is planned. If clipping is ever observed again, capture the
+  `message_list scroll geometry` trace (content_width / inner_width / overflow)
+  to identify the offending widget, then either wrap it at the pane width or
+  scope a per-item horizontal ScrollArea to it.
