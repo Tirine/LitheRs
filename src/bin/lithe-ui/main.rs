@@ -87,6 +87,7 @@ pub(crate) use {
         MAX_GLOBAL_SEARCH_HITS,
         MESSAGE_LIST_BOTTOM_RESERVE,
         MIN_CENTRAL_WIDTH,
+        MIN_PANEL_SIZE,
         REFERENCE_CACHE_MAX,
         SEARCH_BAR_WIDTH,
         SEARCH_CURRENT_BACKGROUND,
@@ -103,12 +104,15 @@ pub(crate) use {
         TOOL_TEST_TEXT_WIDTH,
         TREE_DIR_CACHE_MAX,
         UI_LISTS_REFRESH_INTERVAL_SECS,
+        autofill_datetime_separators,
         build_tool_step,
+        chat_input_hint,
         draft_visual_rows,
         find_file_references,
         line_start_byte_index,
         load_history,
         log_io_error,
+        panel_max_width,
         reasoning_summary,
         tool_badge,
         tool_kind_badge,
@@ -472,6 +476,9 @@ struct LitheApp {
     /// Message indices whose Thinking block the user has expanded (completed
     /// messages); streaming messages are always expanded regardless.
     expanded_thinking:             HashSet<usize>,
+    /// (message index, tool-call index) pairs whose tool result the user has
+    /// expanded to its full length; the rest render truncated as a snippet.
+    expanded_tool_results:         HashSet<(usize, usize)>,
     /// Tool calls started during an agent run but not yet finished, keyed by
     /// call id -> `PendingToolCall`, so a Finished event can pair with its
     /// Started event to render a complete tool step. Inline up to the budgeted

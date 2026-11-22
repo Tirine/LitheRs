@@ -120,6 +120,16 @@ pub fn format_utc(secs: u64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
 }
 
+/// Current UTC time as a `DATETIME_FORMAT_HINT` string
+/// (`YYYY-MM-DDTHH:MM:SSZ`), for prefilling datetime inputs.
+pub fn utc_now_datetime_string() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{}Z", format_utc(secs).replace(' ', "T"))
+}
+
 /// Days since 1970-01-01 for a proleptic Gregorian date (Hinnant algorithm).
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
@@ -157,6 +167,7 @@ mod tests {
         partition_due,
         pending_path,
         save_pending,
+        utc_now_datetime_string,
     };
 
     fn send(id: &str, due: u64) -> PendingSend {
@@ -246,5 +257,17 @@ mod tests {
         assert_eq!(format_utc(0), "1970-01-01 00:00:00");
         assert_eq!(format_utc(946_684_800), "2000-01-01 00:00:00");
         assert_eq!(format_utc(1_767_225_600), "2026-01-01 00:00:00");
+    }
+
+    #[test]
+    fn utc_now_datetime_string_round_trips_through_parser() {
+        // The prefill must be parseable by the same parser that validates the
+        // field, or the prefill would immediately show as invalid.
+        let now = utc_now_datetime_string();
+        assert!(now.ends_with('Z'), "expected trailing Z, got {now:?}");
+        assert!(
+            parse_utc_datetime(&now).is_some(),
+            "prefill should parse, got {now:?}"
+        );
     }
 }

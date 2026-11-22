@@ -1,5 +1,23 @@
 use crate::*;
 
+/// Separator positions in `DATETIME_FORMAT_HINT` (`YYYY-MM-DDTHH:MM:SSZ`),
+/// as (character index after which a separator is inserted, separator).
+const DATETIME_SEPARATORS: [(usize, char); 5] =
+    [(4, '-'), (7, '-'), (10, 'T'), (13, ':'), (16, ':')];
+
+/// Insert the next datetime separator as soon as a segment is complete while
+/// typing a `DATETIME_FORMAT_HINT` string. Only fires when the length exactly
+/// matches a segment boundary, so deleting never forces a character back.
+pub(crate) fn autofill_datetime_separators(input: &str) -> String {
+    let mut result = input.to_string();
+    for (len, sep) in DATETIME_SEPARATORS {
+        if result.len() == len {
+            result.push(sep);
+        }
+    }
+    result
+}
+
 pub(crate) const DEFAULT_MODEL: &str = "mix (default)";
 
 /// Upper bound on global search results shown at once.
@@ -41,6 +59,16 @@ pub(crate) const SIDE_PANEL_MAX_WIDTH: f32 = 300.0;
 /// Minimum width kept for the central pane when side panels are open, so
 /// conversation/input controls never get crushed below a usable size.
 pub(crate) const MIN_CENTRAL_WIDTH: f32 = 460.0;
+/// Floor width kept for every other window when one panel is enlarged, so a
+/// single panel can grow until the rest are just barely visible (10–20 px).
+pub(crate) const MIN_PANEL_SIZE: f32 = 16.0;
+
+/// Max width available to one panel: the full available width minus one floor
+/// (`MIN_PANEL_SIZE`) per reserved window (central pane + every other visible
+/// panel). Never below the floor itself.
+pub(crate) fn panel_max_width(available: f32, reserved_slots: usize) -> f32 {
+    (available - MIN_PANEL_SIZE * reserved_slots as f32).max(MIN_PANEL_SIZE)
+}
 /// Preferred default width of a side panel (clamped by the per-panel budget).
 pub(crate) const DEFAULT_SIDE_PANEL_WIDTH: f32 = 220.0;
 /// Default width of the agent timeline (right) panel.
@@ -94,6 +122,17 @@ pub(crate) fn truncate_chars(s: &str, max: usize) -> std::borrow::Cow<'_, str> {
         std::borrow::Cow::Borrowed(s)
     } else {
         std::borrow::Cow::Owned(s.chars().take(max).collect())
+    }
+}
+
+/// Hint text shown in the chat input. The queue state is always visible
+/// (57.7.2): when messages are queued behind the running turn, the count is
+/// part of the hint instead of a separate transient label.
+pub(crate) fn chat_input_hint(queued: usize) -> String {
+    if queued == 0 {
+        "Type a message… (Enter send, Shift+Enter newline)".to_string()
+    } else {
+        format!("Type a message… (Enter send, Shift+Enter newline) — {queued} queued")
     }
 }
 
