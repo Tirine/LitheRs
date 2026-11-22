@@ -272,7 +272,7 @@ impl LitheApp {
         let mut actions = MessageActions::default();
         let scroll_target = self.search.need_scroll_to.take();
         let search_active = !self.search.query.trim().is_empty() && !self.search.results.is_empty();
-        let scroll_out = egui::ScrollArea::vertical()
+        let scroll_out = egui::ScrollArea::both()
             .auto_shrink([false, true])
             .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
             .stick_to_bottom(true)
