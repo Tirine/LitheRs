@@ -1266,6 +1266,8 @@ Phase 52's automations/send-later target.
 - [ ] 49.5 — Verification
   - [ ] 49.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
   - [ ] 49.5.2 Manual smoke: create/switch/rename/delete sessions; expand lists lazily; page sizes take effect
+    - [x] 49.5.2.1 Spinner shows only in the session owning a run (user-confirmed 2026-11-22)
+    - [x] 49.5.2.2 Session list reorders to most-recently-used first; same-millisecond saves no longer misorder (fixed by monotonic `updated` bump)
 
 ## Phase 50 — Proxy Status Snapshot, Footer & Routing Visibility
 
