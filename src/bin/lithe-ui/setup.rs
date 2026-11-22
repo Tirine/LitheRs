@@ -112,6 +112,7 @@ impl LitheApp {
             auto_fold_reasoning,
             reasoning_effort,
             expanded_thinking: HashSet::new(),
+            expanded_tool_results: HashSet::new(),
             pending_tool_calls: lithe_rs::utils::map::HybridMap::new(),
             editor: EditorState::default(),
             search: SearchState::default(),

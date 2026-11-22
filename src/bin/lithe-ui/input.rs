@@ -72,7 +72,7 @@ impl LitheApp {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.input)
                         .id(input_id)
-                        .hint_text("Type a message… (Enter send, Shift+Enter newline)")
+                        .hint_text(chat_input_hint(self.queue.len()))
                         .desired_rows(input_rows)
                         .desired_width(f32::INFINITY),
                 );
@@ -125,10 +125,20 @@ impl LitheApp {
                         }
                     });
                 ui.label("or absolute UTC:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.pending.send_later_datetime)
-                        .hint_text(DATETIME_FORMAT_HINT),
-                );
+                let invalid = !self.pending.send_later_datetime.is_empty()
+                    && lithe_rs::proxy::scheduler::parse_utc_datetime(
+                        &self.pending.send_later_datetime,
+                    )
+                    .is_none();
+                let mut field = egui::TextEdit::singleline(&mut self.pending.send_later_datetime)
+                    .hint_text(DATETIME_FORMAT_HINT);
+                if invalid {
+                    field = field.text_color(egui::Color32::RED);
+                }
+                if ui.add(field).changed() {
+                    self.pending.send_later_datetime =
+                        autofill_datetime_separators(&self.pending.send_later_datetime);
+                }
                 if ui.button("Schedule").clicked() {
                     let status = self.schedule_send_later();
                     ui.horizontal(|ui| {
@@ -136,12 +146,6 @@ impl LitheApp {
                     });
                 }
             });
-            if !self.pending.send_later_datetime.is_empty()
-                && lithe_rs::proxy::scheduler::parse_utc_datetime(&self.pending.send_later_datetime)
-                    .is_none()
-            {
-                ui.weak(format!("datetime ignored: expected {DATETIME_FORMAT_HINT}"));
-            }
         }
     }
 

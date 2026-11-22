@@ -29,10 +29,11 @@ impl LitheApp {
         });
 
         // Budget the side-panel widths so the central pane keeps a usable
-        // minimum width: left panels share whatever remains after the central
-        // minimum and any right-side panel, capped per panel. Without this,
-        // several open panels can consume the whole window and crush the
-        // conversation/input area into a sliver that clips its controls.
+        // default width: left panels share whatever remains after the central
+        // minimum and any right-side panel, capped per panel (M17). The *max*
+        // size is far more generous: a panel can be dragged until every other
+        // window (central pane, sibling panels, timeline) is down to its tiny
+        // `MIN_PANEL_SIZE` floor (user request 2026-11-22).
         let visible_left = [
             panels::Panel::Sessions,
             panels::Panel::Workspace,
@@ -43,24 +44,29 @@ impl LitheApp {
         .iter()
         .filter(|p| self.panel_visibility.is_visible(**p))
         .count();
+        let visible_total = visible_left + usize::from(self.timeline.show);
         let reserved_right = if self.timeline.show {
             AGENT_TIMELINE_DEFAULT_WIDTH
         } else {
             0.0
         };
         let left_budget = (ui.available_width() - MIN_CENTRAL_WIDTH - reserved_right).max(0.0);
-        let per_panel_max = if visible_left > 0 {
+        let per_panel_default = if visible_left > 0 {
             (left_budget / visible_left as f32).min(SIDE_PANEL_MAX_WIDTH)
         } else {
             SIDE_PANEL_MAX_WIDTH
         };
+        let available = ui.available_width();
+        let per_panel_max = panel_max_width(available, visible_total + 1);
+        let timeline_max = panel_max_width(available, visible_left + 1);
 
         for (panel, id) in LEFT_PANELS {
             if !self.panel_visibility.is_visible(panel) {
                 continue;
             }
             egui::Panel::left(id)
-                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
+                .default_size(per_panel_default.min(DEFAULT_SIDE_PANEL_WIDTH))
+                .min_size(MIN_PANEL_SIZE)
                 .max_size(per_panel_max)
                 .show(ui, |ui| {
                     match panel {
@@ -76,6 +82,8 @@ impl LitheApp {
         if self.timeline.show {
             egui::Panel::right("agent_timeline_panel")
                 .default_size(AGENT_TIMELINE_DEFAULT_WIDTH)
+                .min_size(MIN_PANEL_SIZE)
+                .max_size(timeline_max)
                 .show(ui, |ui| {
                     self.agent_events_inspector(ui);
                 });

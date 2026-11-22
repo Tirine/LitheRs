@@ -79,11 +79,22 @@ impl LitheApp {
             }
         });
         ui.horizontal_wrapped(|ui| {
+            let was_datetime = draft.use_datetime;
             ui.checkbox(&mut draft.use_datetime, "At UTC datetime:");
             if draft.use_datetime {
-                ui.add(
-                    egui::TextEdit::singleline(&mut draft.datetime).hint_text(DATETIME_FORMAT_HINT),
-                );
+                if !was_datetime && draft.datetime.is_empty() {
+                    draft.datetime = lithe_rs::proxy::scheduler::utc_now_datetime_string();
+                }
+                let invalid = !draft.datetime.is_empty()
+                    && lithe_rs::proxy::scheduler::parse_utc_datetime(&draft.datetime).is_none();
+                let mut field =
+                    egui::TextEdit::singleline(&mut draft.datetime).hint_text(DATETIME_FORMAT_HINT);
+                if invalid {
+                    field = field.text_color(egui::Color32::RED);
+                }
+                if ui.add(field).changed() {
+                    draft.datetime = autofill_datetime_separators(&draft.datetime);
+                }
             }
         });
         ui.checkbox(&mut draft.target_new, "Create a new conversation each run");
@@ -91,21 +102,50 @@ impl LitheApp {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Target conversation:");
                 let metas = self.store.list();
-                let current = draft.target_session_id.clone().unwrap_or_default();
+                let selected_text = match &draft.target_session_id {
+                    Some(id) => {
+                        metas
+                            .iter()
+                            .find(|m| &m.id == id)
+                            .map(|m| m.title.clone())
+                            .unwrap_or_else(|| id.clone())
+                    },
+                    None if draft.target_oldest => "(oldest)".to_string(),
+                    None => "(newest)".to_string(),
+                };
                 egui::ComboBox::from_id_salt("automation_target_session")
-                    .selected_text(if current.is_empty() {
-                        "(oldest)".to_string()
-                    } else {
-                        current
-                    })
+                    .selected_text(selected_text)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut draft.target_session_id, None, "(oldest)");
+                        if ui
+                            .selectable_label(
+                                draft.target_session_id.is_none() && !draft.target_oldest,
+                                "(newest)",
+                            )
+                            .clicked()
+                        {
+                            draft.target_session_id = None;
+                            draft.target_oldest = false;
+                        }
+                        if ui
+                            .selectable_label(
+                                draft.target_session_id.is_none() && draft.target_oldest,
+                                "(oldest)",
+                            )
+                            .clicked()
+                        {
+                            draft.target_session_id = None;
+                            draft.target_oldest = true;
+                        }
                         for meta in &metas {
-                            ui.selectable_value(
-                                &mut draft.target_session_id,
-                                Some(meta.id.clone()),
-                                meta.title.clone(),
-                            );
+                            if ui
+                                .selectable_label(
+                                    draft.target_session_id.as_deref() == Some(meta.id.as_str()),
+                                    &meta.title,
+                                )
+                                .clicked()
+                            {
+                                draft.target_session_id = Some(meta.id.clone());
+                            }
                         }
                     });
             });

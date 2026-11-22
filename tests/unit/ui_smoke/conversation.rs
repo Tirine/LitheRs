@@ -187,8 +187,8 @@ fn smoke_stop_terminates_blocking_tool_and_suppresses_late_step() {
 
     let app = harness.into_state();
     assert!(app.run_stopped, "expected the run to be marked stopped");
-    // The started-but-unfinished tool row must survive Stop, marked interrupted,
-    // so the user sees what was cut off (61.6).
+    // The started-but-unfinished tool row must survive Stop, marked
+    // interrupted, so the user sees what was cut off (61.6).
     assert_eq!(
         app.pending_tool_calls.iter().count(),
         1,
@@ -322,15 +322,20 @@ fn smoke_list_item_wraps_at_pane_width_and_does_not_widen_scroll() {
     let item = |n: usize| format!("- {}", "word ".repeat(n));
     let (_dir, app) = test_app_with_messages(vec![
         super::Message {
-            role: "assistant".to_string(),
-            content: item(120),
-            reasoning: None,
+            role:       "assistant".to_string(),
+            content:    item(120),
+            reasoning:  None,
             tool_calls: Vec::new(),
         },
         super::Message {
-            role: "assistant".to_string(),
-            content: format!("- `{}` and `{}` and {} ", "a".repeat(80), "b".repeat(80), "c".repeat(200)),
-            reasoning: None,
+            role:       "assistant".to_string(),
+            content:    format!(
+                "- `{}` and `{}` and {} ",
+                "a".repeat(80),
+                "b".repeat(80),
+                "c".repeat(200)
+            ),
+            reasoning:  None,
             tool_calls: Vec::new(),
         },
     ]);
@@ -339,7 +344,8 @@ fn smoke_list_item_wraps_at_pane_width_and_does_not_widen_scroll() {
     // the regression this guards is the unbroken ~1000s-px widening.
     assert!(
         content <= inner + 32.0,
-        "list-item text should wrap at the pane width, scroll content {content}px exceeds viewport {inner}px"
+        "list-item text should wrap at the pane width, scroll content {content}px exceeds \
+         viewport {inner}px"
     );
 }
 
@@ -349,20 +355,77 @@ fn smoke_tool_call_snippet_does_not_widen_scroll() {
     // unbroken JSON value must not widen the message-list scroll content.
     let long_args = format!("{{\"path\":\"{}\"}}", "x".repeat(300));
     let (_dir, app) = test_app_with_messages(vec![super::Message {
-        role: "assistant".to_string(),
-        content: String::new(),
-        reasoning: None,
-        tool_calls: vec![
-            serde_json::json!({
-                "id": "t1",
-                "function": { "name": "read_file", "arguments": long_args },
-                "result": format!("file contents {}", "y".repeat(300)),
-            }),
-        ],
+        role:       "assistant".to_string(),
+        content:    String::new(),
+        reasoning:  None,
+        tool_calls: vec![serde_json::json!({
+            "id": "t1",
+            "function": { "name": "read_file", "arguments": long_args },
+            "result": format!("file contents {}", "y".repeat(300)),
+        })],
     }]);
     let (content, inner) = msg_scroll_geometry(app);
     assert!(
         content <= inner + 32.0,
         "tool-call snippet should wrap, scroll content {content}px exceeds viewport {inner}px"
     );
+}
+
+#[test]
+fn smoke_tool_result_expand_collapse_toggles_full_text() {
+    // 48.4.2: a tool result longer than the snippet budget shows a "Show
+    // more" toggle; expanding reveals the full text and offers "Show less".
+    let long_result = format!("file contents {}", "z".repeat(400));
+    let tail = "z".repeat(200);
+    let (_dir, mut app) = test_app_with_messages(vec![super::Message {
+        role:       "assistant".to_string(),
+        content:    String::new(),
+        reasoning:  None,
+        tool_calls: vec![serde_json::json!({
+            "id": "t1",
+            "function": { "name": "read_file", "arguments": "{}" },
+            "result": long_result,
+        })],
+    }]);
+    app.show_tool_calls = true;
+    let mut harness = create_harness(app);
+    harness.run_steps(6);
+
+    // The tool section starts collapsed; open it to expose the snippet.
+    harness
+        .query_by_label("Tools (1)")
+        .expect("tools header")
+        .click();
+    harness.run_steps(2);
+
+    // Snippet only: the tail is absent and Show more is available.
+    let has_tail = |h: &egui_kittest::Harness<'static, super::LitheApp>| {
+        h.query_all_by(|n| n.value().is_some_and(|v| v.contains(&tail)))
+            .next()
+            .is_some()
+    };
+    assert!(
+        !has_tail(&harness),
+        "long result must be truncated to a snippet"
+    );
+    harness
+        .query_by_label("Show more")
+        .expect("show more button")
+        .click_accesskit();
+    harness.run_steps(4);
+
+    assert!(
+        has_tail(&harness),
+        "expand must reveal the full tool result"
+    );
+    let show_less = harness
+        .query_by_label("Show less")
+        .expect("show less button");
+    show_less.click_accesskit();
+    harness.run_steps(4);
+
+    assert!(!has_tail(&harness), "collapse must restore the snippet");
+    harness
+        .query_by_label("Show more")
+        .expect("show more button returns");
 }

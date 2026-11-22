@@ -13,6 +13,7 @@ struct MessageActions {
     tool_retry_requested: Option<String>,
     open_requested:       Option<FileReference>,
     thinking_toggles:     Vec<(usize, bool)>,
+    tool_result_toggles:  Vec<(usize, usize)>,
 }
 
 impl LitheApp {
@@ -332,6 +333,11 @@ impl LitheApp {
                         self.expanded_thinking.remove(&index);
                     }
                 }
+                for (index, call_idx) in std::mem::take(&mut actions.tool_result_toggles) {
+                    if !self.expanded_tool_results.remove(&(index, call_idx)) {
+                        self.expanded_tool_results.insert((index, call_idx));
+                    }
+                }
                 if self.loading
                     && self.active_run_session.as_deref() == self.current_session_id.as_deref()
                 {
@@ -455,7 +461,7 @@ impl LitheApp {
                 }
             }
             if self.show_tool_calls && !msg.tool_calls.is_empty() {
-                self.render_tool_calls(ui, msg, actions);
+                self.render_tool_calls(ui, index, msg, actions);
             }
             if is_match {
                 let ranges = self.message_render_cache.borrow_mut().search_ranges(
@@ -568,9 +574,15 @@ impl LitheApp {
     }
 
     /// Render the collapsible tool-call section of a message card.
-    fn render_tool_calls(&self, ui: &mut egui::Ui, msg: &Message, actions: &mut MessageActions) {
+    fn render_tool_calls(
+        &self,
+        ui: &mut egui::Ui,
+        index: usize,
+        msg: &Message,
+        actions: &mut MessageActions,
+    ) {
         ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
-            for call in &msg.tool_calls {
+            for (call_idx, call) in msg.tool_calls.iter().enumerate() {
                 let id = call["id"].as_str().unwrap_or("");
                 let name = call["function"]["name"].as_str().unwrap_or("?");
                 let arguments = call["function"]["arguments"].as_str().unwrap_or("");
@@ -582,14 +594,28 @@ impl LitheApp {
                     &mut actions.open_requested,
                 );
                 if let Some(result) = call["result"].as_str() {
-                    let snippet = truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
                     let is_error = result.trim_start().starts_with("Error");
+                    let expanded = self.expanded_tool_results.contains(&(index, call_idx));
+                    let truncated = result.chars().count() > TOOL_RESULT_SNIPPET_LEN;
+                    let snippet_cow;
+                    let shown = if expanded {
+                        result
+                    } else {
+                        snippet_cow = truncate_chars(result, TOOL_RESULT_SNIPPET_LEN);
+                        snippet_cow.as_ref()
+                    };
                     ui.horizontal(|ui| {
                         self.render_text_with_references(
                             ui,
-                            &format!("→ {snippet}"),
+                            &format!("→ {shown}"),
                             &mut actions.open_requested,
                         );
+                        if truncated {
+                            let label = if expanded { "Show less" } else { "Show more" };
+                            if ui.small_button(label).clicked() {
+                                actions.tool_result_toggles.push((index, call_idx));
+                            }
+                        }
                         // Per-step retry (70.2): resume from just before this
                         // failed tool call.
                         if is_error

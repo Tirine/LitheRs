@@ -68,7 +68,7 @@ fn smoke_automation_editor_rows_stay_in_window_at_panel_width() {
         last_fired_at:     None,
         target_session_id: None,
         target_new:        false,
-        target_oldest:    false,
+        target_oldest:     false,
         prompt:            "hi".to_string(),
         mode:              lithe_rs::proxy::automation::AutomationMode::Chat,
     }];
@@ -204,5 +204,91 @@ fn smoke_message_input_remains_visible_with_default_panels_at_900px() {
         send.rect().right() <= 900.0,
         "Send button should fit in the 900px window with default panels, got {:?}",
         send.rect()
+    );
+}
+
+#[test]
+fn smoke_automation_target_combo_selects_newest_oldest_and_titles() {
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.workspace = false;
+    app.panel_visibility.sessions = false;
+    app.panel_visibility.automations = true;
+    let alpha = app.store.create("Alpha");
+    app.store.create("Beta");
+    app.automation.editor = Some(super::AutomationDraft::new());
+
+    let mut harness = create_harness(app);
+    harness.run_steps(4);
+
+    // Default: newest (target_oldest = false), no fixed session.
+    let draft = &harness.state().automation.editor.as_ref().unwrap();
+    assert!(!draft.target_oldest, "default target must be newest");
+    assert_eq!(draft.target_session_id, None);
+
+    // Open the combo and pick (oldest): it must clear any session and set
+    // target_oldest.
+    harness
+        .query_by_value("(newest)")
+        .expect("combo shows (newest)")
+        .click();
+    harness.run();
+    harness
+        .query_by_label("(oldest)")
+        .expect("oldest option")
+        .click();
+    harness.run();
+    let draft = &harness.state().automation.editor.as_ref().unwrap();
+    assert!(
+        draft.target_oldest,
+        "oldest selection must set target_oldest"
+    );
+    assert_eq!(draft.target_session_id, None);
+
+    // Pick a session title: it must be recorded by id.
+    harness
+        .query_by_value("(oldest)")
+        .expect("combo shows (oldest)")
+        .click();
+    harness.run();
+    harness
+        .query_by_label("Alpha")
+        .expect("alpha session option")
+        .click();
+    harness.run();
+    let draft = &harness.state().automation.editor.as_ref().unwrap();
+    assert_eq!(
+        draft.target_session_id.as_deref(),
+        Some(alpha.as_str()),
+        "session selection must be stored by id"
+    );
+}
+
+#[test]
+fn smoke_automation_datetime_prefills_valid_utc_on_enable() {
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.workspace = false;
+    app.panel_visibility.sessions = false;
+    app.panel_visibility.automations = true;
+    app.automation.editor = Some(super::AutomationDraft::new());
+
+    let mut harness = create_harness(app);
+    harness.run_steps(2);
+
+    harness
+        .query_by_label("At UTC datetime:")
+        .expect("datetime checkbox")
+        .click_accesskit();
+    harness.run_steps(2);
+
+    let draft = &harness.state().automation.editor.as_ref().unwrap();
+    assert!(draft.use_datetime, "checkbox toggles use_datetime");
+    assert!(
+        !draft.datetime.is_empty(),
+        "enabling datetime must prefill the current UTC time"
+    );
+    assert!(
+        lithe_rs::proxy::scheduler::parse_utc_datetime(&draft.datetime).is_some(),
+        "prefill must be a valid datetime, got {:?}",
+        draft.datetime
     );
 }
