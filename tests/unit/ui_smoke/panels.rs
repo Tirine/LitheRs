@@ -76,7 +76,7 @@ fn smoke_automation_editor_rows_stay_in_window_at_panel_width() {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(eframe::egui::vec2(700.0, 640.0))
         .with_context_setup(|ctx| {
-            super::install_fonts(ctx, &[]);
+            super::install_fonts(ctx, &[], None);
             ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
         })
         .allow_missing_glyphs()
@@ -116,7 +116,7 @@ fn smoke_toolbar_stop_reachable_at_narrow_width() {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(eframe::egui::vec2(700.0, 640.0))
         .with_context_setup(|ctx| {
-            super::install_fonts(ctx, &[]);
+            super::install_fonts(ctx, &[], None);
             ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
         })
         .allow_missing_glyphs()
@@ -154,7 +154,7 @@ fn smoke_central_area_keeps_minimum_width_with_all_panels_open() {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(eframe::egui::vec2(900.0, 700.0))
         .with_context_setup(|ctx| {
-            super::install_fonts(ctx, &[]);
+            super::install_fonts(ctx, &[], None);
             ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
         })
         .allow_missing_glyphs()
@@ -191,7 +191,7 @@ fn smoke_message_input_remains_visible_with_default_panels_at_900px() {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(eframe::egui::vec2(900.0, 700.0))
         .with_context_setup(|ctx| {
-            super::install_fonts(ctx, &[]);
+            super::install_fonts(ctx, &[], None);
             ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
         })
         .allow_missing_glyphs()

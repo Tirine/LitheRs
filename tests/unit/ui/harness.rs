@@ -55,7 +55,7 @@ fn test_app_with_config(config_json: &str) -> (tempfile::TempDir, super::LitheAp
 fn create_harness(app: super::LitheApp) -> egui_kittest::Harness<'static, super::LitheApp> {
     egui_kittest::Harness::builder()
         .with_context_setup(|ctx| {
-            super::install_fonts(ctx, &[]);
+            super::install_fonts(ctx, &[], None);
             ctx.set_missing_glyph_policy(MissingGlyphPolicy::Tofu);
         })
         .allow_missing_glyphs()

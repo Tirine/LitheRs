@@ -83,6 +83,11 @@
   // so non-Latin scripts (CJK, Arabic, Cyrillic, …) render with glyphs
   // instead of placeholder boxes. Missing files are skipped.
   "extra_fonts": [],
+  // Directory the `lithe-ui` chat window scans (recursively) for font files
+  // to use as fallback candidates instead of the built-in system Noto
+  // paths. Unset (null) uses the built-in candidates; ignored when the
+  // directory holds no font files.
+  "font_dir": null,
   // Maximum agent-loop iterations per user turn in `lithe-ui` agent mode.
   // A turn ends when the model stops requesting tool calls or this cap is
   // reached. Default 10.

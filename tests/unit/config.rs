@@ -27,6 +27,23 @@ fn parses_extra_fonts_list() {
 }
 
 #[test]
+fn parses_font_dir() {
+    let config: Config = parse(
+        r#"{
+                "font_dir": "/usr/share/fonts",
+                "models": [],
+            }"#,
+    );
+    assert_eq!(config.font_dir.as_deref(), Some("/usr/share/fonts"));
+}
+
+#[test]
+fn font_dir_defaults_to_none() {
+    let config: Config = parse(r#"{"models": []}"#);
+    assert_eq!(config.font_dir, None);
+}
+
+#[test]
 fn load_accepts_comments_and_trailing_commas() {
     let config: Config = parse(
         r#"{

@@ -14,7 +14,7 @@ fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(eframe::egui::vec2(900.0, 700.0))
         .with_context_setup(|ctx| {
-            super::install_fonts(ctx, &[]);
+            super::install_fonts(ctx, &[], None);
             ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
         })
         .allow_missing_glyphs()
@@ -60,7 +60,7 @@ fn smoke_send_later_form_stays_in_window_when_open() {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(eframe::egui::vec2(700.0, 600.0))
         .with_context_setup(|ctx| {
-            super::install_fonts(ctx, &[]);
+            super::install_fonts(ctx, &[], None);
             ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
         })
         .allow_missing_glyphs()

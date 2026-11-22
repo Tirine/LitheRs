@@ -356,6 +356,11 @@ Top-level settings:
   with glyphs instead of placeholder boxes. Missing files are skipped. The
   UI itself loads the system Noto fonts automatically; configure this only to
   add fonts not already present on the system.
+- `font_dir` (default unset): a directory the `lithe-ui` chat window scans
+  (recursively) for font files and uses as fallback candidates instead of the
+  built-in system Noto paths. Files are loaded in sorted path order for
+  deterministic fallback. Unset uses the built-in candidates; when the
+  directory holds no font files, the built-in candidates are used as well.
 
 ## Native UI
 

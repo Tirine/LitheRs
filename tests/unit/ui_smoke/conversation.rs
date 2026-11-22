@@ -317,7 +317,7 @@ fn smoke_message_wraps_at_available_width_and_does_not_clip() {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(eframe::egui::vec2(width, 700.0))
             .with_context_setup(|ctx| {
-                super::install_fonts(ctx, &[]);
+                super::install_fonts(ctx, &[], None);
                 ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
             })
             .allow_missing_glyphs()

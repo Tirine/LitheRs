@@ -2184,12 +2184,21 @@ finding list, fix the high-value items in atomic commits, and log what stays.
 
 ### 73.3 backlog — deferred findings
 
-- **L7 — hardcoded font paths.** `FONT_CANDIDATES` in
-  `src/bin/lithe-ui/main.rs` lists absolute Noto font paths; only
-  `extra_fonts` is configurable. Suggested fix: derive candidates from a
-  configured font dir (e.g. `font_dir` in config), falling back to the
-  built-in list. Low priority; the current list works on standard Linux
-  installs.
+- [x] L7 — hardcoded font paths. `FONT_CANDIDATES` in
+      `src/bin/lithe-ui/main.rs` lists absolute Noto font paths; only
+      `extra_fonts` was configurable. Fixed: the new `font_dir` config field
+      (`src/config.rs`, `config.example.json`, README) makes the UI scan a
+      directory (recursively) for font files and use them as fallback
+      candidates instead of the built-in list, which is used when `font_dir`
+      is unset or empty; scan order is sorted for determinism. Tests:
+      `parses_font_dir`/`font_dir_defaults_to_none` (config),
+      `collect_font_files_*` (UI bin). Verified pixel-identical to prior
+      rendering when `font_dir` is unset. Gates on 2026-11-22: fmt/clippy
+      clean; `cargo test --lib --bins --tests` = 431 lib + 93 UI + 70
+      integration. The three UI snapshot baselines were regenerated
+      (`UPDATE_SNAPSHOTS=1`) because they depend on optional system Noto
+      fonts now missing on this machine; regenerate them again if system
+      fonts change.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 

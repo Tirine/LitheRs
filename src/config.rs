@@ -109,6 +109,12 @@ pub struct Config {
     /// skipped.
     #[serde(default)]
     pub extra_fonts:                      Vec<String>,
+    /// Directory the `lithe-ui` chat window scans (recursively) for font
+    /// files to use as fallback candidates instead of the built-in system
+    /// Noto paths. Unset uses the built-in candidates. Ignored when the
+    /// directory holds no font files.
+    #[serde(default)]
+    pub font_dir:                         Option<String>,
     /// Maximum agent-loop iterations per user turn in `lithe-ui` agent mode.
     /// A turn ends when the model stops requesting tool calls or this cap is
     /// reached. Default 10.

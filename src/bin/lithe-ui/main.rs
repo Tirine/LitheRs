@@ -150,7 +150,11 @@ fn main() -> eframe::Result<()> {
         "Lithe UI",
         options,
         Box::new(move |cc| {
-            install_fonts(&cc.egui_ctx, &config.extra_fonts);
+            install_fonts(
+                &cc.egui_ctx,
+                &config.extra_fonts,
+                config.font_dir.as_deref(),
+            );
             Ok(Box::new(LitheApp::new(
                 boot,
                 runtime,
@@ -165,6 +169,7 @@ fn main() -> eframe::Result<()> {
 /// to render. Each file is appended as a fallback to the proportional and
 /// monospace families, so glyphs missing from the previous font fall through
 /// to the next. Missing files are simply skipped (egui defaults remain).
+/// Used when no `font_dir` is configured (73.3 L7).
 const FONT_CANDIDATES: &[&str] = &[
     // Latin, Cyrillic, Greek
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
@@ -184,12 +189,12 @@ const FONT_CANDIDATES: &[&str] = &[
     "/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf",
 ];
 
-fn install_fonts(ctx: &egui::Context, extra: &[String]) {
+fn install_fonts(ctx: &egui::Context, extra: &[String], font_dir: Option<&str>) {
     let mut fonts = egui::FontDefinitions::default();
     let mut installed = 0usize;
 
     // Configured fonts go first in the fallback chain, so a user's preferred
-    // font wins over the built-in candidates for the glyphs it covers.
+    // font wins over the candidates for the glyphs it covers.
     installed += install_fonts_from(
         &mut fonts,
         extra.iter().map(std::path::Path::new),
@@ -198,12 +203,62 @@ fn install_fonts(ctx: &egui::Context, extra: &[String]) {
     );
     installed += install_fonts_from(
         &mut fonts,
-        FONT_CANDIDATES.iter().map(|&s| std::path::Path::new(s)),
-        "noto-fallback",
+        fallback_font_candidates(font_dir)
+            .iter()
+            .map(|p| p.as_path()),
+        "font-dir-fallback",
         false,
     );
     tracing::info!(installed, "installed fallback fonts for non-Latin scripts");
     ctx.set_fonts(fonts);
+}
+
+/// Fallback font candidates: files under the configured `font_dir` when set
+/// (recursive scan, sorted for determinism), else the built-in list. Falls
+/// back to the built-in list when `font_dir` yields no font files.
+fn fallback_font_candidates(font_dir: Option<&str>) -> Vec<std::path::PathBuf> {
+    if let Some(dir) = font_dir {
+        let files = collect_font_files(std::path::Path::new(dir));
+        if !files.is_empty() {
+            return files;
+        }
+        tracing::warn!(
+            ?dir,
+            "font_dir contains no font files; using built-in candidates"
+        );
+    }
+    FONT_CANDIDATES
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect()
+}
+
+/// Font file extensions scanned under a configured `font_dir`.
+const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "woff2"];
+
+/// Collect font files under `dir`, recursively, sorted by path so the
+/// fallback order is deterministic across runs (73.3 L7).
+fn collect_font_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if FONT_EXTENSIONS.iter().any(|ext| {
+                path.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+            }) {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Register `paths` as fallback fonts under `prefix`-named entries, returning
@@ -517,6 +572,7 @@ impl eframe::App for LitheApp {
 #[cfg(test)]
 mod tests {
     include!("../../../tests/unit/ui/harness.rs");
+    include!("../../../tests/unit/ui/fonts.rs");
     include!("../../../tests/unit/ui/util.rs");
     include!("../../../tests/unit/ui/conversation.rs");
     include!("../../../tests/unit/ui/agent.rs");
