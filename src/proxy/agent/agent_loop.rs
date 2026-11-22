@@ -185,7 +185,19 @@ impl AgentLoop {
 
         // Prepend active-skill instructions as a system message once per run.
         let skill_instructions = self.agent_state.active_instructions();
-        if should_prepend_skill_instructions(inject_skills, &skill_instructions, messages) {
+        let prepend =
+            should_prepend_skill_instructions(inject_skills, &skill_instructions, messages);
+        tracing::debug!(
+            inject_skills,
+            skill_instructions_len = skill_instructions.len(),
+            prepend,
+            first_role = messages
+                .first()
+                .and_then(|m| m.get("role"))
+                .and_then(|r| r.as_str()),
+            "agent skill-instruction injection decision",
+        );
+        if prepend {
             messages.insert(
                 0,
                 json!({"role": "system", "content": format!("[Skills] {}", skill_instructions)}),
@@ -366,6 +378,18 @@ mod tests {
         let messages = vec![json!({"role": "user", "content": "hi"})];
         assert!(!should_prepend_skill_instructions(
             false,
+            "[Skills] Read-only.",
+            &messages
+        ));
+    }
+
+    #[test]
+    fn skill_instructions_injected_when_first_message_is_system_without_skills_marker() {
+        // UI shape: a scratchpad system message leads the conversation without
+        // a `[Skills]` marker; injection must still happen.
+        let messages = vec![json!({"role": "system", "content": "scratchpad notes"})];
+        assert!(should_prepend_skill_instructions(
+            true,
             "[Skills] Read-only.",
             &messages
         ));
