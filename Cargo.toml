@@ -43,5 +43,5 @@ test = false
 
 [dev-dependencies]
 tempfile = "3.27.0"
-egui_kittest = "0.37"
+egui_kittest = { version = "0.37", features = ["snapshot", "wgpu"] }
 criterion = "0.8"

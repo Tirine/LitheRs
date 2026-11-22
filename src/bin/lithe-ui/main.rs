@@ -527,4 +527,5 @@ mod tests {
     include!("../../../tests/unit/ui_smoke/editor.rs");
     include!("../../../tests/unit/ui_smoke/input.rs");
     include!("../../../tests/unit/ui_smoke/panels.rs");
+    include!("../../../tests/unit/ui_smoke/snapshots.rs");
 }
