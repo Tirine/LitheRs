@@ -5,6 +5,10 @@ description: General workflow for inspecting, editing, and verifying files acros
 
 # File-edit and verification workflow
 
+This builds on the user-level `file-edit-workflow` skill
+(`~/.agents/skills/file-edit-workflow/SKILL.md`): apply the user-level rules
+first, then the project-specific rules below.
+
 ## 1. Inspect before editing
 
 - Read the relevant implementation, tests, and project guidance before making a change.
@@ -30,21 +34,15 @@ For new behavior or bug fixes, follow red/green/refactor:
 ## 3. Verify scripted edits
 
 Shell-script edits have occasionally completed without the shell wrapper
-reporting completion. For any script that writes files:
-
-- Assert the expected match count before replace-style writes.
-- Check and report the script's actual exit status.
-- Print a unique completion sentinel, such as `PY_OK`.
-- Read back the changed region or inspect `git diff -- <paths>` in the same
-  command.
+reporting completion. For any script that writes files, print a unique
+completion sentinel (e.g. `PY_OK`) and inspect `git diff -- <paths>` in the
+same command.
 
 ## 4. Use the project toolchains
 
 - Use the toolchain the project already configures (e.g. `rust-toolchain.toml`,
   `.nvmrc`, CI config) rather than installing or switching tools ad hoc. Run
   the project's formatter, linter, and tests from the workspace root.
-- Use an explicit timeout duration in shell commands. Do not rely on an
-  undefined variable such as `$time_s`.
 
 ## 5. Run checks for the changed area
 
@@ -59,23 +57,12 @@ reporting completion. For any script that writes files:
 - For documentation-only changes, inspect the rendered text and links and run
   `git diff --check`; code tests are not needed.
 
-## 6. Review before reporting
+## 6. Record gate evidence
 
-- When asked to review code, look for correctness, edge cases, maintainability,
-  readability, and missing regression coverage.
-- Include useful nitpicks: small, concrete suggestions that make the code
-  clearer or more consistent are welcome even when they are not defects. Label
-  blockers and defects separately from non-blocking improvements so severity
-  stays clear.
+When closing a planned task, record verification evidence in the task tracker
+(e.g. `NEXT_STEPS.md`) before checking off its box.
 
-## 7. Report exact results
-
-Before concluding, confirm the intended files changed. Report the commands run
-and their results, including any skipped or blocked checks. Do not describe an
-unrun check as passing. When closing a planned task, record this evidence in the
-task tracker (e.g. `NEXT_STEPS.md`) before checking off its box.
-
-## 8. Concurrency note
+## 7. Concurrency note
 
 For concurrent sessions, agree on which files each session claims up front and
 keep edits scoped to those files. Read-only reviews need no claim; applying
