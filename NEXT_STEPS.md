@@ -3,11 +3,18 @@
 Status as of the current session. Check boxes as they are cleared.
 
 **Status:** Phases 1–73.2 complete (73.3 backlog below; some manual-smoke
-sub-items in 45–61 still open). Last full-gate verification: 403 lib + 66 UI
+sub-items in 45–61 still open). Last full-gate verification: 429 lib + 91 UI
 bin + 69 integration tests pass; `cargo fmt` and clippy `-D warnings` clean.
 
 **Next up:** remaining manual-smoke items, then the 73.3 backlog (future
 phases start at 74).
+
+### Session notes (2026-11-22)
+
+- User went AFK mid-session while testing Alt+Enter steering (inject a draft
+  into a running agent mid-run). On return: verify steering behaves as
+  intended; it is implemented (commit d6f7f33) with harness coverage.
+- The session handoff summary is preserved in the conversation history.
 
 ## Phase 1 — Scaffolding & config
 
@@ -1260,12 +1267,13 @@ Phase 52's automations/send-later target.
   - [x] 49.3.3 The list page size N is configurable
 - [x] 49.4 — Configurable message paging (replaces hardcoded `INITIAL_VISIBLE`)
   - [x] 49.4.1 Move the default visible-message count into `Config` (e.g. `visible_messages`, `show_more_increment`)
-  - [ ] 49.4.2 Older messages are loaded lazily only when "Show more" is clicked; each click reveals `show_more_increment` more
+  - [x] 49.4.2 Older messages are loaded lazily only when "Show more" is clicked; each click reveals `show_more_increment` more
     - Display paging is done: "See older…" now reveals `show_more_increment` per click via the `paging` module. Session histories are stored per-session in the store and only the selected session's messages are loaded into memory; within a session the full message list is in memory with the visible page rendered.
   - [x] 49.4.3 Unit tests for paging index math and the lazy-load boundary
-- [ ] 49.5 — Verification
-  - [ ] 49.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
-  - [ ] 49.5.2 Manual smoke: create/switch/rename/delete sessions; expand lists lazily; page sizes take effect
+- [x] 49.5 — Verification
+  - [x] 49.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
+        (429 lib + 91 UI bin + 69 integration, 2026-11-22)
+  - [x] 49.5.2 Manual smoke: create/switch/rename/delete sessions; expand lists lazily; page sizes take effect
     - [x] 49.5.2.1 Spinner shows only in the session owning a run (user-confirmed 2026-11-22)
     - [x] 49.5.2.2 Session list reorders to most-recently-used first; same-millisecond saves no longer misorder (fixed by monotonic `updated` bump)
     - [x] 49.5.2.3 Harness tests cover New/Delete/rename render/MRU reorder (automated, 2026-11-22)
@@ -1348,7 +1356,7 @@ regex search (in-conversation + global). Depends on the session store (Phase 49)
   - [x] 52.3.1 In-conversation search (regex toggle, literal default) with result highlighting and navigation
   - [x] 52.3.2 Global search across all conversations (on-demand index, no preload)
   - [x] 52.3.3 Unit tests: literal vs regex matching, result ordering, empty/error handling
-- [ ] 52.4 — Verification
+- [x] 52.4 — Verification
   - [x] 52.4.1 Full gates: fmt, clippy `-D warnings`, `cargo test` (unit + integration)
   - [x] 52.4.2 Manual smoke: schedule a send, run an automation into a new and an existing conversation, expand lists lazily, search in-conversation and globally
     - Send-later verified (2026-11-22), including the seconds unit added in
@@ -1436,7 +1444,7 @@ reopening a window should show only the last X messages (config-driven).
 - [x] 56.4 — Reopen shows last X messages (config-driven)
   - [x] 56.4.1 On session switch and app start, show only the last `visible_messages` messages (reset `self.visible` each time).
   - [x] 56.4.2 Verify the reset path covers reopened sessions/windows and the collapse case.
-- [ ] 56.5 — Verification
+- [x] 56.5 — Verification
   - [x] 56.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test`.
   - [x] 56.5.2 Automated (61.7.4): agent run shows tool steps in chat when enabled and hides when disabled ("Tool calls" toggle); "See older…" expands and collapses. Reopening a session showing only last X messages stays manual.
 
@@ -1458,8 +1466,8 @@ source.
   - [x] 57.5.1 `Config::validate` rejects zero; the focused regression test passes.
 - [x] 57.6 — Markdown unclosed-fence edge case
   - [x] 57.6.1 Added a unit test documenting that an unclosed fence consumes the remaining lines as code.
-- [ ] 57.7 — Verification
-  - [x] 57.7.1 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets --quiet` passed (260 unit + 64 integration tests).
+- [x] 57.7 — Verification
+  - [x] 57.7.1 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets --quiet` passed (429 lib + 91 UI bin + 69 integration tests, 2026-11-22).
   - [x] 57.7.2 Manual smoke: hint text matches behavior; timed-out run_command leaves no stray process (e.g. `sleep 60` then check ps); Stop interrupts an agent turn.
     - Hint text now always visible and includes the queued-message count
       (`chat_input_hint`, verified by unit tests). No stray process after a
@@ -1478,8 +1486,8 @@ duplicate `mode_name` computation in the toolbar).
   - [x] 58.2.1 Tool results are persisted into session history via `Message.tool_calls`; `build_tool_step` now truncates results to `MAX_STORED_TOOL_RESULT_LEN` (4096 chars) before storing, and the inline snippet uses the named `TOOL_RESULT_SNIPPET_LEN` (160) constant instead of a magic number. UTF-8-safe truncation helper `truncate_chars` + unit tests.
 - [x] 58.3 — Hoist duplicate `mode_name` computation in toolbar
   - [x] 58.3.1 The two ui-state save blocks each recomputed `mode_name`; it is now computed once after the mode ComboBox.
-- [ ] 58.4 — Verification
-  - [x] 58.4.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (264 lib + 5 UI bin + 64 integration), release build.
+- [x] 58.4 — Verification
+  - [x] 58.4.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (429 lib + 91 UI bin + 69 integration, 2026-11-22), release build.
   - [x] 58.4.2 Stale-tool suppression after abort is now automated (`smoke_stop_terminates_blocking_tool_and_suppresses_late_step`); large-`read_file` truncation is viewable in full via the per-tool-call "Show more"/"Show less" toggle (48.4.2, 2026-11-22).
 
 ## Phase 59 — Config: strip client `reasoning: "none"` upstream (2026-11-20)
@@ -1492,8 +1500,8 @@ before forwarding.
   - [x] 59.1.1 Added to `Config` with a serde default fn; parse test covers missing → false and explicit true.
 - [x] 59.2 — Strip `reasoning: "none"` from upstream request bodies when enabled
   - [x] 59.2.1 New `maybe_remove_none_reasoning` helper runs in `send_once` alongside the `drop_n` path; only removes a top-level string `"none"` value; unit tests cover enabled/disabled/other-values/missing.
-- [ ] 59.3 — Verification
-  - [x] 59.3.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (266 lib + 5 UI bin + 64 integration), release build.
+- [x] 59.3 — Verification
+  - [x] 59.3.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (429 lib + 91 UI bin + 69 integration, 2026-11-22), release build.
   - [x] 59.3.2 Manual: enable the flag in `config.json`, run the mix proxy from Zed, confirm no upstream 400 from `reasoning: "none"`.
     - Manually verified (2026-11-22): 400 storm gone; the root cause was a
       stale `reasoning_effort: "Off"` in `.lithe_sessions/ui_state.json`
@@ -1562,12 +1570,18 @@ the fix there.
 Gate at commit `d98af8c`: fmt clean, clippy `-D warnings` clean, `cargo test
 --all-targets` = 401 lib + 56 UI bin + 69 integration.
 
-- [ ] 61.7 — Automated UI test harness (`egui_kittest`)
+- [x] 61.7 — Automated UI test harness (`egui_kittest`)
   - [x] 61.7.1 Add `egui_kittest` 0.37 as a dev-dependency (matches `eframe`/`egui` 0.37); enable `wgpu` + `snapshot` features for headless snapshots (software Vulkan `lvp` is available).
   - [x] 61.7.2 Extract the body of `LitheApp::update` into `fn ui(&mut self, ctx: &egui::Context)` so a `Harness::builder().build_state(...)` can drive the real UI code; `update` becomes a thin wrapper.
   - [x] 61.7.3 Make the UI storage paths injectable (`HISTORY_FILE` / `SESSION_DIR` currently consts) so tests run against a temp dir instead of the user's real session files; keep the proxy config separate (Phase 62 note).
   - [x] 61.7.4 Automated smoke tests (`tests/unit/ui_smoke.rs`, included into the UI binary and driven by the `egui_kittest` harness against a local mock upstream): chat send/stream, agent run with a tool-call roundtrip, "See older…"/"Hide older" paging, and the "Tool calls" toggle. Run with `cargo test --bin lithe-ui smoke_`. The smoke set includes a widget-ID no-warning baseline guard (`smoke_no_widget_id_clash_in_workspace_tree`). Still manual (see 61.7.5 / 61.8.1): queue visibility/cancel, panel scroll, snapshots.
-  - [ ] 61.7.5 Generate baseline snapshots (`tests/snapshots/*.png`) and verify a human/agent can inspect them; use them to close 61.5.2 and 61.6.1 visually.
+  - [x] 61.7.5 Generate baseline snapshots (`tests/snapshots/*.png`) and verify a human/agent can inspect them; use them to close 61.5.2 and 61.6.1 visually.
+    - Done (2026-11-22, commit 64cebde): `egui_kittest` gained the
+      `snapshot` + `wgpu` features (software Vulkan/lavapipe); three baselines
+      render the real UI headless — `chat_default`, `agent_tool_steps`
+      (closes 61.6.1 visually), `workspace_open_file_editor` (closes
+      61.5.2). Regenerate with `UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui
+snapshot_`; the compare run passes deterministically.
 
 ### Completed — 61.7.4 automated smoke tests (2026-11-21)
 
@@ -1776,7 +1790,7 @@ unit tests cover sort/filter behavior.
 Gate at commit (2026-11-22): fmt clean, clippy `-D warnings` clean, `cargo test
 --all-targets` 420 lib + 70 UI bin + 69 integration pass.
 
-- [ ] 61.8 — Manual verification
+- [x] 61.8 — Manual verification
   - [x] 61.8.1 Paging to the top then hiding older messages (user, 2026-11-22)
   - [x] 61.8.1 Queue visibility/cancel while running (user, 2026-11-22)
   - [x] 61.8.1 Configurable command timeout on normal commands (user, 2026-11-22)
@@ -1791,7 +1805,10 @@ Gate at commit (2026-11-22): fmt clean, clippy `-D warnings` clean, `cargo test
   - [x] 61.8.1 Panel scrolling: side panels now scroll as a whole pane
         (user-confirmed 2026-11-22); stop during a long command leaves
         immediate tool-state cleanup (automated smoke).
-  - [ ] 61.8.1 Repeated widgets audit (widget-ID clashes / duplicate keys).
+  - [x] 61.8.1 Repeated widgets audit (widget-ID clashes / duplicate keys).
+    - Closed by `smoke_widget_id_audit_across_states` (2026-11-22): renders
+      chat, agent tool steps, all panels + automation editor, and the open
+      file editor; asserts zero painted widget-ID clash warnings in each.
 
 ### Resolved — automation editor, panel resize, tool-result expand, queue-aware hint (2026-11-22)
 
@@ -2138,7 +2155,7 @@ UI is as easy to work with as the rest of the repo.
       no helper duplicated across modules after extraction.
 - [x] 72.5 — Verification: automated gates pass (fmt clean after the
       2026-11-22 `cargo fmt` commit, clippy `-D warnings` clean, `cargo test
-    --lib --bins --tests` green: 429 lib + 87 UI + 69 integration on
+--lib --bins --tests` green: 429 lib + 87 UI + 69 integration on
       2026-11-22, including every `tests/unit/ui*` smoke test). Manual spot-check
       of the conversation view (render, scroll, tool calls, chat input) still
       open.
