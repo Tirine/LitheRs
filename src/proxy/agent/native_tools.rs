@@ -399,6 +399,8 @@ fn wait_for_command(
 }
 
 fn kill_command(child: &mut Child) {
+    #[cfg(target_os = "linux")]
+    let descendants = collect_descendants(child.id());
     #[cfg(unix)]
     {
         let process_group = -(child.id() as libc::pid_t);
@@ -408,8 +410,62 @@ fn kill_command(child: &mut Child) {
             libc::kill(process_group, libc::SIGKILL);
         }
     }
+    // Kill detached descendants after (not before) the group so their parent
+    // chain is still intact when we enumerate them.
+    #[cfg(target_os = "linux")]
+    for pid in descendants {
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Collect every PID whose ancestry chain includes `root`, regardless of its
+/// process group or session. Must be called while the chain is intact:
+/// once the parent dies, surviving children are reparented to init and no
+/// longer appear as its descendants.
+#[cfg(target_os = "linux")]
+fn collect_descendants(root: u32) -> Vec<u32> {
+    let mut parent_of: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                continue;
+            };
+            // `stat` is "pid (comm) state ppid ..."; comm may contain spaces
+            // and parentheses, so parse from after the last ')'.
+            let Some(rest) = stat.rfind(')').map(|i| &stat[i + 1..]) else {
+                continue;
+            };
+            let mut fields = rest.split_whitespace();
+            let _state = fields.next();
+            let Some(ppid) = fields.next().and_then(|f| f.parse::<u32>().ok()) else {
+                continue;
+            };
+            parent_of.insert(pid, ppid);
+        }
+    }
+
+    // Breadth-first walk from the command's own PID.
+    let mut descendants = Vec::new();
+    let mut stack = vec![root];
+    while let Some(pid) = stack.pop() {
+        let children: Vec<u32> = parent_of
+            .iter()
+            .filter_map(|(&child, &parent)| (parent == pid).then_some(child))
+            .collect();
+        for child in children {
+            descendants.push(child);
+            stack.push(child);
+        }
+    }
+    descendants
 }
 
 #[cfg(test)]
@@ -591,6 +647,32 @@ mod tests {
         assert!(
             elapsed < Duration::from_secs(10),
             "cancel should kill the command promptly, took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn detached_grandchild_is_stopped_by_timeout() {
+        // A command that places a descendant in its own session (e.g. some
+        // pagers/daemonizers call setsid()) must still be stopped when the
+        // timeout fires: the process-group kill alone misses those children,
+        // leaving them running after the tool reported "timed out".
+        let tmp = TempDir::new().unwrap();
+        let marker = tmp.path().join("detached-after-timeout");
+        let command = format!(
+            "setsid sh -c 'sleep 2; printf done > \"{}\"'",
+            marker.display()
+        );
+        let tool = RunCommandTool::new(tmp.path().to_path_buf());
+        let res = tool.execute(&json!({"command": command, "timeout_secs": 1}));
+        assert!(res.is_err());
+        assert!(res.unwrap_err().contains("timed out"));
+
+        // The detached grandchild would write the marker ~2s after start;
+        // wait past that so an escaped process is detected.
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(
+            !marker.exists(),
+            "detached grandchild continued running after timeout"
         );
     }
 }
