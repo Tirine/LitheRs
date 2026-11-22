@@ -18,6 +18,7 @@
 fn snapshot_harness(app: super::LitheApp) -> egui_kittest::Harness<'static, super::LitheApp> {
     egui_kittest::Harness::builder()
         .with_size(eframe::egui::vec2(900.0, 700.0))
+        .with_render_cursor(false)
         .with_context_setup(|ctx| {
             super::install_fonts(ctx, &[]);
             ctx.set_missing_glyph_policy(MissingGlyphPolicy::Tofu);
