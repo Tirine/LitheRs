@@ -103,7 +103,7 @@ fn switch_session_loads_target_scratchpad() {
     let first = app.current_session_id.clone().unwrap();
     app.scratchpad = "first notes".to_string();
     app.scratchpad_dirty = true;
-    let second = app.store.create("second");
+    let second = app.store.create("second").unwrap();
     app.store.save_scratchpad(&second, "second notes");
     app.switch_session(&second);
     assert_eq!(app.scratchpad, "second notes");

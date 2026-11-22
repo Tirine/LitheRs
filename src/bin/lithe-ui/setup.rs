@@ -170,7 +170,10 @@ impl LitheApp {
         let metas = store.list();
         let current_session_id = if metas.is_empty() {
             let old_msgs = load_history(history_path);
-            let id = store.create("Default Session");
+            // A fresh store cannot be at the session ceiling.
+            let id = store
+                .create("Default Session")
+                .expect("fresh store cannot be full");
             if !old_msgs.is_empty() {
                 let session_msgs: Vec<SessionMessage> =
                     old_msgs.iter().map(SessionMessage::from).collect();

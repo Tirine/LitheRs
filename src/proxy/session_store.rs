@@ -14,15 +14,27 @@ use {
 
 const SESSION_SUFFIX: &str = ".json";
 
+/// Clamp legacy wall-clock `updated` values (written before the MRU-index
+/// scheme) into the `u8` range so older stores keep loading. Anything at or
+/// above `u8::MAX` saturates; the first write then triggers a dense re-rank.
+fn de_clamped_updated<'de, D>(d: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    u64::deserialize(d).map(|v| v.min(u8::MAX as u64) as u8)
+}
+
 /// Session metadata: light, cheap to list.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionMeta {
     pub id:      String,
     pub title:   String,
     pub created: u64,
-    /// MRU ordering index: strictly increasing on every write; not a
-    /// wall-clock timestamp. The session list sorts by this descending.
-    pub updated: u64,
+    /// MRU ordering index: increases on every write; the session list sorts
+    /// by this descending. Saturates at `u8::MAX`, whereupon all sessions are
+    /// re-ranked densely (`renormalize`) before the next index is assigned.
+    #[serde(deserialize_with = "de_clamped_updated")]
+    pub updated: u8,
 }
 
 /// A message in a conversation.
@@ -58,19 +70,36 @@ fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
-/// The next strictly-monotonic MRU index: one past the newest existing
-/// value. `metas` must be sorted by `updated` descending (as `list()`
-/// returns), so the newest value is simply the first element. Every write
-/// (save, rename, touch, create) gets a unique, increasing index, so the
-/// list's recency ordering is deterministic even for rapid same-millisecond
-/// activity.
-fn next_updated(metas: &[SessionMeta]) -> u64 { metas.first().map_or(0, |m| m.updated) + 1 }
-
 impl SessionStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
         let _ = std::fs::create_dir_all(&dir);
         Self { dir }
+    }
+
+    /// Next MRU index: one past the newest existing value; if the counter has
+    /// saturated at `u8::MAX`, re-rank all sessions densely first.
+    fn next_updated(&self, metas: &[SessionMeta]) -> u8 {
+        match metas.first() {
+            Some(m) if m.updated == u8::MAX => {
+                self.renormalize();
+                debug_assert!(metas.len() <= u8::MAX as usize);
+                metas.len() as u8
+            },
+            Some(m) => m.updated + 1,
+            None => 0,
+        }
+    }
+
+    /// Re-rank sessions from 0 (newest) upward, preserving the current order.
+    fn renormalize(&self) {
+        for (i, mut meta) in self.list().into_iter().enumerate() {
+            meta.updated = i as u8;
+            let _ = std::fs::write(
+                self.meta_path(&meta.id),
+                serde_json::to_string_pretty(&meta).unwrap(),
+            );
+        }
     }
 
     fn meta_path(&self, id: &str) -> PathBuf { self.dir.join(format!("{id}.meta.json")) }
@@ -100,11 +129,16 @@ impl SessionStore {
         metas
     }
 
-    /// Create a session; returns its id. If `title` is empty, the title is
-    /// initialized to "Untitled".
-    pub fn create(&self, title: &str) -> String {
-        let id = format!("s-{}-{}", now_millis(), self.next_seq());
+    /// Create a session; returns its id, or `None` when the store is at the
+    /// session ceiling (256 distinct ranks would exceed `u8::MAX`). If
+    /// `title` is empty, the title is initialized to "Untitled".
+    pub fn create(&self, title: &str) -> Option<String> {
         let metas = self.list();
+        if metas.len() >= u8::MAX as usize {
+            tracing::warn!("session store full: cannot create more sessions");
+            return None;
+        }
+        let id = format!("s-{}-{}", now_millis(), self.next_seq());
         let meta = SessionMeta {
             id:      id.clone(),
             title:   if title.is_empty() {
@@ -113,7 +147,7 @@ impl SessionStore {
                 title.to_string()
             },
             created: now_millis(),
-            updated: next_updated(&metas),
+            updated: self.next_updated(&metas),
         };
         let _ = std::fs::write(
             self.meta_path(&id),
@@ -123,7 +157,7 @@ impl SessionStore {
             self.data_path(&id),
             serde_json::to_string_pretty(&SessionData::default()).unwrap(),
         );
-        id
+        Some(id)
     }
 
     /// In-memory monotonic counter combined with the process id to reduce
@@ -158,10 +192,10 @@ impl SessionStore {
                     id:      id.to_string(),
                     title:   "Untitled".to_string(),
                     created: now_millis(),
-                    updated: next_updated(&metas),
+                    updated: self.next_updated(&metas),
                 }
             });
-        meta.updated = next_updated(&metas);
+        meta.updated = self.next_updated(&metas);
         let _ = std::fs::write(
             self.meta_path(id),
             serde_json::to_string_pretty(&meta).unwrap(),
@@ -202,7 +236,7 @@ impl SessionStore {
             return false;
         };
         meta.title = new_title.to_string();
-        meta.updated = next_updated(&metas);
+        meta.updated = self.next_updated(&metas);
         let _ = std::fs::write(
             self.meta_path(id),
             serde_json::to_string_pretty(&meta).unwrap(),
@@ -210,14 +244,14 @@ impl SessionStore {
         true
     }
 
-    /// Bump a session's `updated` timestamp so the list reorders to
-    /// most-recently-used first (e.g. when the user switches to it).
+    /// Bump a session's MRU index so the list reorders to most-recently-used
+    /// first (e.g. when the user switches to it).
     pub fn touch(&self, id: &str) {
         let metas = self.list();
         let Some(mut meta) = metas.iter().find(|m| m.id == id).cloned() else {
             return;
         };
-        meta.updated = next_updated(&metas);
+        meta.updated = self.next_updated(&metas);
         let _ = std::fs::write(
             self.meta_path(id),
             serde_json::to_string_pretty(&meta).unwrap(),
@@ -249,7 +283,7 @@ mod tests {
     #[test]
     fn create_list_load_save_roundtrip() {
         let (store, _tmp) = store();
-        let id = store.create("hello");
+        let id = store.create("hello").unwrap();
         let metas = store.list();
         assert_eq!(metas.len(), 1);
         assert_eq!(metas[0].title, "hello");
@@ -280,7 +314,7 @@ mod tests {
     #[test]
     fn rename_and_delete() {
         let (store, _tmp) = store();
-        let id = store.create("old");
+        let id = store.create("old").unwrap();
         assert!(store.rename(&id, "new"));
         let metas = store.list();
         assert_eq!(metas[0].title, "new");
@@ -293,7 +327,7 @@ mod tests {
     #[test]
     fn scratchpad_roundtrip_and_independent_of_messages() {
         let (store, _tmp) = store();
-        let id = store.create("notes");
+        let id = store.create("notes").unwrap();
         assert_eq!(store.load_scratchpad(&id), "");
 
         store.save_scratchpad(&id, "plan: fix the bug");
@@ -322,7 +356,7 @@ mod tests {
     #[test]
     fn save_scratchpad_bumps_updated() {
         let (store, _tmp) = store();
-        let id = store.create("a");
+        let id = store.create("a").unwrap();
         let before = store.list()[0].updated;
         std::thread::sleep(std::time::Duration::from_millis(2));
         store.save_scratchpad(&id, "x");
@@ -332,10 +366,10 @@ mod tests {
     #[test]
     fn list_sorted_by_updated() {
         let (store, _tmp) = store();
-        let a = store.create("a");
+        let a = store.create("a").unwrap();
         // Ensure a strictly later timestamp for b's creation.
         std::thread::sleep(std::time::Duration::from_millis(2));
-        let b = store.create("b");
+        let b = store.create("b").unwrap();
         // save() bumps `updated`; save b after a so b sorts first.
         store.save(
             &a,
@@ -364,9 +398,9 @@ mod tests {
     #[test]
     fn touch_bumps_updated_and_reorders() {
         let (store, _tmp) = store();
-        let a = store.create("a");
+        let a = store.create("a").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2));
-        let b = store.create("b");
+        let b = store.create("b").unwrap();
         // b is newest -> first.
         assert_eq!(store.list()[0].id, b);
         // Touching a moves it to the top.
@@ -378,31 +412,25 @@ mod tests {
     }
 
     #[test]
-    fn next_updated_is_strictly_monotonic_on_sorted_input() {
-        // Input is sorted by `updated` descending (as `list()` returns); the
-        // next index must be one past the first (newest) element.
-        let metas = vec![
-            SessionMeta {
-                id:      "c".into(),
-                title:   String::new(),
-                created: 0,
-                updated: 7,
-            },
-            SessionMeta {
-                id:      "b".into(),
-                title:   String::new(),
-                created: 0,
-                updated: 3,
-            },
-            SessionMeta {
-                id:      "a".into(),
-                title:   String::new(),
-                created: 0,
-                updated: 1,
-            },
-        ];
-        assert_eq!(next_updated(&metas), 8);
-        assert_eq!(next_updated(&[]), 1);
+    fn legacy_wall_clock_updates_clamp_to_u8_max() {
+        let (store, tmp) = store();
+        let id = store.create("a").unwrap();
+        // Simulate an old meta file carrying a u64 wall-clock `updated`.
+        let legacy = format!(r#"{{"id":"{id}","title":"a","created":1,"updated":1795369698690}}"#);
+        std::fs::write(tmp.path().join(format!("{id}.meta.json")), legacy).unwrap();
+        let metas = store.list();
+        assert_eq!(metas.len(), 1);
+        assert_eq!(metas[0].updated, u8::MAX);
+    }
+
+    #[test]
+    fn create_at_ceiling_returns_none() {
+        let (store, _tmp) = store();
+        for _ in 0..u8::MAX as usize {
+            let _ = store.create("s");
+        }
+        assert_eq!(store.list().len(), u8::MAX as usize);
+        assert!(store.create("full").is_none());
     }
 
     #[test]
@@ -412,10 +440,13 @@ mod tests {
         // could place it second (or lower), matching the reported UI flicker.
         let (store, _tmp) = store();
         for _ in 0..8 {
-            store.create("s");
+            let _ = store.create("s");
         }
         let mut current = store.list()[0].id.clone();
-        for _ in 0..12 {
+        // Enough clicks to force several dense re-ranks: ranks grow from 0
+        // upward and saturate at u8::MAX after ~250 writes, so 300 clicks
+        // exercise at least one full reset.
+        for _ in 0..300 {
             let metas = store.list();
             let last = metas.last().unwrap().id.clone();
             if last != current {
