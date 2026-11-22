@@ -27,14 +27,11 @@ use {
     },
 };
 
-/// A toy OpenAI-compatible upstream in-process; counts hits.
+/// A toy OpenAI-compatible upstream in-process.
 #[derive(Clone)]
-struct MockUpstream {
-    hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-}
+struct MockUpstream;
 
-async fn mock_chat(State(mock): State<MockUpstream>, Json(body): Json<Value>) -> Response {
-    mock.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+async fn mock_chat(State(_mock): State<MockUpstream>, Json(body): Json<Value>) -> Response {
     let streaming = body
         .get("stream")
         .and_then(|s| s.as_bool())
@@ -79,19 +76,16 @@ fn free_port() -> u16 {
 }
 
 /// Start the mock upstream on the current tokio runtime; returns `host:port`.
-async fn start_mock() -> (MockUpstream, String) {
+async fn start_mock() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let mock = MockUpstream {
-        hits: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-    };
     let app = axum::Router::new()
         .route("/v1/chat/completions", post(mock_chat))
-        .with_state(mock.clone());
+        .with_state(MockUpstream);
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    (mock, format!("127.0.0.1:{}", addr.port()))
+    format!("127.0.0.1:{}", addr.port())
 }
 
 /// Write a proxy config with `n` model pools (each with its own model id)
@@ -168,7 +162,7 @@ fn model_ids(v: &Value) -> Vec<String> {
 #[tokio::test]
 async fn boot_gate_routes_and_hot_reload() {
     let dir = tempfile::tempdir().unwrap();
-    let (_mock, upstream) = start_mock().await;
+    let upstream = start_mock().await;
     let listen_port = free_port();
     let cfg = write_proxy_config(dir.path(), listen_port, &upstream, 1);
     let base = format!("http://127.0.0.1:{listen_port}");
