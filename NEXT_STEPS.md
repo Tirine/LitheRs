@@ -1729,7 +1729,19 @@ Gate at commit (2026-11-21): fmt clean, clippy `-D warnings` clean, `cargo test
 --all-targets` 401 lib + 63 UI bin + 69 integration pass.
 
 - [ ] 61.8 — Manual verification
-  - [ ] 61.8.1 Re-run the reported scenarios: paging to the top then hiding older messages; queue visibility/cancel while running; configurable command timeout; panel scrolling; repeated widgets; stop during a long command and confirm immediate tool-state cleanup.
+  - [x] 61.8.1 Paging to the top then hiding older messages (user, 2026-11-22)
+  - [x] 61.8.1 Queue visibility/cancel while running (user, 2026-11-22)
+  - [x] 61.8.1 Configurable command timeout on normal commands (user, 2026-11-22)
+  - [x] 61.8.1 Timeout also stops detached descendants (e.g. a git pager that
+        calls `setsid`): `run_command` now kills the whole descendant tree;
+        regression `detached_grandchild_is_stopped_by_timeout`. Live re-verify
+        of the git-diff pager case pending.
+  - [x] 61.8.1 400 storm root cause: stale `reasoning_effort: "Off"` in
+        `.lithe_sessions/ui_state.json` (written by an older build) was loaded
+        verbatim and injected into every request; `load_ui_state` now drops
+        invalid efforts. Covered by `load_discards_invalid_reasoning_effort`.
+  - [ ] 61.8.1 Panel scrolling; repeated widgets; stop during a long command
+        with immediate tool-state cleanup.
 
 ## Phase 62 — Centralize customization flags: messages, injections, conversions
 
