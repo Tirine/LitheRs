@@ -22,6 +22,11 @@ pub enum Block {
     },
     /// Dash-list item (plain text, no nested markup).
     ListItem(String),
+    /// ATX heading: level (1-6) and inline spans.
+    Heading {
+        level: u8,
+        spans: Vec<Span>,
+    },
 }
 
 /// Parse `text` into blocks. Fenced code blocks (` ``` `) are extracted
@@ -45,6 +50,11 @@ pub fn parse(text: &str) -> Vec<Block> {
             continue;
         }
 
+        if let Some(heading) = parse_heading(line) {
+            blocks.push(heading);
+            continue;
+        }
+
         let trimmed = line.trim_start();
         if let Some(item) = trimmed.strip_prefix("- ") {
             blocks.push(Block::ListItem(item.to_string()));
@@ -58,6 +68,29 @@ pub fn parse(text: &str) -> Vec<Block> {
     }
 
     blocks
+}
+
+/// Parse an ATX heading line (`#` through `######`). Requires at least one
+/// whitespace separator between the hashes and the text, so `#Title` stays a
+/// paragraph; an empty heading (e.g. `# `) is not a heading either.
+fn parse_heading(line: &str) -> Option<Block> {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.bytes().take_while(|b| *b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let after = &trimmed[hashes..];
+    if after.is_empty() || !after.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let text = after.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(Block::Heading {
+        level: hashes as u8,
+        spans: parse_inline(text),
+    })
 }
 
 fn is_fence(line: &str) -> bool {
@@ -198,6 +231,59 @@ mod tests {
             vec![
                 Block::ListItem("first".to_string()),
                 Block::ListItem("second".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn headings_of_each_level() {
+        for (line, level) in [
+            ("# A", 1),
+            ("## B", 2),
+            ("### C", 3),
+            ("#### D", 4),
+            ("##### E", 5),
+            ("###### F", 6),
+        ] {
+            assert_eq!(
+                parse(line),
+                vec![Block::Heading {
+                    level,
+                    spans: vec![Span::Text(
+                        line.split_whitespace().nth(1).unwrap().to_string()
+                    )],
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn heading_parses_inline_spans() {
+        assert_eq!(
+            parse("## Use `std::fs` **carefully**"),
+            vec![Block::Heading {
+                level: 2,
+                spans: vec![
+                    Span::Text("Use ".to_string()),
+                    Span::InlineCode("std::fs".to_string()),
+                    Span::Text(" ".to_string()),
+                    Span::Bold("carefully".to_string()),
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn not_headings_stay_paragraphs() {
+        // No space after the hash, more than six hashes, empty heading, and
+        // a hash-free line all fall through to paragraph handling.
+        assert_eq!(
+            parse("#Title\n####### deep\n# \nplain"),
+            vec![
+                Block::Paragraph(vec![Span::Text("#Title".to_string())]),
+                Block::Paragraph(vec![Span::Text("####### deep".to_string())]),
+                Block::Paragraph(vec![Span::Text("# ".to_string())]),
+                Block::Paragraph(vec![Span::Text("plain".to_string())]),
             ]
         );
     }

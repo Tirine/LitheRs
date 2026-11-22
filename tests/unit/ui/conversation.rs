@@ -52,6 +52,52 @@ fn conversation_tokens_cache_tracks_message_version() {
 }
 
 #[test]
+fn harness_renders_markdown_heading() {
+    let (_dir, mut app) = test_app();
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "# Headline\nplain body".to_string(),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    app.visible = app.messages.len();
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness.query_by_label("Headline").is_some(),
+        "expected the markdown heading text to render"
+    );
+}
+
+#[test]
+fn harness_renders_markdown_heading_with_inline_code() {
+    let (_dir, mut app) = test_app();
+    app.messages.push(super::Message {
+        role:       "assistant".to_string(),
+        content:    "## Steps — `cargo build`".to_string(),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    });
+    app.visible = app.messages.len();
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label_contains("Steps")
+            .next()
+            .is_some(),
+        "expected the heading text before inline code to render"
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("cargo build")
+            .next()
+            .is_some(),
+        "expected inline code inside the heading to render"
+    );
+}
+
+#[test]
 fn switch_session_loads_target_scratchpad() {
     let (_dir, mut app) = test_app();
     let first = app.current_session_id.clone().unwrap();

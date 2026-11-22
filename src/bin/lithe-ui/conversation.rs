@@ -1,5 +1,10 @@
 use crate::*;
 
+/// Markdown heading font sizes: levels 1/2 get distinct sizes, 3+ share one.
+const HEADING_SIZE_LEVEL_1: f32 = 20.0;
+const HEADING_SIZE_LEVEL_2: f32 = 17.0;
+const HEADING_SIZE_LEVEL_3_PLUS: f32 = 15.0;
+
 /// Deferred actions collected while rendering messages, applied after the
 /// render loop holds no borrows of `self` (H1).
 #[derive(Default)]
@@ -522,6 +527,36 @@ impl LitheApp {
                                     &mut actions.open_requested,
                                 );
                             });
+                        },
+                        markdown::Block::Heading { level, spans } => {
+                            ui.add_space(4.0);
+                            let size = match level {
+                                1 => HEADING_SIZE_LEVEL_1,
+                                2 => HEADING_SIZE_LEVEL_2,
+                                _ => HEADING_SIZE_LEVEL_3_PLUS,
+                            };
+                            wrapped_pane(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    for span in spans {
+                                        match span {
+                                            markdown::Span::Text(t) => {
+                                                ui.label(
+                                                    egui::RichText::new(t).size(size).strong(),
+                                                );
+                                            },
+                                            markdown::Span::InlineCode(c) => {
+                                                ui.code(egui::RichText::new(c).size(size));
+                                            },
+                                            markdown::Span::Bold(b) => {
+                                                ui.label(
+                                                    egui::RichText::new(b).size(size).strong(),
+                                                );
+                                            },
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
                         },
                     }
                 }

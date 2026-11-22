@@ -6,3 +6,5 @@ conf*.json
 .lithe_ui_history.json
 
 .lithe_sessions/
+
+test*
