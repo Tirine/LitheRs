@@ -94,6 +94,10 @@ pub fn config_snapshot_lines(config: &Config) -> Vec<String> {
         "tool_elision_placeholder: {}",
         config.tool_elision_placeholder
     ));
+    lines.push(format!(
+        "compact_tool_payloads: {}",
+        config.compact_tool_payloads
+    ));
     lines.push(format!("visible_messages: {}", config.visible_messages));
     lines.push(format!(
         "show_more_increment: {}",

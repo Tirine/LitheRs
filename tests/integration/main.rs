@@ -473,6 +473,7 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         remove_none_reasoning: false,
         compaction_summarize_instruction: lithe_rs::config::SUMMARIZE_INSTRUCTION.to_string(),
         tool_elision_placeholder: lithe_rs::config::TOOL_ELISION_PLACEHOLDER.to_string(),
+        compact_tool_payloads: false,
         normalize_finish_reason: true,
         treat_content_filter_as_terminal: true,
         enable_tool_steering: true,
@@ -1494,6 +1495,7 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         remove_none_reasoning:            false,
         compaction_summarize_instruction: lithe_rs::config::SUMMARIZE_INSTRUCTION.to_string(),
         tool_elision_placeholder:         lithe_rs::config::TOOL_ELISION_PLACEHOLDER.to_string(),
+        compact_tool_payloads:            false,
         normalize_finish_reason:          true,
         treat_content_filter_as_terminal: true,
         enable_tool_steering:             true,
@@ -1738,6 +1740,82 @@ async fn compaction_sanitizes_tool_messages_before_summarizing() {
     assert_eq!(up.len(), 1);
     let messages = up[0]["messages"].as_array().unwrap();
     assert_eq!(messages[0]["content"], "hi");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compaction_summarizes_tool_payloads_when_flag_set() {
+    let (up_port, _up_bodies) = start_recording_upstream().await;
+    let (compactor_port, compactor_bodies) = start_recording_upstream().await;
+
+    let mut cfg = config_with(
+        vec![
+            model_ctx(
+                "m",
+                &format!("http://127.0.0.1:{up_port}/v1"),
+                Some(10_000),
+                false,
+            ),
+            model_ctx(
+                "c",
+                &format!("http://127.0.0.1:{compactor_port}/v1"),
+                None,
+                true,
+            ),
+        ],
+        10,
+    );
+    cfg.compaction_threshold_tokens = Some(100);
+    cfg.compact_tool_payloads = true;
+    let proxy = start_proxy(cfg).await;
+
+    let mut messages: Vec<Value> = Vec::new();
+    for i in 0..2 {
+        messages.push(json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [json!({
+                "id": format!("t{i}"),
+                "type": "function",
+                "function": {"name": "bash", "arguments": "ls"}
+            })]
+        }));
+        messages.push(json!({
+            "role": "tool",
+            "tool_call_id": format!("t{i}"),
+            "content": "payload-".repeat(1000),
+        }));
+    }
+    messages.push(json!({"role": "user", "content": "wrap up"}));
+
+    let resp = reqwest::Client::new()
+        .post(format!("{}/v1/chat/completions", proxy.base))
+        .json(&json!({"model": "any", "stream": false, "messages": messages}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // The compactor receives the raw tool payloads as user text (no tool
+    // machinery, no elision placeholder).
+    let bodies = compactor_bodies.lock().await;
+    assert!(!bodies.is_empty(), "compactor must be called");
+    let flat = serde_json::to_string(&bodies[0]).unwrap();
+    assert!(
+        !flat.contains("tool_calls"),
+        "tool_calls leaked to compactor"
+    );
+    assert!(
+        !flat.contains("tool_call_id"),
+        "tool_call_id leaked to compactor"
+    );
+    assert!(
+        !flat.contains("[tool result omitted]"),
+        "payload was elided"
+    );
+    assert!(
+        flat.contains("payload-"),
+        "payload missing from compactor body"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

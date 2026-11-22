@@ -196,6 +196,12 @@ pub struct Config {
     /// chunk. Defaults to [`TOOL_ELISION_PLACEHOLDER`].
     #[serde(default = "default_tool_elision_placeholder")]
     pub tool_elision_placeholder:         String,
+    /// When true, tool result payloads are sent to compactors as user text
+    /// (flattened) instead of being elided to [`tool_elision_placeholder`].
+    /// Opt-in: payloads can be large and downstream compactors must accept
+    /// them. Default false.
+    #[serde(default)]
+    pub compact_tool_payloads:            bool,
     /// When true (default), rewrite a streaming `finish_reason: "stop"` into
     /// `"tool_calls"` when the stream carried tool calls, so clients wait for
     /// the tool-call payload instead of treating the turn as finished.

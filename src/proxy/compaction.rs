@@ -177,16 +177,46 @@ pub fn buffer_preview(
     }
 }
 
+/// Flatten a message `content` value (string or array of `{type, text}`
+/// parts) to plain text, mirroring the counter in
+/// `estimate_conversation_tokens`: any part with a `text` key contributes,
+/// regardless of its `type`.
+fn flatten_content_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(parts)) => {
+            parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .collect()
+        },
+        _ => String::new(),
+    }
+}
+
 /// Strip tool machinery from chunk messages before sending them to a
 /// compactor: assistant `tool_calls` (and nonstandard extra fields) are
 /// removed, and `tool` role results become short user stubs. Compactors
-/// summarize prose; they must never be asked to execute tools or render raw
-/// tool payloads.
-fn sanitize_chunk_messages(chunk: &[Value], placeholder: &str) -> Vec<Value> {
+/// summarize prose; they must never be asked to execute tools. When
+/// `keep_tool_payloads` is set, tool result content is kept as user text so
+/// the compactor summarizes it (instead of the elision placeholder).
+fn sanitize_chunk_messages(
+    chunk: &[Value],
+    placeholder: &str,
+    keep_tool_payloads: bool,
+) -> Vec<Value> {
     chunk
         .iter()
         .map(|m| {
             match m.get("role").and_then(|r| r.as_str()) {
+                Some("tool") if keep_tool_payloads => {
+                    let content = flatten_content_text(m.get("content"));
+                    if content.is_empty() {
+                        json!({"role": "user", "content": placeholder})
+                    } else {
+                        json!({"role": "user", "content": content})
+                    }
+                },
                 Some("tool") => {
                     json!({
                         "role": "user",
@@ -197,21 +227,7 @@ fn sanitize_chunk_messages(chunk: &[Value], placeholder: &str) -> Vec<Value> {
                     // Allowlist: only role and content survive. Tool calls,
                     // thought signatures, `cot_id`, and any other provider- or
                     // client-specific fields must never reach a compactor.
-                    let content = match m.get("content") {
-                        Some(Value::String(s)) if !s.is_empty() => Value::String(s.clone()),
-                        Some(Value::Array(parts)) => {
-                            let text: String = parts
-                                .iter()
-                                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
-                                .collect();
-                            if text.is_empty() {
-                                Value::String(String::new())
-                            } else {
-                                Value::String(text)
-                            }
-                        },
-                        _ => Value::String(String::new()),
-                    };
+                    let content = flatten_content_text(m.get("content"));
                     json!({"role": "assistant", "content": content})
                 },
                 _ => m.clone(),
@@ -380,15 +396,20 @@ async fn summarize_chunk(
     // Snapshot config values into owned locals inside an inner block so the
     // read lock is released before the awaits below (holding it across an
     // await would make this future !Send).
-    let (instruction, placeholder) = {
+    let (instruction, placeholder, keep_tool_payloads) = {
         let cfg = state.cfg();
         (
             cfg.compaction_summarize_instruction.clone(),
             cfg.tool_elision_placeholder.clone(),
+            cfg.compact_tool_payloads,
         )
     };
     let mut messages = vec![json!({"role": "system", "content": instruction})];
-    messages.extend(sanitize_chunk_messages(chunk, &placeholder));
+    messages.extend(sanitize_chunk_messages(
+        chunk,
+        &placeholder,
+        keep_tool_payloads,
+    ));
     let body = json!({
         "model": compactor.upstream_model,
         "messages": messages,

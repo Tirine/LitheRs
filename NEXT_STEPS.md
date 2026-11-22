@@ -970,9 +970,13 @@ preserved tail` with `head_tokens`/`history_tokens`/`tail_tokens`/
       (mark relay-failed, try another capable deployment once). Unit
       `retryable_status_reselects_only_transient_failures` + existing
       `tool_400_*` integration tests pass.
-- [ ] Still open: optional flag to summarize tool payloads instead of eliding
-      them; threshold basis discussion (conversation vs full estimate
-      including tools).
+- [x] Optional flag to summarize tool payloads instead of eliding them:
+      `compact_tool_payloads` (default false) sends tool result payloads to
+      compactors as flattened user text. Unit
+      `sanitize_keeps_tool_payloads_when_flag_set` + integration
+      `compaction_summarizes_tool_payloads_when_flag_set` added. Still open:
+      threshold basis discussion (conversation vs full estimate including
+      tools).
 
 ### Compaction live verification (2026-11-22)
 

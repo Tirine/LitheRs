@@ -549,6 +549,7 @@ fn phase62_flags_default_and_parse() {
     assert!(cfg.enable_tool_steering);
     assert!(cfg.inject_active_skill_instructions);
     assert!(cfg.strict_request_validation);
+    assert!(!cfg.compact_tool_payloads);
 
     // Explicit overrides are honored.
     let cfg: Config = parse(
@@ -561,6 +562,7 @@ fn phase62_flags_default_and_parse() {
                 "enable_tool_steering": false,
                 "inject_active_skill_instructions": false,
                 "strict_request_validation": false,
+                "compact_tool_payloads": true,
                 "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
             }"#,
     );
@@ -571,6 +573,7 @@ fn phase62_flags_default_and_parse() {
     assert!(!cfg.enable_tool_steering);
     assert!(!cfg.inject_active_skill_instructions);
     assert!(!cfg.strict_request_validation);
+    assert!(cfg.compact_tool_payloads);
 }
 
 #[test]

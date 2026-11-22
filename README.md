@@ -338,6 +338,10 @@ Top-level settings:
   compactors when summarizing oversized histories.
 - `tool_elision_placeholder`: placeholder text replacing elided tool results
   in summarization chunks.
+- `compact_tool_payloads` (default false): when true, tool result payloads
+  are sent to compactors as user text (flattened) so the compactor summarizes
+  them, instead of being elided to `tool_elision_placeholder`. Opt-in:
+  payloads can be large and must be accepted by the downstream compactor.
 - `inject_active_skill_instructions` (default true): inject active-skill
   instructions as a `[Skills]` system message in agent mode. Sampling is deterministic (hash of the request
   counter), not random, so it reproduces for the same counter and needs no

@@ -34,6 +34,10 @@
   "compaction_summarize_instruction": "Summarize the conversation above concisely, retaining names, facts, decisions, and unresolved questions. Output only the summary.",
   // Placeholder replacing an elided tool result inside a summarization chunk.
   "tool_elision_placeholder": "[tool result omitted]",
+  // When true, tool result payloads are sent to compactors as user text
+  // (flattened) instead of being elided to the placeholder above. Opt-in:
+  // payloads can be large and downstream compactors must accept them.
+  "compact_tool_payloads": false,
   // Grace period (seconds) between the first shutdown signal and aborting
   // in-flight SSE upstream streams, so a single Ctrl+C drains within a
   // bounded time instead of waiting for providers to finish streaming.

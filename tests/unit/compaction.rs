@@ -210,7 +210,7 @@ fn sanitize_strips_tool_calls_and_elides_tool_messages() {
         json!({"role": "tool", "tool_call_id": "t1", "content": "huge output"}),
         msg("assistant", "done"),
     ];
-    let out = sanitize_chunk_messages(&chunk, crate::config::TOOL_ELISION_PLACEHOLDER);
+    let out = sanitize_chunk_messages(&chunk, crate::config::TOOL_ELISION_PLACEHOLDER, false);
 
     assert_eq!(out[0], chunk[0]);
     // Assistant keeps role/content but loses every other field.
@@ -242,7 +242,7 @@ fn sanitize_flattens_array_part_content_and_drops_empty() {
         json!({"role": "assistant", "content": []}),
         json!({"role": "assistant", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}),
     ];
-    let out = sanitize_chunk_messages(&chunk, crate::config::TOOL_ELISION_PLACEHOLDER);
+    let out = sanitize_chunk_messages(&chunk, crate::config::TOOL_ELISION_PLACEHOLDER, false);
     // Mirrors the counter in `estimate_conversation_tokens`: any part with a
     // `text` key contributes, regardless of its `type`.
     assert_eq!(out[0]["content"], "part one not keptpart two");
@@ -251,6 +251,43 @@ fn sanitize_flattens_array_part_content_and_drops_empty() {
     for m in &out {
         assert_eq!(m.as_object().unwrap().len(), 2);
     }
+}
+
+#[test]
+fn sanitize_keeps_tool_payloads_when_flag_set() {
+    let chunk = vec![
+        json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [json!({"id": "t1", "type": "function",
+                "function": {"name": "bash", "arguments": "ls"}})],
+        }),
+        json!({"role": "tool", "tool_call_id": "t1", "content": "huge output"}),
+        json!({
+            "role": "tool",
+            "tool_call_id": "t2",
+            "content": [
+                {"type": "text", "text": "part one "},
+                {"type": "text", "text": "part two"},
+            ]
+        }),
+        json!({"role": "tool", "tool_call_id": "t3", "content": ""}),
+    ];
+    let out = sanitize_chunk_messages(&chunk, crate::config::TOOL_ELISION_PLACEHOLDER, true);
+
+    // Assistant tool machinery is still stripped.
+    assert_eq!(out[0]["role"], "assistant");
+    assert!(out[0].get("tool_calls").is_none());
+    assert_eq!(out[0].as_object().unwrap().len(), 2);
+    // Tool payloads survive as user text instead of the elision placeholder.
+    assert_eq!(out[1]["role"], "user");
+    assert!(out[1].get("tool_call_id").is_none());
+    assert_eq!(out[1]["content"], "huge output");
+    // Array parts flatten to text, mirroring assistant content handling.
+    assert_eq!(out[2]["content"], "part one part two");
+    // Empty payloads still fall back to the placeholder.
+    assert_eq!(out[3]["role"], "user");
+    assert_eq!(out[3]["content"], crate::config::TOOL_ELISION_PLACEHOLDER);
 }
 
 #[test]
