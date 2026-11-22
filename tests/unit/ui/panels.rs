@@ -10,6 +10,36 @@ fn harness_ui_has_toolbar_heading() {
 }
 
 #[test]
+fn workspace_scan_populates_git_entries_snapshot() {
+    // Regression: `apply_workspace_scan_if_ready` refreshed `git_status` but
+    // never the `git_entries` Arc the tree renders from, so markers stayed
+    // stale/empty after a scan (including manual "Refresh git status").
+    let (_dir, mut app) = test_app();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let status = lithe_rs::proxy::agent::git_status::GitStatus {
+        is_repo: true,
+        entries: std::iter::once((
+            std::path::PathBuf::from("a.rs"),
+            lithe_rs::proxy::agent::git_status::FileStatus {
+                staged:    true,
+                modified:  false,
+                untracked: false,
+            },
+        ))
+        .collect(),
+    };
+    tx.send((status, Vec::new())).unwrap();
+    app.workspace.rx = Some(rx);
+    app.apply_workspace_scan_if_ready();
+    let entries = app.workspace.git_entries.clone();
+    let staged = entries
+        .get(&std::path::PathBuf::from("a.rs"))
+        .expect("staged entry should be in the snapshot");
+    assert!(staged.staged);
+    assert!(app.workspace.rx.is_none(), "scan channel should be cleared");
+}
+
+#[test]
 fn harness_renders_pending_changes_panel() {
     let (_dir, app) = test_app();
     // Stage an edit the way the agent's write_file tool does (66.3); the

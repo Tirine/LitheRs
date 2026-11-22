@@ -192,9 +192,13 @@ impl LitheApp {
     }
 
     /// Apply a completed background workspace scan, then allow the next one.
-    fn apply_workspace_scan_if_ready(&mut self) {
+    pub(crate) fn apply_workspace_scan_if_ready(&mut self) {
         if let Some((status, diffs)) = self.workspace.rx.as_mut().and_then(|rx| rx.try_recv().ok())
         {
+            // Refresh the Arc snapshot the tree renders from (M11); without
+            // this, scans updated `git_status` but never the entries map, so
+            // markers stayed stale/empty.
+            self.workspace.git_entries = Arc::new(status.entries.clone());
             self.workspace.git_status = status;
             self.workspace.diffs = diffs;
             self.workspace.rx = None;
