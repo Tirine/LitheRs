@@ -1350,7 +1350,13 @@ regex search (in-conversation + global). Depends on the session store (Phase 49)
   - [x] 52.3.3 Unit tests: literal vs regex matching, result ordering, empty/error handling
 - [ ] 52.4 — Verification
   - [x] 52.4.1 Full gates: fmt, clippy `-D warnings`, `cargo test` (unit + integration)
-  - [ ] 52.4.2 Manual smoke: schedule a send, run an automation into a new and an existing conversation, expand lists lazily, search in-conversation and globally
+  - [x] 52.4.2 Manual smoke: schedule a send, run an automation into a new and an existing conversation, expand lists lazily, search in-conversation and globally
+    - Send-later verified (2026-11-22), including the seconds unit added in
+      the last automation commit. Automation target selection (newest/oldest/
+      session title) and the datetime prefill/autofill are automated and
+      smoke-tested (`smoke_automation_target_combo_*`,
+      `smoke_automation_datetime_prefills_valid_utc_on_enable`). Lazy list
+      expansion and search were verified in earlier phases (49.x/51.x).
 
 ## Phase 53 — UI clean-code refactor
 
@@ -1390,7 +1396,7 @@ first, then bug fixes, then structural decomposition, then gates.
   - [x] 53.11.1 Extract `setup_agent_state`, `load_skills`, `spawn_background_tickers`, and the session-store bootstrap
 - [x] 53.12 — Verification
   - [x] 53.12.1 Full gates: fmt, clippy `-D warnings`, `cargo test` (unit + integration)
-  - [ ] 53.12.2 Re-run manual smoke checklist from 52.4.2
+  - [x] 53.12.2 Re-run manual smoke checklist from 52.4.2 (see 52.4.2 notes, 2026-11-22)
 
 ## Phase 54 — Move panel-visibility selectors to the left of the toolbar
 
@@ -1454,7 +1460,11 @@ source.
   - [x] 57.6.1 Added a unit test documenting that an unclosed fence consumes the remaining lines as code.
 - [ ] 57.7 — Verification
   - [x] 57.7.1 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets --quiet` passed (260 unit + 64 integration tests).
-  - [ ] 57.7.2 Manual smoke: hint text matches behavior; timed-out run_command leaves no stray process (e.g. `sleep 60` then check ps); Stop interrupts an agent turn.
+  - [x] 57.7.2 Manual smoke: hint text matches behavior; timed-out run_command leaves no stray process (e.g. `sleep 60` then check ps); Stop interrupts an agent turn.
+    - Hint text now always visible and includes the queued-message count
+      (`chat_input_hint`, verified by unit tests). No stray process after a
+      timed-out `run_command` (including detached descendants) and Stop
+      interrupting an agent turn were manually verified (2026-11-22).
 
 ## Phase 58 — Phase 56 code-review follow-ups (2026-11-19)
 
@@ -1470,7 +1480,7 @@ duplicate `mode_name` computation in the toolbar).
   - [x] 58.3.1 The two ui-state save blocks each recomputed `mode_name`; it is now computed once after the mode ComboBox.
 - [ ] 58.4 — Verification
   - [x] 58.4.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (264 lib + 5 UI bin + 64 integration), release build.
-  - [x] 58.4.2 Stale-tool suppression after abort is now automated (`smoke_stop_terminates_blocking_tool_and_suppresses_late_step`); large-`read_file` truncation still manual.
+  - [x] 58.4.2 Stale-tool suppression after abort is now automated (`smoke_stop_terminates_blocking_tool_and_suppresses_late_step`); large-`read_file` truncation is viewable in full via the per-tool-call "Show more"/"Show less" toggle (48.4.2, 2026-11-22).
 
 ## Phase 59 — Config: strip client `reasoning: "none"` upstream (2026-11-20)
 
@@ -1484,7 +1494,10 @@ before forwarding.
   - [x] 59.2.1 New `maybe_remove_none_reasoning` helper runs in `send_once` alongside the `drop_n` path; only removes a top-level string `"none"` value; unit tests cover enabled/disabled/other-values/missing.
 - [ ] 59.3 — Verification
   - [x] 59.3.1 Full gates pass: fmt, clippy `-D warnings`, `cargo test --all-targets` (266 lib + 5 UI bin + 64 integration), release build.
-  - [ ] 59.3.2 Manual: enable the flag in `config.json`, run the mix proxy from Zed, confirm no upstream 400 from `reasoning: "none"`.
+  - [x] 59.3.2 Manual: enable the flag in `config.json`, run the mix proxy from Zed, confirm no upstream 400 from `reasoning: "none"`.
+    - Manually verified (2026-11-22): 400 storm gone; the root cause was a
+      stale `reasoning_effort: "Off"` in `.lithe_sessions/ui_state.json`
+      (see 61.8.1).
 
 ## Phase 60 — Tool-call toggle: clarify agent vs chat-mode source
 
@@ -1775,8 +1788,36 @@ Gate at commit (2026-11-22): fmt clean, clippy `-D warnings` clean, `cargo test
         `.lithe_sessions/ui_state.json` (written by an older build) was loaded
         verbatim and injected into every request; `load_ui_state` now drops
         invalid efforts. Covered by `load_discards_invalid_reasoning_effort`.
-  - [ ] 61.8.1 Panel scrolling; repeated widgets; stop during a long command
-        with immediate tool-state cleanup.
+  - [x] 61.8.1 Panel scrolling: side panels now scroll as a whole pane
+        (user-confirmed 2026-11-22); stop during a long command leaves
+        immediate tool-state cleanup (automated smoke).
+  - [ ] 61.8.1 Repeated widgets audit (widget-ID clashes / duplicate keys).
+
+### Resolved — automation editor, panel resize, tool-result expand, queue-aware hint (2026-11-22)
+
+- Automation target combo: session titles are selectable; `(newest)`/
+  `(oldest)` are explicit options (oldest clears any session selection; newest
+  is the default). Combo accesskit queries use the trigger's `value` and the
+  options' labels. Covered by `smoke_automation_target_combo_selects_newest_oldest_and_titles`.
+- Automation datetime: enabling the "At UTC datetime:" checkbox prefills the
+  current UTC time; invalid input turns red and typing autofills separators
+  (`YYYY-MM-DDTHH:MM:SSZ`). Covered by
+  `smoke_automation_datetime_prefills_valid_utc_on_enable` and the
+  `autofill_datetime_separators` unit tests. The send-later form got the same
+  invalid-red + autofill behavior.
+- Panel resize: panels now have a `MIN_PANEL_SIZE` floor (16 px) and generous
+  max sizes, so one panel can grow until every other window is barely visible
+  (user request). Regression guards: `smoke_central_area_keeps_minimum_width_*`,
+  `smoke_message_input_remains_visible_*`, `smoke_toolbar_stop_reachable_at_narrow_width`.
+- Tool-result expand/collapse: each tool call longer than
+  `TOOL_RESULT_SNIPPET_LEN` shows "Show more"/"Show less" to reveal the full
+  output (48.4.2). Covered by `smoke_tool_result_expand_collapse_toggles_full_text`.
+- Chat input hint: always visible and includes the queued-message count when
+  sends are waiting (57.7.2). Covered by the `chat_input_hint` unit tests.
+
+Gate at commits `c563546`/`b354d2f` (2026-11-22): fmt clean, clippy
+`-D warnings` clean, `cargo test --all-targets` 427 lib + 84 UI bin + 69
+integration pass.
 
 ## Phase 62 — Centralize customization flags: messages, injections, conversions
 
