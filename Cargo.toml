@@ -1,5 +1,5 @@
 [package]
-name = "lithe-proxy"
+name = "lithe-rs"
 version = "0.1.0"
 edition = "2024"
 
@@ -27,6 +27,10 @@ opentelemetry = "0.33"
 opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "metrics"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-client", "trace", "metrics"] }
 tokio-util = "0.7.20"
+
+[[bin]]
+name = "lithe-proxy"
+path = "src/main.rs"
 
 [[bin]]
 name = "mcp-echo-server"

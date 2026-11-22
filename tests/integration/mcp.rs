@@ -1,5 +1,5 @@
 use {
-    lithe_proxy::proxy::agent::{McpClient, McpTool, McpToolSpec, Tool},
+    lithe_rs::proxy::agent::{McpClient, McpTool, McpToolSpec, Tool},
     serde_json::json,
 };
 

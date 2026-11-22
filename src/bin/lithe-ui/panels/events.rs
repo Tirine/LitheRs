@@ -86,7 +86,7 @@ impl LitheApp {
     pub(crate) fn render_agent_event_rows(&self, ui: &mut egui::Ui) {
         for event in &self.agent_events {
             let (badge, color, detail) = self.agent_event_row(event);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.colored_label(color, badge);
                 ui.label(detail);
             });

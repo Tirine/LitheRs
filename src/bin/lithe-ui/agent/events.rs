@@ -1,4 +1,4 @@
-use {crate::*, lithe_proxy::proxy::panels};
+use {crate::*, lithe_rs::proxy::panels};
 
 impl LitheApp {
     /// Drain the output channel non-blockingly. Returns true when the current
@@ -32,8 +32,8 @@ impl LitheApp {
                 }
                 // Accumulate content and reasoning into the trailing assistant
                 // placeholder (created in `submit`).
-                let mut acc = lithe_proxy::proxy::delta::AssistantDeltas::default();
-                let terminal = lithe_proxy::proxy::delta::apply_response_chunk(&mut acc, &val);
+                let mut acc = lithe_rs::proxy::delta::AssistantDeltas::default();
+                let terminal = lithe_rs::proxy::delta::apply_response_chunk(&mut acc, &val);
                 if (!acc.content.is_empty()
                     || !acc.reasoning.is_empty()
                     || !acc.tool_calls.is_empty())
@@ -70,8 +70,8 @@ impl LitheApp {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.workspace_rx = Some(rx);
         self.runtime.handle().spawn_blocking(move || {
-            let status = lithe_proxy::proxy::agent::git_status::worktree_status(&workspace_root);
-            let diffs = lithe_proxy::proxy::agent::git_status::worktree_diffs(&workspace_root);
+            let status = lithe_rs::proxy::agent::git_status::worktree_status(&workspace_root);
+            let diffs = lithe_rs::proxy::agent::git_status::worktree_diffs(&workspace_root);
             let _ = tx.send((status, diffs));
         });
     }

@@ -26,7 +26,7 @@ impl LitheApp {
             .iter()
             .map(|m| (m.role.clone(), m.content.clone()))
             .collect();
-        let Some((prefix, prompt)) = lithe_proxy::proxy::retry::retry_target(&snapshot) else {
+        let Some((prefix, prompt)) = lithe_rs::proxy::retry::retry_target(&snapshot) else {
             return;
         };
         self.messages.truncate(prefix);
@@ -171,12 +171,12 @@ impl LitheApp {
         self.summarize_status.clear();
         let msgs = self.conversation_messages();
         let body = serde_json::json!({"messages": msgs});
-        let tokens = lithe_proxy::proxy::estimate_messages_tokens(&msgs);
+        let tokens = lithe_rs::proxy::estimate_messages_tokens(&msgs);
         let state = self.state.0.clone();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.summarize_rx = Some(rx);
         self.runtime.handle().spawn(async move {
-            let result = lithe_proxy::proxy::compaction::compact_history(
+            let result = lithe_rs::proxy::compaction::compact_history(
                 &state,
                 &body,
                 tokens,

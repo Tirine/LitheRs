@@ -1,4 +1,4 @@
-use {crate::*, lithe_proxy::proxy::panels};
+use {crate::*, lithe_rs::proxy::panels};
 
 impl LitheApp {
     /// Render the full application UI. Extracted from `eframe::App::ui`

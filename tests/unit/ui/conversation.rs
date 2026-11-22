@@ -27,7 +27,7 @@ fn conversation_tokens_matches_direct_estimate() {
     app.mark_messages_changed();
     let cached = app.conversation_tokens();
     let msgs = app.conversation_messages();
-    assert_eq!(cached, lithe_proxy::proxy::estimate_messages_tokens(&msgs));
+    assert_eq!(cached, lithe_rs::proxy::estimate_messages_tokens(&msgs));
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn pending_turn_token_estimate_includes_input_and_scratchpad() {
     msgs.push(json!({"role": "user", "content": app.input.clone()}));
     assert_eq!(
         app.pending_turn_token_estimate(),
-        lithe_proxy::proxy::estimate_messages_tokens(&msgs)
+        lithe_rs::proxy::estimate_messages_tokens(&msgs)
     );
 
     app.include_scratchpad_in_context = true;
@@ -85,7 +85,7 @@ fn pending_turn_token_estimate_includes_input_and_scratchpad() {
     msgs.insert(0, json!({"role": "system", "content": "notes"}));
     assert_eq!(
         app.pending_turn_token_estimate(),
-        lithe_proxy::proxy::estimate_messages_tokens(&msgs)
+        lithe_rs::proxy::estimate_messages_tokens(&msgs)
     );
 }
 

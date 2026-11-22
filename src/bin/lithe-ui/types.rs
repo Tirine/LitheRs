@@ -83,7 +83,7 @@ pub(crate) struct SkillOverrideDraft {
 }
 
 impl SkillOverrideDraft {
-    pub(crate) fn from_override(spec: &lithe_proxy::config::SkillOverride) -> Self {
+    pub(crate) fn from_override(spec: &lithe_rs::config::SkillOverride) -> Self {
         Self {
             model:       spec.model.clone().unwrap_or_default(),
             temperature: spec.temperature.map(|t| t.to_string()).unwrap_or_default(),
@@ -91,8 +91,8 @@ impl SkillOverrideDraft {
         }
     }
 
-    pub(crate) fn to_override(&self) -> lithe_proxy::config::SkillOverride {
-        lithe_proxy::config::SkillOverride {
+    pub(crate) fn to_override(&self) -> lithe_rs::config::SkillOverride {
+        lithe_rs::config::SkillOverride {
             model:       (!self.model.trim().is_empty()).then(|| self.model.trim().to_string()),
             temperature: self.temperature.trim().parse::<f64>().ok(),
             max_tokens:  self.max_tokens.trim().parse::<u64>().ok(),
@@ -108,12 +108,12 @@ pub(crate) struct AutomationDraft {
     pub(crate) enabled:           bool,
     pub(crate) use_interval:      bool,
     pub(crate) interval_value:    u64,
-    pub(crate) interval_unit:     lithe_proxy::proxy::delay::DelayUnit,
+    pub(crate) interval_unit:     lithe_rs::proxy::delay::DelayUnit,
     pub(crate) use_datetime:      bool,
     pub(crate) datetime:          String,
     pub(crate) target_new:        bool,
     pub(crate) target_session_id: Option<String>,
-    pub(crate) mode:              lithe_proxy::proxy::automation::AutomationMode,
+    pub(crate) mode:              lithe_rs::proxy::automation::AutomationMode,
 }
 
 impl AutomationDraft {
@@ -124,12 +124,12 @@ impl AutomationDraft {
             enabled:           true,
             use_interval:      true,
             interval_value:    1,
-            interval_unit:     lithe_proxy::proxy::delay::DelayUnit::Hours,
+            interval_unit:     lithe_rs::proxy::delay::DelayUnit::Hours,
             use_datetime:      false,
             datetime:          String::new(),
             target_new:        false,
             target_session_id: None,
-            mode:              lithe_proxy::proxy::automation::AutomationMode::Chat,
+            mode:              lithe_rs::proxy::automation::AutomationMode::Chat,
         }
     }
 }

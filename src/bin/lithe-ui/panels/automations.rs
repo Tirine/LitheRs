@@ -5,7 +5,7 @@ impl LitheApp {
         ui.heading("Automations");
         ui.separator();
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("New").clicked() {
                 self.automation_editor = Some(AutomationDraft::new());
             }
@@ -18,7 +18,7 @@ impl LitheApp {
         if let Some(draft) = &mut self.automation_editor {
             ui.separator();
             ui.strong("New automation");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Name:");
                 ui.add(
                     egui::TextEdit::singleline(&mut draft.name)
@@ -26,7 +26,7 @@ impl LitheApp {
                         .desired_width(160.0),
                 );
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Prompt:");
                 ui.add(
                     egui::TextEdit::multiline(&mut draft.prompt)
@@ -37,33 +37,33 @@ impl LitheApp {
             });
             ui.checkbox(&mut draft.enabled, "Enabled");
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut draft.use_interval, "Interval:");
                 if draft.use_interval {
                     ui.add(
                         egui::DragValue::new(&mut draft.interval_value)
-                            .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
+                            .range(1..=lithe_rs::proxy::delay::MAX_DELAY_VALUE),
                     );
                     egui::ComboBox::from_id_salt("automation_interval_unit")
-                        .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
+                        .selected_text(lithe_rs::proxy::delay::delay_unit_label(
                             draft.interval_unit,
                         ))
                         .show_ui(ui, |ui| {
                             for unit in [
-                                lithe_proxy::proxy::delay::DelayUnit::Minutes,
-                                lithe_proxy::proxy::delay::DelayUnit::Hours,
-                                lithe_proxy::proxy::delay::DelayUnit::Days,
+                                lithe_rs::proxy::delay::DelayUnit::Minutes,
+                                lithe_rs::proxy::delay::DelayUnit::Hours,
+                                lithe_rs::proxy::delay::DelayUnit::Days,
                             ] {
                                 ui.selectable_value(
                                     &mut draft.interval_unit,
                                     unit,
-                                    lithe_proxy::proxy::delay::delay_unit_label(unit),
+                                    lithe_rs::proxy::delay::delay_unit_label(unit),
                                 );
                             }
                         });
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut draft.use_datetime, "At UTC datetime:");
                 if draft.use_datetime {
                     ui.add(
@@ -74,7 +74,7 @@ impl LitheApp {
             });
             ui.checkbox(&mut draft.target_new, "Create a new conversation each run");
             if !draft.target_new {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Target conversation:");
                     let metas = self.store.list();
                     let ids: Vec<String> = metas.iter().map(|m| m.id.clone()).collect();
@@ -102,27 +102,27 @@ impl LitheApp {
                         });
                 });
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Mode:");
                 egui::ComboBox::from_id_salt("automation_mode")
                     .selected_text(match draft.mode {
-                        lithe_proxy::proxy::automation::AutomationMode::Chat => "Chat",
-                        lithe_proxy::proxy::automation::AutomationMode::Agent => "Agent",
+                        lithe_rs::proxy::automation::AutomationMode::Chat => "Chat",
+                        lithe_rs::proxy::automation::AutomationMode::Agent => "Agent",
                     })
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut draft.mode,
-                            lithe_proxy::proxy::automation::AutomationMode::Chat,
+                            lithe_rs::proxy::automation::AutomationMode::Chat,
                             "Chat",
                         );
                         ui.selectable_value(
                             &mut draft.mode,
-                            lithe_proxy::proxy::automation::AutomationMode::Agent,
+                            lithe_rs::proxy::automation::AutomationMode::Agent,
                             "Agent",
                         );
                     });
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Save").clicked()
                     && let Err(e) = self.save_automation_draft()
                 {
@@ -139,7 +139,7 @@ impl LitheApp {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for automation in self.automations.clone() {
                 ui.group(|ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let mut enabled = automation.enabled;
                         if ui.checkbox(&mut enabled, "").changed() {
                             if let Some(a) =
@@ -158,14 +158,14 @@ impl LitheApp {
                         (Some(secs), _) => {
                             format!(
                                 "every {}",
-                                lithe_proxy::proxy::delay::format_interval_secs(secs)
+                                lithe_rs::proxy::delay::format_interval_secs(secs)
                             )
                         },
                         (None, false) => {
                             let t = automation.times[0];
                             format!(
                                 "at {} UTC ({} more)",
-                                lithe_proxy::proxy::scheduler::format_utc(t),
+                                lithe_rs::proxy::scheduler::format_utc(t),
                                 automation.times.len()
                             )
                         },
@@ -174,8 +174,8 @@ impl LitheApp {
                     ui.weak(format!(
                         "{schedule} · {}",
                         match automation.mode {
-                            lithe_proxy::proxy::automation::AutomationMode::Chat => "chat",
-                            lithe_proxy::proxy::automation::AutomationMode::Agent => {
+                            lithe_rs::proxy::automation::AutomationMode::Chat => "chat",
+                            lithe_rs::proxy::automation::AutomationMode::Agent => {
                                 "agent"
                             },
                         }

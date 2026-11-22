@@ -273,7 +273,7 @@ Ns)` at the moment a limit is hit
       token_source, captured sigs); DEBUG `stream response SSE tail` (captured
       SSE buffer, capped at 256 KiB)
 - [x] Level-gating is inherent: INFO lines always show; DEBUG lines only when
-      `RUST_LOG` includes `lithe_proxy=debug`
+      `RUST_LOG` includes `lithe_rs=debug`
 
 ## Phase 19 — Fixed inter-call sleep (per-model)
 
@@ -2002,7 +2002,7 @@ UI is as easy to work with as the rest of the repo.
 - [x] 72.4 — No module exceeds ~1500 lines (largest: `conversation.rs` ~770);
       no helper duplicated across modules after extraction.
 - [ ] 72.5 — Verification: automated gates pass (fmt clean, clippy `-D
-    warnings` clean, `cargo test --all-targets` green: 401 lib + 63 UI + 69
+  warnings` clean, `cargo test --all-targets` green: 401 lib + 63 UI + 69
       integration, including every `tests/unit/ui*` smoke test). Manual
       spot-check of the conversation view (render, scroll, tool calls, chat
       input) still open.

@@ -84,7 +84,7 @@ impl LitheApp {
             model: DEFAULT_MODEL.to_string(),
             input: String::new(),
             loading: false,
-            queue: lithe_proxy::utils::deque::HybridDeque::new(),
+            queue: lithe_rs::utils::deque::HybridDeque::new(),
             visible,
             active_abort: None,
             active_cancel: None,
@@ -122,11 +122,11 @@ impl LitheApp {
             reload_status: String::new(),
             last_agent_outcome: None,
             last_agent_history: None,
-            panel_visibility: lithe_proxy::proxy::panels::PanelVisibility::default(),
+            panel_visibility: lithe_rs::proxy::panels::PanelVisibility::default(),
             pending_due: VecDeque::new(),
             pending_rx: None,
             send_later_delay: 1,
-            send_later_unit: lithe_proxy::proxy::delay::DelayUnit::Minutes,
+            send_later_unit: lithe_rs::proxy::delay::DelayUnit::Minutes,
             send_later_datetime: String::new(),
             show_schedule_form: false,
             pending_list: Vec::new(),
@@ -137,7 +137,7 @@ impl LitheApp {
             automation_editor: None,
             search_query: String::new(),
             search_regex: false,
-            search_results: lithe_proxy::utils::vec::HybridVec::new(),
+            search_results: lithe_rs::utils::vec::HybridVec::new(),
             current_match: None,
             need_scroll_to: None,
             global_search_query: String::new(),
@@ -145,7 +145,7 @@ impl LitheApp {
             global_search_hits: Vec::new(),
             skill_override_drafts,
             skill_override_status: String::new(),
-            git_status: lithe_proxy::proxy::agent::git_status::GitStatus::default(),
+            git_status: lithe_rs::proxy::agent::git_status::GitStatus::default(),
             git_diffs: Vec::new(),
             tool_test_tool: None,
             tool_test_model: None,
@@ -160,7 +160,7 @@ impl LitheApp {
             auto_fold_reasoning,
             reasoning_effort,
             expanded_thinking: HashSet::new(),
-            pending_tool_calls: lithe_proxy::utils::map::HybridMap::new(),
+            pending_tool_calls: lithe_rs::utils::map::HybridMap::new(),
             summarize_preview: None,
             summarize_rx: None,
             summarize_status: String::new(),
@@ -239,7 +239,7 @@ impl LitheApp {
                 }
                 let skill_md = path.join("SKILL.md");
                 if skill_md.exists()
-                    && let Ok(skill) = lithe_proxy::proxy::agent::load_skill_from_path(&skill_md)
+                    && let Ok(skill) = lithe_rs::proxy::agent::load_skill_from_path(&skill_md)
                 {
                     let skill = Arc::new(skill) as Arc<dyn Skill>;
                     agent_state.register_skill(skill.clone());
@@ -263,32 +263,32 @@ impl LitheApp {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
             loop {
                 ticker.tick().await;
-                let path = lithe_proxy::proxy::scheduler::pending_path(&session_dir);
-                let pending = lithe_proxy::proxy::scheduler::load_pending(&path);
-                let now = lithe_proxy::proxy::scheduler::now_secs();
-                let (due, rest) = lithe_proxy::proxy::scheduler::partition_due(&pending, now);
+                let path = lithe_rs::proxy::scheduler::pending_path(&session_dir);
+                let pending = lithe_rs::proxy::scheduler::load_pending(&path);
+                let now = lithe_rs::proxy::scheduler::now_secs();
+                let (due, rest) = lithe_rs::proxy::scheduler::partition_due(&pending, now);
                 if !due.is_empty() {
                     for item in due {
                         let _ = tx.send(item);
                     }
                     log_io_error(
                         "save_pending",
-                        lithe_proxy::proxy::scheduler::save_pending(&path, &rest),
+                        lithe_rs::proxy::scheduler::save_pending(&path, &rest),
                     );
                 }
 
                 // Automations: advance, persist the mutated state, and ship due
                 // runs to the UI.
-                let auto_path = lithe_proxy::proxy::automation::automations_path(&session_dir);
-                let mut automations = lithe_proxy::proxy::automation::load_automations(&auto_path);
-                let due_runs = lithe_proxy::proxy::automation::advance(&mut automations, now);
+                let auto_path = lithe_rs::proxy::automation::automations_path(&session_dir);
+                let mut automations = lithe_rs::proxy::automation::load_automations(&auto_path);
+                let due_runs = lithe_rs::proxy::automation::advance(&mut automations, now);
                 if !due_runs.is_empty() {
                     for run in due_runs {
                         let _ = auto_tx.send(run);
                     }
                     log_io_error(
                         "save_automations",
-                        lithe_proxy::proxy::automation::save_automations(&auto_path, &automations),
+                        lithe_rs::proxy::automation::save_automations(&auto_path, &automations),
                     );
                 }
             }

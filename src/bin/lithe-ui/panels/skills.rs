@@ -24,7 +24,7 @@ impl LitheApp {
             for (name, draft) in &mut self.skill_override_drafts {
                 ui.push_id(name, |ui| {
                     ui.strong(name);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Model:");
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.model)
@@ -32,7 +32,7 @@ impl LitheApp {
                                 .desired_width(160.0),
                         );
                     });
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("Temp:");
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.temperature)
@@ -48,7 +48,7 @@ impl LitheApp {
                     });
                 });
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Apply skill overrides").clicked() {
                     self.skill_override_status = self.save_skill_overrides();
                 }

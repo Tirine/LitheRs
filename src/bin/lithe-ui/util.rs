@@ -160,7 +160,7 @@ pub(crate) fn build_tool_step(
     result: &str,
 ) -> serde_json::Value {
     let result = truncate_chars(result, MAX_STORED_TOOL_RESULT_LEN);
-    lithe_proxy::proxy::agent::tool_call_step_value(id, name, arguments, &result)
+    lithe_rs::proxy::agent::tool_call_step_value(id, name, arguments, &result)
 }
 
 /// Truncate preserved agent history to just before the assistant message that

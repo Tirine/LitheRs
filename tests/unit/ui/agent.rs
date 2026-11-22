@@ -2,7 +2,7 @@
 fn start_summarize_clears_preview_and_arms_background() {
     let (_dir, mut app) = test_app();
     app.summarize_preview = Some((
-        lithe_proxy::proxy::compaction::BufferPreview {
+        lithe_rs::proxy::compaction::BufferPreview {
             head:    0,
             history: 1,
             tail:    0,

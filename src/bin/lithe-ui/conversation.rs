@@ -28,7 +28,7 @@ impl LitheApp {
     pub(crate) fn conversation_tokens(&mut self) -> u64 {
         if self.cached_token_estimate_version != self.messages_version {
             let msgs = self.conversation_messages();
-            self.cached_token_estimate = lithe_proxy::proxy::estimate_messages_tokens(&msgs);
+            self.cached_token_estimate = lithe_rs::proxy::estimate_messages_tokens(&msgs);
             self.cached_token_estimate_version = self.messages_version;
         }
         self.cached_token_estimate
@@ -45,7 +45,7 @@ impl LitheApp {
         if let Some(system) = self.scratchpad_system_message() {
             msgs.insert(0, system);
         }
-        lithe_proxy::proxy::estimate_messages_tokens(&msgs)
+        lithe_rs::proxy::estimate_messages_tokens(&msgs)
     }
 
     /// Bump the message version so cached per-frame values are recomputed.
@@ -126,7 +126,7 @@ impl LitheApp {
             return;
         }
         let contents: Vec<String> = self.messages.iter().map(|m| m.content.clone()).collect();
-        self.search_results = lithe_proxy::proxy::search::find_matching_indices(
+        self.search_results = lithe_rs::proxy::search::find_matching_indices(
             &contents,
             &self.search_query,
             self.search_regex,
@@ -190,7 +190,7 @@ impl LitheApp {
                 .collect();
             sessions.push((meta.id, meta.title, messages));
         }
-        self.global_search_hits = lithe_proxy::proxy::search::find_global_hits(
+        self.global_search_hits = lithe_rs::proxy::search::find_global_hits(
             &sessions,
             &self.global_search_query,
             self.global_search_regex,
@@ -199,7 +199,7 @@ impl LitheApp {
     }
 
     /// Open the session and scroll to the message of a global hit.
-    pub(crate) fn jump_to_global_hit(&mut self, hit: &lithe_proxy::proxy::search::GlobalHit) {
+    pub(crate) fn jump_to_global_hit(&mut self, hit: &lithe_rs::proxy::search::GlobalHit) {
         if self.current_session_id.as_deref() != Some(&hit.session_id) {
             self.switch_session(&hit.session_id);
         }
@@ -254,7 +254,7 @@ impl LitheApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if self.visible > self.visible_messages && ui.button("Hide older").clicked() {
-                        self.visible = lithe_proxy::proxy::paging::page_collapse(
+                        self.visible = lithe_rs::proxy::paging::page_collapse(
                             self.visible,
                             self.visible_messages,
                             self.messages.len(),
@@ -268,7 +268,7 @@ impl LitheApp {
                             ))
                             .clicked()
                     {
-                        self.visible = lithe_proxy::proxy::paging::page_more(
+                        self.visible = lithe_rs::proxy::paging::page_more(
                             self.visible,
                             self.show_more_increment,
                             self.messages.len(),
@@ -290,7 +290,7 @@ impl LitheApp {
                             .router()
                             .min_response_context_any()
                             .unwrap_or(DEFAULT_COMPACTOR_BUDGET);
-                        let preview = lithe_proxy::proxy::compaction::buffer_preview(
+                        let preview = lithe_rs::proxy::compaction::buffer_preview(
                             &msgs,
                             window_size,
                             budget,
@@ -324,7 +324,7 @@ impl LitheApp {
                 }
                 ui.add_space(4.0);
                 let start =
-                    lithe_proxy::proxy::paging::visible_start(self.visible, self.messages.len());
+                    lithe_rs::proxy::paging::visible_start(self.visible, self.messages.len());
                 // Reasoning-block toggle clicks are collected here and applied
                 // after the loop, since the loop borrows `self.messages`.
                 let mut thinking_toggles: Vec<(usize, bool)> = Vec::new();
@@ -415,7 +415,7 @@ impl LitheApp {
                                 });
                             }
                             if is_match {
-                                let ranges = lithe_proxy::proxy::search::match_ranges(
+                                let ranges = lithe_rs::proxy::search::match_ranges(
                                     &msg.content,
                                     &self.search_query,
                                     self.search_regex,
@@ -610,7 +610,7 @@ impl LitheApp {
             ui.colored_label(title_color, title);
             for (_call_id, call) in self.pending_tool_calls.iter() {
                 let (badge, badge_color) = tool_badge(&call.name);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.colored_label(badge_color, badge);
                     ui.monospace(format!("{}({})", call.name, call.arguments));
                     if call.interrupted {
@@ -627,12 +627,12 @@ impl LitheApp {
             ui.collapsing(
                 format!("Pending ({})", self.pending_list.len() + self.queue.len()),
                 |ui| {
-                    let due = lithe_proxy::proxy::scheduler::now_secs();
+                    let due = lithe_rs::proxy::scheduler::now_secs();
                     let mut to_cancel: Option<String> = None;
 
                     for send in self.pending_list.clone() {
-                        ui.horizontal(|ui| {
-                            ui.label(lithe_proxy::proxy::scheduler::format_utc(send.due_at_secs));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(lithe_rs::proxy::scheduler::format_utc(send.due_at_secs));
                             let overdue = send.due_at_secs <= due;
                             ui.label(format!(
                                 "{}{}",
@@ -651,7 +651,7 @@ impl LitheApp {
                     // User queue.
                     let mut queue_to_cancel: Option<usize> = None;
                     for (i, prompt) in self.queue.iter().enumerate() {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label("Queued:");
                             ui.label(prompt);
                             if ui.small_button("Cancel").clicked() {

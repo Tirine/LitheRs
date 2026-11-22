@@ -5,7 +5,7 @@ description: Baseline coding conventions for writing, editing, and reviewing cod
 
 # Coding instructions
 
-These conventions build on  the user-level `coding-instructions` skill (`~/.agents/skills/coding-instructions/SKILL.md`) : apply the
+These conventions build on the user-level `coding-instructions` skill (`~/.agents/skills/coding-instructions/SKILL.md`) : apply the
 user-level rules first, then the project-specific rules below. Where they
 differ, the more specific project rule wins.
 
@@ -23,3 +23,7 @@ values out of code. This file adds only what is specific to this repository:
   initial implementation small.
 - Scope each change tightly: fix the reported issue, add tests for it, and do
   not refactor unrelated code in the same change.
+- Interactive rows whose trailing controls must stay reachable (side-panel
+  form rows, toolbars, footers, list rows with action buttons) use
+  `ui.horizontal_wrapped`; plain `ui.horizontal` is only for short, fixed-width
+  control clusters that cannot overflow their container.

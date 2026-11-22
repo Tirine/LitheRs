@@ -9,14 +9,14 @@ impl LitheApp {
         ui.separator();
         // Active working set: files opened/read/written by the current agent
         // run, most recent first. Clicking a row opens it in the editor.
-        let working = lithe_proxy::proxy::agent::working_files(self.agent_events.iter());
+        let working = lithe_rs::proxy::agent::working_files(self.agent_events.iter());
         ui.heading(format!("Working Set ({})", working.len()));
         if working.is_empty() {
             ui.weak("no files touched yet");
         } else {
             for file in &working {
                 let (badge, color) = tool_kind_badge(file.kind);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.colored_label(color, badge);
                     if ui.small_button(&file.path).clicked() {
                         self.open_file_by_path(&file.path);
@@ -25,7 +25,7 @@ impl LitheApp {
             }
         }
         ui.separator();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Refresh git status").clicked() {
                 self.request_workspace_refresh();
             }
@@ -52,7 +52,7 @@ impl LitheApp {
                 ui.push_id((i, "diff"), |ui| {
                     ui.collapsing(path_display, |ui| {
                         let diff = file_diff.diff.as_str();
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui.small_button("Copy").clicked() {
                                 ui.ctx().copy_text(diff.to_owned());
                             }
@@ -74,7 +74,7 @@ impl LitheApp {
                 ui.weak("no staged edits");
                 return;
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.small_button("Apply all").clicked() {
                     for entry in &entries {
                         if let Err(error) = pending.apply(&entry.path, &workspace_root) {
@@ -93,7 +93,7 @@ impl LitheApp {
             ui.separator();
             for entry in entries {
                 ui.push_id(&entry.path, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.monospace(&entry.path);
                         if entry.original_content.is_none() {
                             ui.weak("new file");

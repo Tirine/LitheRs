@@ -3,7 +3,7 @@ use {
         Router as AxumRouter,
         routing::{get, post},
     },
-    lithe_proxy::{
+    lithe_rs::{
         bootstrap,
         config,
         persist,
@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
     let config = config::Config::load(&config_path)?;
 
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "lithe_proxy=info,tower_http=warn".into());
+        .unwrap_or_else(|_| "lithe_rs=info,tower_http=warn".into());
 
     let fmt_layer = tracing_subscriber::fmt::layer();
 
@@ -100,7 +100,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Hot-reload: poll the config file's mtime and swap the active router on a
     // successful re-parse (failed parses keep the old config serving).
-    lithe_proxy::bootstrap::spawn_reload(state_arc.clone(), config_path);
+    lithe_rs::bootstrap::spawn_reload(state_arc.clone(), config_path);
 
     let listen_addr = state.0.cfg().listen_addr.clone();
     let listener = tokio::net::TcpListener::bind(&listen_addr).await?;

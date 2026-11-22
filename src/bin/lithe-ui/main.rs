@@ -1,6 +1,6 @@
 pub(crate) use {
     eframe::egui,
-    lithe_proxy::{
+    lithe_rs::{
         bootstrap,
         config::Config,
         proxy::{
@@ -162,7 +162,7 @@ fn install_fonts(ctx: &egui::Context, extra: &[String]) {
 }
 
 struct LitheApp {
-    state:                         lithe_proxy::proxy::SharedState,
+    state:                         lithe_rs::proxy::SharedState,
     session:                       ChatSession,
     runtime:                       tokio::runtime::Runtime,
     messages:                      Vec<Message>,
@@ -177,9 +177,9 @@ struct LitheApp {
     model:                         String,
     input:                         String,
     loading:                       bool,
-    queue: lithe_proxy::utils::deque::HybridDeque<
+    queue: lithe_rs::utils::deque::HybridDeque<
         String,
-        { lithe_proxy::utils::budgets::ui::PENDING_QUEUE },
+        { lithe_rs::utils::budgets::ui::PENDING_QUEUE },
     >,
     visible:                       usize,
     active_abort:                  Option<tokio::task::AbortHandle>,
@@ -236,31 +236,31 @@ struct LitheApp {
     /// most recent run, used to resume after the iteration cap.
     last_agent_history:            Option<Vec<serde_json::Value>>,
     /// Which left side panels are shown (session-scoped).
-    panel_visibility:              lithe_proxy::proxy::panels::PanelVisibility,
+    panel_visibility:              lithe_rs::proxy::panels::PanelVisibility,
     /// Pending sends received from the background scheduler.
-    pending_due:                   VecDeque<lithe_proxy::proxy::scheduler::PendingSend>,
+    pending_due:                   VecDeque<lithe_rs::proxy::scheduler::PendingSend>,
     /// Receiver for due pending sends.
     pending_rx:
-        Option<tokio::sync::mpsc::UnboundedReceiver<lithe_proxy::proxy::scheduler::PendingSend>>,
+        Option<tokio::sync::mpsc::UnboundedReceiver<lithe_rs::proxy::scheduler::PendingSend>>,
     /// Delay amount for "Send later" quick scheduling.
     send_later_delay:              u64,
     /// Delay unit for "Send later" quick scheduling.
-    send_later_unit:               lithe_proxy::proxy::delay::DelayUnit,
+    send_later_unit:               lithe_rs::proxy::delay::DelayUnit,
     /// Optional absolute UTC datetime text for "Send later".
     send_later_datetime:           String,
     /// Whether the schedule form is shown.
     show_schedule_form:            bool,
     /// Cached pending sends for the Pending list.
-    pending_list:                  Vec<lithe_proxy::proxy::scheduler::PendingSend>,
+    pending_list:                  Vec<lithe_rs::proxy::scheduler::PendingSend>,
     /// Last time the pending list was reloaded from disk.
     last_pending_refresh:          std::time::Instant,
     /// Automations received from the background scheduler.
-    automation_fire:               VecDeque<lithe_proxy::proxy::automation::AutomationRun>,
+    automation_fire:               VecDeque<lithe_rs::proxy::automation::AutomationRun>,
     /// Receiver for due automations.
     automation_rx:
-        Option<tokio::sync::mpsc::UnboundedReceiver<lithe_proxy::proxy::automation::AutomationRun>>,
+        Option<tokio::sync::mpsc::UnboundedReceiver<lithe_rs::proxy::automation::AutomationRun>>,
     /// Cached automations for the Automations list/editor.
-    automations:                   Vec<lithe_proxy::proxy::automation::Automation>,
+    automations:                   Vec<lithe_rs::proxy::automation::Automation>,
     /// Editor draft state for a new automation.
     automation_editor:             Option<AutomationDraft>,
     /// Search query for in-conversation search.
@@ -268,9 +268,9 @@ struct LitheApp {
     /// Whether search query is a regex.
     search_regex:                  bool,
     /// Indices of messages matching the search query.
-    search_results: lithe_proxy::utils::vec::HybridVec<
+    search_results: lithe_rs::utils::vec::HybridVec<
         usize,
-        { lithe_proxy::utils::budgets::ui::SEARCH_RESULTS },
+        { lithe_rs::utils::budgets::ui::SEARCH_RESULTS },
     >,
     /// Currently selected match index in `search_results`.
     current_match:                 Option<usize>,
@@ -281,16 +281,16 @@ struct LitheApp {
     /// Whether global search uses regex.
     global_search_regex:           bool,
     /// Cached global search results.
-    global_search_hits:            Vec<lithe_proxy::proxy::search::GlobalHit>,
+    global_search_hits:            Vec<lithe_rs::proxy::search::GlobalHit>,
     /// Per-skill override editor drafts (keyed by skill name).
     skill_override_drafts:         HashMap<String, SkillOverrideDraft>,
     /// Status message from the last skill-override save.
     skill_override_status:         String,
     /// Git status markers for the workspace tree.
-    git_status:                    lithe_proxy::proxy::agent::git_status::GitStatus,
+    git_status:                    lithe_rs::proxy::agent::git_status::GitStatus,
     /// Unified diffs for tracked workspace changes (66.2), refreshed with
     /// `git_status`.
-    git_diffs:                     Vec<lithe_proxy::proxy::agent::git_status::FileDiff>,
+    git_diffs:                     Vec<lithe_rs::proxy::agent::git_status::FileDiff>,
     /// Tool-test form: selected tool, its form model, and field input state.
     tool_test_tool:                Option<String>,
     tool_test_model:               Option<FormModel>,
@@ -324,13 +324,13 @@ struct LitheApp {
     /// call id -> `PendingToolCall`, so a Finished event can pair with its
     /// Started event to render a complete tool step. Inline up to the budgeted
     /// capacity, spilling to the heap beyond it.
-    pending_tool_calls: lithe_proxy::utils::map::HybridMap<
+    pending_tool_calls: lithe_rs::utils::map::HybridMap<
         String,
         PendingToolCall,
-        { lithe_proxy::utils::budgets::ui::PENDING_TOOL_CALLS },
+        { lithe_rs::utils::budgets::ui::PENDING_TOOL_CALLS },
     >,
     /// Preview of a manual compaction: (plan, window_size_turns).
-    summarize_preview:             Option<(lithe_proxy::proxy::compaction::BufferPreview, usize)>,
+    summarize_preview:             Option<(lithe_rs::proxy::compaction::BufferPreview, usize)>,
     /// Receiver for the result of an in-flight manual summarize (65.3).
     summarize_rx:                  Option<tokio::sync::mpsc::UnboundedReceiver<SummarizeOutcome>>,
     /// Status line from the last summarize attempt (empty when clean).

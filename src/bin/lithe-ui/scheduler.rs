@@ -1,7 +1,7 @@
 use crate::*;
 
 impl LitheApp {
-    pub(crate) fn fire_pending_send(&mut self, send: lithe_proxy::proxy::scheduler::PendingSend) {
+    pub(crate) fn fire_pending_send(&mut self, send: lithe_rs::proxy::scheduler::PendingSend) {
         if let Some(target_id) = send.session_id {
             self.switch_session(&target_id);
         }
@@ -30,9 +30,9 @@ impl LitheApp {
             return "nothing to schedule — input is empty".to_string();
         }
         let delay_secs =
-            lithe_proxy::proxy::delay::delay_secs(self.send_later_delay, self.send_later_unit);
+            lithe_rs::proxy::delay::delay_secs(self.send_later_delay, self.send_later_unit);
         let due_at_secs = if !self.send_later_datetime.trim().is_empty() {
-            match lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime) {
+            match lithe_rs::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime) {
                 Some(secs) => secs,
                 None => {
                     return format!(
@@ -42,7 +42,7 @@ impl LitheApp {
                 },
             }
         } else {
-            lithe_proxy::proxy::scheduler::due_in_secs(delay_secs)
+            lithe_rs::proxy::scheduler::due_in_secs(delay_secs)
         };
         let id = format!(
             "send-{}-{}",
@@ -53,21 +53,21 @@ impl LitheApp {
                 .unwrap_or(0)
         );
         let path =
-            lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
-        let mut pending = lithe_proxy::proxy::scheduler::load_pending(&path);
-        pending.push(lithe_proxy::proxy::scheduler::PendingSend {
+            lithe_rs::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
+        let mut pending = lithe_rs::proxy::scheduler::load_pending(&path);
+        pending.push(lithe_rs::proxy::scheduler::PendingSend {
             id,
             due_at_secs,
             message: prompt,
             session_id: self.current_session_id.clone(),
         });
-        match lithe_proxy::proxy::scheduler::save_pending(&path, &pending) {
+        match lithe_rs::proxy::scheduler::save_pending(&path, &pending) {
             Ok(()) => {
                 self.input.clear();
                 self.send_later_datetime.clear();
                 format!(
                     "scheduled for {} UTC",
-                    lithe_proxy::proxy::scheduler::format_utc(due_at_secs)
+                    lithe_rs::proxy::scheduler::format_utc(due_at_secs)
                 )
             },
             Err(e) => format!("failed to save pending send: {e}"),
@@ -77,19 +77,19 @@ impl LitheApp {
     /// Reload the pending-send list from disk.
     pub(crate) fn refresh_pending_list(&mut self) {
         let path =
-            lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
-        self.pending_list = lithe_proxy::proxy::scheduler::load_pending(&path);
+            lithe_rs::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
+        self.pending_list = lithe_rs::proxy::scheduler::load_pending(&path);
     }
 
     /// Cancel a pending send by id and persist.
     pub(crate) fn cancel_pending_send(&mut self, id: &str) {
         let path =
-            lithe_proxy::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
-        let mut pending = lithe_proxy::proxy::scheduler::load_pending(&path);
-        if lithe_proxy::proxy::scheduler::cancel_pending(&mut pending, id) {
+            lithe_rs::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
+        let mut pending = lithe_rs::proxy::scheduler::load_pending(&path);
+        if lithe_rs::proxy::scheduler::cancel_pending(&mut pending, id) {
             log_io_error(
                 "save_pending",
-                lithe_proxy::proxy::scheduler::save_pending(&path, &pending),
+                lithe_rs::proxy::scheduler::save_pending(&path, &pending),
             );
         }
         self.refresh_pending_list();
@@ -97,10 +97,10 @@ impl LitheApp {
 
     /// Reload automations from disk.
     pub(crate) fn refresh_automations(&mut self) {
-        let path = lithe_proxy::proxy::automation::automations_path(std::path::Path::new(
+        let path = lithe_rs::proxy::automation::automations_path(std::path::Path::new(
             &self.session_dir,
         ));
-        self.automations = lithe_proxy::proxy::automation::load_automations(&path);
+        self.automations = lithe_rs::proxy::automation::load_automations(&path);
         // Keep the editor's target dropdown in sync with live session ids.
         if let Some(draft) = &mut self.automation_editor {
             let ids: Vec<String> = self.store.list().into_iter().map(|m| m.id).collect();
@@ -114,12 +114,12 @@ impl LitheApp {
 
     /// Persist the current automation list to disk.
     pub(crate) fn save_automations_now(&mut self) {
-        let path = lithe_proxy::proxy::automation::automations_path(std::path::Path::new(
+        let path = lithe_rs::proxy::automation::automations_path(std::path::Path::new(
             &self.session_dir,
         ));
         log_io_error(
             "save_automations",
-            lithe_proxy::proxy::automation::save_automations(&path, &self.automations),
+            lithe_rs::proxy::automation::save_automations(&path, &self.automations),
         );
     }
 
@@ -142,7 +142,7 @@ impl LitheApp {
         }
 
         let interval_secs = if draft.use_interval {
-            Some(lithe_proxy::proxy::delay::delay_secs(
+            Some(lithe_rs::proxy::delay::delay_secs(
                 draft.interval_value,
                 draft.interval_unit,
             ))
@@ -154,7 +154,7 @@ impl LitheApp {
             if text.is_empty() {
                 return Err("absolute datetime empty but enabled".to_string());
             }
-            match lithe_proxy::proxy::scheduler::parse_utc_datetime(text) {
+            match lithe_rs::proxy::scheduler::parse_utc_datetime(text) {
                 Some(secs) => vec![secs],
                 None => return Err(format!("invalid datetime {text:?}")),
             }
@@ -170,7 +170,7 @@ impl LitheApp {
                 .unwrap_or(0)
         );
         self.automations
-            .push(lithe_proxy::proxy::automation::Automation {
+            .push(lithe_rs::proxy::automation::Automation {
                 id,
                 name: draft.name.trim().to_string(),
                 enabled: draft.enabled,
@@ -189,22 +189,22 @@ impl LitheApp {
 
     /// Execute a due automation run: resolve the target conversation, apply the
     /// run mode, then either send immediately or push to the send queue.
-    pub(crate) fn fire_automation(&mut self, run: lithe_proxy::proxy::automation::AutomationRun) {
+    pub(crate) fn fire_automation(&mut self, run: lithe_rs::proxy::automation::AutomationRun) {
         let existing_ids: Vec<String> = self.store.list().into_iter().map(|m| m.id).collect();
-        match lithe_proxy::proxy::automation::resolve_target(
+        match lithe_rs::proxy::automation::resolve_target(
             &existing_ids,
             &run.target_session_id,
             run.target_new,
         ) {
-            lithe_proxy::proxy::automation::TargetResolution::Existing(id) => {
+            lithe_rs::proxy::automation::TargetResolution::Existing(id) => {
                 self.switch_session(&id);
             },
-            lithe_proxy::proxy::automation::TargetResolution::New => {
+            lithe_rs::proxy::automation::TargetResolution::New => {
                 let id = self.store.create("Untitled");
                 self.switch_session(&id);
             },
         }
-        if run.mode == lithe_proxy::proxy::automation::AutomationMode::Agent {
+        if run.mode == lithe_rs::proxy::automation::AutomationMode::Agent {
             self.mode = Mode::Agent;
         } else {
             self.mode = Mode::Chat;
@@ -251,7 +251,7 @@ impl LitheApp {
             Err(e) => return format!("cannot read config: {e}"),
         };
         let new_text =
-            match lithe_proxy::proxy::config_edit::upsert_skill_overrides(&text, &overrides) {
+            match lithe_rs::proxy::config_edit::upsert_skill_overrides(&text, &overrides) {
                 Ok(new_text) => new_text,
                 Err(e) => return format!("skill overrides update failed: {e}"),
             };

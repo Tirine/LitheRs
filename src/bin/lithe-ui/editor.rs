@@ -11,7 +11,7 @@ impl LitheApp {
         rel: &str,
         status: &HashMap<PathBuf, FileStatus>,
     ) {
-        let Ok(entries) = lithe_proxy::proxy::agent::read_dir_entries(root, rel) else {
+        let Ok(entries) = lithe_rs::proxy::agent::read_dir_entries(root, rel) else {
             return;
         };
         for entry in entries {
@@ -19,7 +19,7 @@ impl LitheApp {
             if entry.is_dir {
                 let open = self.expanded_dirs.contains(&key);
                 let label = if open { "▼" } else { "▶" };
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.small_button(label).clicked() {
                         if open {
                             self.expanded_dirs.remove(&key);
@@ -38,7 +38,7 @@ impl LitheApp {
                     });
                 }
             } else {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.small_button("📄").clicked() {
                         self.open_file_by_path(&key);
                     }
@@ -63,7 +63,7 @@ impl LitheApp {
     /// the highlighted path. Uses the same read path as the `read_file` tool.
     pub(crate) fn open_file_by_path(&mut self, path: &str) {
         let root = self.agent_state.lock().unwrap().workspace_root.clone();
-        let read = lithe_proxy::proxy::agent::ReadFileTool::new(root);
+        let read = lithe_rs::proxy::agent::ReadFileTool::new(root);
         match read.execute(&json!({"path": path})) {
             Ok(text) => {
                 tracing::debug!(path, len = text.len(), "open file in editor");
@@ -143,7 +143,7 @@ impl LitheApp {
         // File editor (shown when a file is open).
         if self.open_file.is_some() {
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let title = match (&self.open_file, self.open_file_line) {
                     (Some(path), Some(line)) => format!("{path}:{line}"),
                     (Some(path), None) => path.clone(),
@@ -157,7 +157,7 @@ impl LitheApp {
                 }
                 if ui.button("Save").clicked() {
                     let root = self.agent_state.lock().unwrap().workspace_root.clone();
-                    let write = lithe_proxy::proxy::agent::WriteFileTool::new(root);
+                    let write = lithe_rs::proxy::agent::WriteFileTool::new(root);
                     let path = self.open_file.clone().unwrap_or_default();
                     match write.execute(&json!({"path": path, "content": self.edited_content})) {
                         Ok(_) => {

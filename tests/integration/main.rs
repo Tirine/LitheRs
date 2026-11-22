@@ -11,7 +11,7 @@ use {
         routing::post,
     },
     futures::StreamExt,
-    lithe_proxy::{
+    lithe_rs::{
         config::{Config, ModelConfig, UpstreamModel},
         limiter::RateLimit,
         proxy::{
@@ -237,10 +237,10 @@ async fn start_proxy(config: Config) -> RunningProxy {
         router: Arc::new(std::sync::RwLock::new(router)),
         http,
         signatures: Arc::new(std::sync::Mutex::new(
-            lithe_proxy::sigcache::SignatureCache::new(),
+            lithe_rs::sigcache::SignatureCache::new(),
         )),
         active_requests,
-        deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
+        deduplicated_requests: Arc::new(lithe_rs::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(InflightSseRegistry::default()),
         config: std::sync::RwLock::new(config),
     }));
@@ -272,14 +272,14 @@ async fn start_proxy_with_reload(config: Config, path: std::path::PathBuf) -> Ru
         router: Arc::new(std::sync::RwLock::new(router)),
         http,
         signatures: Arc::new(std::sync::Mutex::new(
-            lithe_proxy::sigcache::SignatureCache::new(),
+            lithe_rs::sigcache::SignatureCache::new(),
         )),
         active_requests,
-        deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
+        deduplicated_requests: Arc::new(lithe_rs::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(InflightSseRegistry::default()),
         config: std::sync::RwLock::new(config),
     }));
-    lithe_proxy::reload::spawn_config_watcher(state.0.clone(), path, Duration::from_millis(150));
+    lithe_rs::reload::spawn_config_watcher(state.0.clone(), path, Duration::from_millis(150));
 
     let app = AxumRouter::new()
         .route("/healthz", axum::routing::get(healthz))
@@ -445,8 +445,8 @@ fn config_with(models: Vec<ModelConfig>, max_wait_secs: u64) -> Config {
         context_buffer_size_turns: 0,
         otel_exporter_otlp_endpoint: None,
         remove_none_reasoning: false,
-        compaction_summarize_instruction: lithe_proxy::config::SUMMARIZE_INSTRUCTION.to_string(),
-        tool_elision_placeholder: lithe_proxy::config::TOOL_ELISION_PLACEHOLDER.to_string(),
+        compaction_summarize_instruction: lithe_rs::config::SUMMARIZE_INSTRUCTION.to_string(),
+        tool_elision_placeholder: lithe_rs::config::TOOL_ELISION_PLACEHOLDER.to_string(),
         normalize_finish_reason: true,
         treat_content_filter_as_terminal: true,
         enable_tool_steering: true,
@@ -1267,7 +1267,7 @@ async fn tool_400_relay_exclusion_decays_after_ttl() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn limiter_state_roundtrips_through_disk() {
-    use lithe_proxy::{
+    use lithe_rs::{
         persist::{load_state, write_state},
         router::RouteError,
     };
@@ -1319,7 +1319,7 @@ async fn limiter_state_roundtrips_through_disk() {
 
 #[test]
 fn signature_cache_roundtrips_through_disk() {
-    use lithe_proxy::{
+    use lithe_rs::{
         persist::{load_signatures, write_signatures},
         sigcache::SignatureCache,
     };
@@ -1463,8 +1463,8 @@ async fn exponential_backoff_spaces_retries_and_recovers() {
         context_buffer_size_turns:        0,
         otel_exporter_otlp_endpoint:      None,
         remove_none_reasoning:            false,
-        compaction_summarize_instruction: lithe_proxy::config::SUMMARIZE_INSTRUCTION.to_string(),
-        tool_elision_placeholder:         lithe_proxy::config::TOOL_ELISION_PLACEHOLDER.to_string(),
+        compaction_summarize_instruction: lithe_rs::config::SUMMARIZE_INSTRUCTION.to_string(),
+        tool_elision_placeholder:         lithe_rs::config::TOOL_ELISION_PLACEHOLDER.to_string(),
         normalize_finish_reason:          true,
         treat_content_filter_as_terminal: true,
         enable_tool_steering:             true,
@@ -3042,10 +3042,10 @@ fn make_state(config: Config) -> SharedState {
         router: Arc::new(std::sync::RwLock::new(router)),
         http,
         signatures: Arc::new(std::sync::Mutex::new(
-            lithe_proxy::sigcache::SignatureCache::new(),
+            lithe_rs::sigcache::SignatureCache::new(),
         )),
         active_requests,
-        deduplicated_requests: Arc::new(lithe_proxy::proxy::DeduplicatedRequests::default()),
+        deduplicated_requests: Arc::new(lithe_rs::proxy::DeduplicatedRequests::default()),
         inflight_sse: Arc::new(InflightSseRegistry::default()),
         config: std::sync::RwLock::new(config),
     }))
@@ -3077,8 +3077,8 @@ async fn complete_chat_in_process_json_matches_http() {
         .unwrap();
 
     let state = make_state(cfg);
-    match lithe_proxy::proxy::complete_chat(&state.0, body).await {
-        lithe_proxy::proxy::ChatOutcome::Json(value) => {
+    match lithe_rs::proxy::complete_chat(&state.0, body).await {
+        lithe_rs::proxy::ChatOutcome::Json(value) => {
             let http_json: Value = serde_json::from_str(&http_text).unwrap();
             assert_eq!(value, http_json, "in-process JSON differs from HTTP JSON");
         },
@@ -3113,8 +3113,8 @@ async fn complete_chat_in_process_stream_relays_reasoning_and_content_deltas() {
         .unwrap();
 
     let state = make_state(cfg);
-    match lithe_proxy::proxy::complete_chat(&state.0, body).await {
-        lithe_proxy::proxy::ChatOutcome::Sse(mut rx) => {
+    match lithe_rs::proxy::complete_chat(&state.0, body).await {
+        lithe_rs::proxy::ChatOutcome::Sse(mut rx) => {
             let mut collected = String::new();
             while let Some(chunk) = rx.recv().await {
                 collected.push_str(&String::from_utf8_lossy(&chunk));
@@ -3152,8 +3152,8 @@ async fn routing_info_records_last_served_deployment() {
     );
 
     let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
-    match lithe_proxy::proxy::complete_chat(&state.0, body).await {
-        lithe_proxy::proxy::ChatOutcome::Json(value) => {
+    match lithe_rs::proxy::complete_chat(&state.0, body).await {
+        lithe_rs::proxy::ChatOutcome::Json(value) => {
             assert_eq!(value["choices"][0]["message"]["content"], "hi");
         },
         other => panic!("expected Json outcome, got {other:?}"),
@@ -3178,7 +3178,7 @@ async fn build_state_creates_routable_state() {
         )],
         5,
     );
-    let boot = lithe_proxy::bootstrap::build_state(&cfg).unwrap();
+    let boot = lithe_rs::bootstrap::build_state(&cfg).unwrap();
     assert!(
         boot.state
             .0
@@ -3189,8 +3189,8 @@ async fn build_state_creates_routable_state() {
     );
 
     let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
-    match lithe_proxy::proxy::complete_chat(&boot.state.0, body).await {
-        lithe_proxy::proxy::ChatOutcome::Json(value) => {
+    match lithe_rs::proxy::complete_chat(&boot.state.0, body).await {
+        lithe_rs::proxy::ChatOutcome::Json(value) => {
             assert_eq!(value["choices"][0]["message"]["content"], "hi");
         },
         other => panic!("expected Json outcome, got {other:?}"),
@@ -3272,12 +3272,12 @@ async fn agent_loop_executes_tools_and_returns_final_answer() {
     let tmp = tempfile::TempDir::new().unwrap();
     std::fs::write(tmp.path().join("hello.txt"), "hi from workspace").unwrap();
 
-    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
-    agent_state.register(Arc::new(lithe_proxy::proxy::agent::ReadFileTool::new(
+    let mut agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(lithe_rs::proxy::agent::ReadFileTool::new(
         tmp.path().to_path_buf(),
     )));
 
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3313,13 +3313,13 @@ async fn agent_loop_emits_structured_events() {
     let tmp = tempfile::TempDir::new().unwrap();
     std::fs::write(tmp.path().join("hello.txt"), "hi from workspace").unwrap();
 
-    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
-    agent_state.register(Arc::new(lithe_proxy::proxy::agent::ReadFileTool::new(
+    let mut agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(lithe_rs::proxy::agent::ReadFileTool::new(
         tmp.path().to_path_buf(),
     )));
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3339,7 +3339,7 @@ async fn agent_loop_emits_structured_events() {
         events.iter().any(|ev| {
             matches!(
                 ev,
-                lithe_proxy::proxy::agent::AgentEvent::ToolCallStarted { name, .. }
+                lithe_rs::proxy::agent::AgentEvent::ToolCallStarted { name, .. }
                     if name == "read_file"
             )
         }),
@@ -3349,7 +3349,7 @@ async fn agent_loop_emits_structured_events() {
         events.iter().any(|ev| {
             matches!(
                 ev,
-                lithe_proxy::proxy::agent::AgentEvent::ToolCallFinished { name, .. }
+                lithe_rs::proxy::agent::AgentEvent::ToolCallFinished { name, .. }
                     if name == "read_file"
             )
         }),
@@ -3359,7 +3359,7 @@ async fn agent_loop_emits_structured_events() {
         events.iter().any(|ev| {
             matches!(
                 ev,
-                lithe_proxy::proxy::agent::AgentEvent::AgentFinished { .. }
+                lithe_rs::proxy::agent::AgentEvent::AgentFinished { .. }
             )
         }),
         "expected AgentFinished, got {events:?}"
@@ -3425,10 +3425,10 @@ async fn agent_loop_stops_at_max_iterations() {
     let state = make_state(cfg);
 
     let tmp = tempfile::TempDir::new().unwrap();
-    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    let mut agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
     agent_state.register(Arc::new(EchoTool));
 
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3439,7 +3439,7 @@ async fn agent_loop_stops_at_max_iterations() {
     let result = agent.run(&mut messages, None).await;
     assert!(matches!(
         result,
-        Err(lithe_proxy::proxy::agent::AgentRunError::CapReached { iterations: 3 })
+        Err(lithe_rs::proxy::agent::AgentRunError::CapReached { iterations: 3 })
     ));
     // History is preserved even though the run capped: the user message plus
     // one assistant tool-call message per iteration (with tool results).
@@ -3461,11 +3461,11 @@ async fn agent_loop_resumes_from_preserved_history_after_cap() {
     let state = make_state(cfg);
 
     let tmp = tempfile::TempDir::new().unwrap();
-    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    let mut agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
     agent_state.register(Arc::new(EchoTool));
 
     // First run caps at 2 iterations.
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state.clone()),
         "m".to_string(),
@@ -3475,7 +3475,7 @@ async fn agent_loop_resumes_from_preserved_history_after_cap() {
     let result = agent.run(&mut messages, None).await;
     assert!(matches!(
         result,
-        Err(lithe_proxy::proxy::agent::AgentRunError::CapReached { .. })
+        Err(lithe_rs::proxy::agent::AgentRunError::CapReached { .. })
     ));
     let history_len = messages.len();
     assert!(history_len > 1);
@@ -3483,7 +3483,7 @@ async fn agent_loop_resumes_from_preserved_history_after_cap() {
     // Resume the SAME history with a fresh budget; the mock still never
     // finishes, so it caps again — proving the resume begins from preserved
     // history rather than a fresh conversation.
-    let resumed = lithe_proxy::proxy::agent::AgentLoop::new(
+    let resumed = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3492,7 +3492,7 @@ async fn agent_loop_resumes_from_preserved_history_after_cap() {
     let result = resumed.run(&mut messages, None).await;
     assert!(matches!(
         result,
-        Err(lithe_proxy::proxy::agent::AgentRunError::CapReached { .. })
+        Err(lithe_rs::proxy::agent::AgentRunError::CapReached { .. })
     ));
     // The history grew from the resume, and the skill marker was not
     // re-prepended (still just the original user message at index 0).
@@ -3558,9 +3558,9 @@ async fn agent_loop_reports_genuine_error_and_recovers_on_rerun() {
     let state = make_state(cfg);
 
     let tmp = tempfile::TempDir::new().unwrap();
-    let agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    let agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
 
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state.clone()),
         "m".to_string(),
@@ -3572,12 +3572,12 @@ async fn agent_loop_reports_genuine_error_and_recovers_on_rerun() {
     let result = agent.run(&mut messages, None).await;
     assert!(matches!(
         result,
-        Err(lithe_proxy::proxy::agent::AgentRunError::Other(_))
+        Err(lithe_rs::proxy::agent::AgentRunError::Other(_))
     ));
 
     // Try again: re-run with a distinct prompt so dedup doesn't hit the cache;
     // upstream has recovered, so it succeeds.
-    let retry = lithe_proxy::proxy::agent::AgentLoop::new(
+    let retry = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3591,7 +3591,7 @@ async fn agent_loop_reports_genuine_error_and_recovers_on_rerun() {
 /// Minimal tool for agent-loop tests: echoes its `text` argument.
 struct EchoTool;
 
-impl lithe_proxy::proxy::agent::Tool for EchoTool {
+impl lithe_rs::proxy::agent::Tool for EchoTool {
     fn name(&self) -> &str { "echo" }
 
     fn description(&self) -> &str { "Echo text back." }
@@ -3682,15 +3682,15 @@ async fn agent_loop_reads_modifies_writes_file() {
     let tmp = tempfile::TempDir::new().unwrap();
     std::fs::write(tmp.path().join("note.txt"), "v1").unwrap();
 
-    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
-    agent_state.register(Arc::new(lithe_proxy::proxy::agent::ReadFileTool::new(
+    let mut agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(lithe_rs::proxy::agent::ReadFileTool::new(
         tmp.path().to_path_buf(),
     )));
-    agent_state.register(Arc::new(lithe_proxy::proxy::agent::WriteFileTool::new(
+    agent_state.register(Arc::new(lithe_rs::proxy::agent::WriteFileTool::new(
         tmp.path().to_path_buf(),
     )));
 
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3773,7 +3773,7 @@ async fn native_tool_chat(State(mock): State<NativeToolUpstream>, _body: Json<Va
 /// Minimal skill for override-propagation tests.
 struct TestSkill(&'static str);
 
-impl lithe_proxy::proxy::agent::Skill for TestSkill {
+impl lithe_rs::proxy::agent::Skill for TestSkill {
     fn name(&self) -> &str { self.0 }
 
     fn description(&self) -> &str { "integration test skill" }
@@ -3783,7 +3783,7 @@ impl lithe_proxy::proxy::agent::Skill for TestSkill {
 
 #[test]
 fn worktree_status_reports_staged_modified_and_untracked() {
-    use lithe_proxy::proxy::agent::git_status::worktree_status;
+    use lithe_rs::proxy::agent::git_status::worktree_status;
 
     let tmp = tempfile::TempDir::new().unwrap();
     let ok = std::process::Command::new("git")
@@ -3816,7 +3816,7 @@ fn worktree_status_reports_staged_modified_and_untracked() {
 
 #[test]
 fn worktree_diffs_reports_modified_files() {
-    use lithe_proxy::proxy::agent::git_status::worktree_diffs;
+    use lithe_rs::proxy::agent::git_status::worktree_diffs;
 
     let tmp = tempfile::TempDir::new().unwrap();
     let git = |args: &[&str]| {
@@ -3871,7 +3871,7 @@ async fn agent_loop_applies_active_skill_overrides_to_request_body() {
     );
     cfg.skill_overrides.insert(
         "skill-x".to_string(),
-        lithe_proxy::config::SkillOverride {
+        lithe_rs::config::SkillOverride {
             model:       Some("m".to_string()),
             temperature: Some(0.5),
             max_tokens:  Some(77),
@@ -3879,11 +3879,11 @@ async fn agent_loop_applies_active_skill_overrides_to_request_body() {
     );
     let state = make_state(cfg);
 
-    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(PathBuf::from("/ws"));
+    let mut agent_state = lithe_rs::proxy::agent::AgentState::new(PathBuf::from("/ws"));
     agent_state.register_skill(Arc::new(TestSkill("skill-x")));
     agent_state.activate_skill("skill-x");
 
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "default-model".to_string(),
@@ -3912,9 +3912,9 @@ async fn agent_loop_no_override_without_active_skill() {
         5,
     );
     let state = make_state(cfg);
-    let agent_state = lithe_proxy::proxy::agent::AgentState::new(PathBuf::from("/ws"));
+    let agent_state = lithe_rs::proxy::agent::AgentState::new(PathBuf::from("/ws"));
 
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3957,18 +3957,18 @@ async fn agent_loop_uses_native_tools() {
     let tmp = tempfile::TempDir::new().unwrap();
     std::fs::write(tmp.path().join("hello.txt"), "hello lithe").unwrap();
 
-    let mut agent_state = lithe_proxy::proxy::agent::AgentState::new(tmp.path().to_path_buf());
-    agent_state.register(Arc::new(lithe_proxy::proxy::agent::ListDirTool::new(
+    let mut agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
+    agent_state.register(Arc::new(lithe_rs::proxy::agent::ListDirTool::new(
         tmp.path().to_path_buf(),
     )));
-    agent_state.register(Arc::new(lithe_proxy::proxy::agent::SearchTool::new(
+    agent_state.register(Arc::new(lithe_rs::proxy::agent::SearchTool::new(
         tmp.path().to_path_buf(),
     )));
-    agent_state.register(Arc::new(lithe_proxy::proxy::agent::RunCommandTool::new(
+    agent_state.register(Arc::new(lithe_rs::proxy::agent::RunCommandTool::new(
         tmp.path().to_path_buf(),
     )));
 
-    let agent = lithe_proxy::proxy::agent::AgentLoop::new(
+    let agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),

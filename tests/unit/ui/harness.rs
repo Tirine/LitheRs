@@ -12,7 +12,7 @@ use {
     },
     eframe::egui::MissingGlyphPolicy,
     egui_kittest::kittest::Queryable,
-    lithe_proxy::proxy::agent::AgentEvent,
+    lithe_rs::proxy::agent::AgentEvent,
     serde_json::json,
 };
 
@@ -36,8 +36,8 @@ fn test_app_with_config(config_json: &str) -> (tempfile::TempDir, super::LitheAp
     let dir = tempfile::tempdir().unwrap();
     let cfg_path = dir.path().join("config.json");
     std::fs::write(&cfg_path, config_json).unwrap();
-    let config = lithe_proxy::config::Config::load(&cfg_path).unwrap();
-    let boot = lithe_proxy::bootstrap::build_state(&config).unwrap();
+    let config = lithe_rs::config::Config::load(&cfg_path).unwrap();
+    let boot = lithe_rs::bootstrap::build_state(&config).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let app = super::LitheApp::new(
         boot,

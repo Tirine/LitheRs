@@ -95,7 +95,7 @@ WorkingDirectory=/var/lib/lithe
 ExecStart=/usr/local/bin/lithe-proxy /etc/lithe/config.json
 Restart=on-failure
 RestartSec=2
-Environment=RUST_LOG=lithe_proxy=info,tower_http=warn
+Environment=RUST_LOG=lithe_rs=info,tower_http=warn
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -135,11 +135,11 @@ docker compose -f docker-compose.example.yml up -d
 
 ## Logging
 
-Filter with `RUST_LOG`; the default is `lithe_proxy=info,tower_http=warn`.
+Filter with `RUST_LOG`; the default is `lithe_rs=info,tower_http=warn`.
 Examples:
 
 ```sh
-RUST_LOG=lithe_proxy=debug ./target/release/lithe-proxy config.json   # verbose
+RUST_LOG=lithe_rs=debug ./target/release/lithe-proxy config.json   # verbose
 RUST_LOG=warn ./target/release/lithe-proxy config.json                # quiet
 ```
 

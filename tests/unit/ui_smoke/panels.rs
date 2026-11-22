@@ -49,6 +49,51 @@ fn smoke_no_widget_id_clash_in_workspace_tree() {
 }
 
 #[test]
+fn smoke_automation_editor_rows_stay_in_window_at_panel_width() {
+    // Regression (2026-11-22 wrapping sweep): side-panel rows with
+    // intrinsic-width widgets (long names, paths, ComboBox selections) must
+    // wrap so trailing controls like Delete stay inside the panel instead of
+    // being clipped off its right edge.
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.workspace = false;
+    app.panel_visibility.sessions = false;
+    app.panel_visibility.automations = true;
+    let long_name = "a very long automation name that spans far beyond the panel width".to_string();
+    app.automations = vec![lithe_rs::proxy::automation::Automation {
+        id:                "a1".to_string(),
+        name:              long_name,
+        enabled:           true,
+        interval_secs:     None,
+        times:             Vec::new(),
+        last_fired_at:     None,
+        target_session_id: None,
+        target_new:        false,
+        prompt:            "hi".to_string(),
+        mode:              lithe_rs::proxy::automation::AutomationMode::Chat,
+    }];
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(700.0, 640.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(6);
+
+    let delete = harness
+        .query_by_label("Delete")
+        .expect("automation Delete button");
+    assert!(
+        delete.rect().right() <= 300.0,
+        "Delete stays within the side panel width, got {:?}",
+        delete.rect()
+    );
+}
+
+#[test]
 fn smoke_toolbar_stop_reachable_at_narrow_width() {
     // Regression (Phase 54 / manual-smoke follow-up): the top toolbar must wrap
     // onto multiple rows when the window is narrow so every control (including

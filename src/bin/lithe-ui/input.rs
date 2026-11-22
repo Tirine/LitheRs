@@ -97,26 +97,29 @@ impl LitheApp {
     pub(crate) fn send_later_form(&mut self, ui: &mut egui::Ui) {
         // Send-later schedule form.
         if self.show_schedule_form {
-            ui.horizontal(|ui| {
+            // Wrap so a narrow central pane folds the Schedule button onto the
+            // next line instead of clipping it off-screen (same bug as the
+            // status footer).
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Delay:");
                 ui.add(
                     egui::DragValue::new(&mut self.send_later_delay)
-                        .range(1..=lithe_proxy::proxy::delay::MAX_DELAY_VALUE),
+                        .range(1..=lithe_rs::proxy::delay::MAX_DELAY_VALUE),
                 );
                 egui::ComboBox::from_id_salt("send_later_unit")
-                    .selected_text(lithe_proxy::proxy::delay::delay_unit_label(
+                    .selected_text(lithe_rs::proxy::delay::delay_unit_label(
                         self.send_later_unit,
                     ))
                     .show_ui(ui, |ui| {
                         for unit in [
-                            lithe_proxy::proxy::delay::DelayUnit::Minutes,
-                            lithe_proxy::proxy::delay::DelayUnit::Hours,
-                            lithe_proxy::proxy::delay::DelayUnit::Days,
+                            lithe_rs::proxy::delay::DelayUnit::Minutes,
+                            lithe_rs::proxy::delay::DelayUnit::Hours,
+                            lithe_rs::proxy::delay::DelayUnit::Days,
                         ] {
                             ui.selectable_value(
                                 &mut self.send_later_unit,
                                 unit,
-                                lithe_proxy::proxy::delay::delay_unit_label(unit),
+                                lithe_rs::proxy::delay::delay_unit_label(unit),
                             );
                         }
                     });
@@ -133,7 +136,7 @@ impl LitheApp {
                 }
             });
             if !self.send_later_datetime.is_empty()
-                && lithe_proxy::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime)
+                && lithe_rs::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime)
                     .is_none()
             {
                 ui.weak("datetime ignored: expected YYYY-MM-DDTHH:MM[:SS]Z");

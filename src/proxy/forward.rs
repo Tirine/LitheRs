@@ -419,7 +419,7 @@ async fn send_once_inner(
     );
 
     // Response summary at INFO (always shown); full response body at DEBUG
-    // (shown only when RUST_LOG includes lithe_proxy=debug).
+    // (shown only when RUST_LOG includes lithe_rs=debug).
     let first_choice = payload
         .get("choices")
         .and_then(|c| c.as_array())

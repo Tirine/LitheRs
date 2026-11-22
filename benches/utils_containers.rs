@@ -12,7 +12,7 @@
 
 use {
     criterion::{BatchSize, Criterion},
-    lithe_proxy::{
+    lithe_rs::{
         limiter::{Limiter, Limits, RateLimit},
         utils::{
             arena::Arena,

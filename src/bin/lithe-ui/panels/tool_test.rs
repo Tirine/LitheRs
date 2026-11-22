@@ -35,7 +35,7 @@ impl LitheApp {
         if let Some(model) = &self.tool_test_model {
             let model = model.clone();
             for field in &model.fields {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let label = if field.required {
                         format!("* {}", field.label)
                     } else {

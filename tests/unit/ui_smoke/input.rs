@@ -48,6 +48,47 @@ fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
 }
 
 #[test]
+fn smoke_send_later_form_stays_in_window_when_open() {
+    // User report (2026-11-22): the "Send later" form offers delay/UTC
+    // selectors but the Schedule trigger was unreachable at narrow widths —
+    // the single horizontal row overflowed the central pane and clipped the
+    // button off-screen (same wrapping bug as the status footer). The form
+    // must wrap so every control, including Schedule, stays in-window.
+    let (_dir, mut app) = test_app();
+    app.input = "schedule me".to_string();
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(700.0, 600.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[]);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(4);
+
+    // Open the schedule form from the input row.
+    harness
+        .query_by_label("Send later…")
+        .expect("Send later… toggle")
+        .click_accesskit();
+    harness.run_steps(2);
+
+    let schedule = harness.query_by_label("Schedule").expect("Schedule button");
+    assert!(
+        schedule.rect().right() <= 700.0,
+        "Schedule stays within the window width, got {:?}",
+        schedule.rect()
+    );
+    assert!(
+        schedule.rect().bottom() <= 600.0,
+        "Schedule stays within the window height, got {:?}",
+        schedule.rect()
+    );
+}
+
+#[test]
 fn smoke_selection_button_appends_selected_text_to_input() {
     // User report (2026-11-21): in agent mode with a file open, the
     // "+ Selection" button becomes clickable but appends nothing to the

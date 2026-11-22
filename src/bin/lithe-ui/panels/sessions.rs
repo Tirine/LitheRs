@@ -87,7 +87,7 @@ impl LitheApp {
         // Global search across all conversations (on-demand, no
         // preload). Results open the owning session at the hit.
         ui.collapsing("Search all sessions", |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.global_search_query)
                         .hint_text("search all conversations")
@@ -130,21 +130,21 @@ impl LitheApp {
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 let lines = {
                     let snapshot = self.state.0.config.read().unwrap();
-                    lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot)
+                    lithe_rs::proxy::config_view::config_snapshot_lines(&snapshot)
                 };
                 for line in lines {
                     ui.monospace(line);
                 }
             });
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.button("Reload").clicked() {
                     self.reload_status = self.trigger_reload();
                 }
                 if ui.button("Copy").clicked() {
                     let text = {
                         let snapshot = self.state.0.config.read().unwrap();
-                        lithe_proxy::proxy::config_view::config_snapshot_lines(&snapshot).join("\n")
+                        lithe_rs::proxy::config_view::config_snapshot_lines(&snapshot).join("\n")
                     };
                     ui.ctx().copy_text(text);
                 }
