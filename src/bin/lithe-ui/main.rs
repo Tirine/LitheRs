@@ -8,6 +8,7 @@ pub(crate) use {
                 AgentEvent,
                 AgentState,
                 FieldKind,
+                FormField,
                 FormModel,
                 ListDirTool,
                 ReadFileTool,
@@ -16,6 +17,7 @@ pub(crate) use {
                 Skill,
                 Tool,
                 ToolKind,
+                WorkingFile,
                 WriteFileTool,
                 git_status::{FileDiff, FileStatus, GitStatus, StatusKind, display_kind},
                 summarize_turn,
@@ -84,12 +86,7 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(LitheApp::new(
                 boot,
                 runtime,
-                config.max_agent_iterations,
-                config.visible_messages,
-                config.show_more_increment,
-                config.session_list_page_size,
-                config.history_file.clone(),
-                config.session_dir.clone(),
+                &config,
                 config_path.clone(),
             )))
         }),
@@ -161,6 +158,148 @@ fn install_fonts(ctx: &egui::Context, extra: &[String]) {
     ctx.set_fonts(fonts);
 }
 
+/// Open-file editor state: the open file, its content and target line, the
+/// live selection, expanded tree dirs, and the directory-listing memo cache
+/// (M19).
+#[derive(Default)]
+struct EditorState {
+    open_file:           Option<String>,
+    /// Workspace-relative path highlighted in the tree (last opened).
+    highlight_path:      Option<String>,
+    edited_content:      String,
+    /// Line to jump to after opening a file via a reference (66.1).
+    open_file_line:      Option<usize>,
+    /// One-shot line jump request for the file editor (consumed on the next
+    /// frame the editor renders; R16).
+    pending_scroll_line: Option<usize>,
+    /// Current text selection in the open file editor (for the "+ Selection"
+    /// context button), refreshed each frame while a file is open.
+    selection:           Option<String>,
+    expanded_dirs:       HashSet<String>,
+    /// Memoized workspace-tree directory listings, keyed by relative path and
+    /// gated by directory mtime, so the tree does not re-read every frame
+    /// (M8).
+    tree_dir_cache: HashMap<
+        String,
+        (
+            std::time::SystemTime,
+            std::sync::Arc<Vec<lithe_rs::proxy::agent::TreeEntry>>,
+        ),
+    >,
+}
+
+/// In-conversation and global (cross-session) search state (M19).
+#[derive(Default)]
+struct SearchState {
+    query:          String,
+    regex:          bool,
+    results:
+        lithe_rs::utils::vec::HybridVec<usize, { lithe_rs::utils::budgets::ui::SEARCH_RESULTS }>,
+    current_match:  Option<usize>,
+    need_scroll_to: Option<usize>,
+    global_query:   String,
+    global_regex:   bool,
+    global_hits:    Vec<lithe_rs::proxy::search::GlobalHit>,
+}
+
+/// Manual tool-test form state: selected tool, its form model, and per-field
+/// input buffers (M19).
+#[derive(Default)]
+struct ToolTestState {
+    tool:      Option<String>,
+    model:     Option<FormModel>,
+    model_for: Option<String>,
+    texts:     HashMap<String, String>,
+    bools:     HashMap<String, bool>,
+    result:    String,
+}
+
+/// Send-later scheduling and the cached pending-send list (M19).
+struct PendingState {
+    due:                 VecDeque<lithe_rs::proxy::scheduler::PendingSend>,
+    rx: Option<tokio::sync::mpsc::UnboundedReceiver<lithe_rs::proxy::scheduler::PendingSend>>,
+    send_later_delay:    u64,
+    send_later_unit:     lithe_rs::proxy::delay::DelayUnit,
+    send_later_datetime: String,
+    show_schedule_form:  bool,
+    list:                Vec<lithe_rs::proxy::scheduler::PendingSend>,
+    last_refresh:        std::time::Instant,
+}
+
+/// Automation list/editor and due-run state (M19).
+#[derive(Default)]
+struct AutomationState {
+    fire:   VecDeque<lithe_rs::proxy::automation::AutomationRun>,
+    rx: Option<tokio::sync::mpsc::UnboundedReceiver<lithe_rs::proxy::automation::AutomationRun>>,
+    list:   Vec<lithe_rs::proxy::automation::Automation>,
+    editor: Option<AutomationDraft>,
+}
+
+/// Agent-event inspector state: the ring buffer, derived caches, display
+/// toggles, and the last run's outcome/history (M19).
+#[derive(Default)]
+struct TimelineState {
+    events:            VecDeque<AgentEvent>,
+    rx:                Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
+    show:              bool,
+    raw:               bool,
+    details:           bool,
+    outcome:           Option<AgentOutcome>,
+    history:           Option<Vec<serde_json::Value>>,
+    /// Snapshot of the working set, recomputed only when events are appended
+    /// (M12).
+    working_set_cache: Option<Arc<Vec<WorkingFile>>>,
+    /// Pre-rendered timeline rows (badge label/color + detail), recomputed
+    /// only when events are appended (M12).
+    event_rows_cache:  Option<Arc<Vec<TimelineRow>>>,
+}
+
+/// One pre-rendered timeline row: badge label, badge color, detail text.
+type TimelineRow = (&'static str, egui::Color32, String);
+
+/// Workspace git-scan state: the last scan's status/diffs and the interval
+/// bookkeeping (M19).
+struct WorkspaceState {
+    /// Immutable workspace root (agents set it once at startup); cached here so
+    /// the panel borrows it instead of cloning per frame (M11).
+    root:         PathBuf,
+    git_status:   lithe_rs::proxy::agent::git_status::GitStatus,
+    /// Shared snapshot of the last git-status entries map; cloned per frame by
+    /// Arc bump instead of a deep clone (M11).
+    git_entries:  Arc<HashMap<PathBuf, FileStatus>>,
+    diffs:        Vec<lithe_rs::proxy::agent::git_status::FileDiff>,
+    last_refresh: std::time::Instant,
+    rx:           Option<tokio::sync::mpsc::UnboundedReceiver<(GitStatus, Vec<FileDiff>)>>,
+}
+
+impl Default for PendingState {
+    fn default() -> Self {
+        Self {
+            due:                 VecDeque::new(),
+            rx:                  None,
+            send_later_delay:    1,
+            send_later_unit:     lithe_rs::proxy::delay::DelayUnit::Minutes,
+            send_later_datetime: String::new(),
+            show_schedule_form:  false,
+            list:                Vec::new(),
+            last_refresh:        std::time::Instant::now(),
+        }
+    }
+}
+
+impl Default for WorkspaceState {
+    fn default() -> Self {
+        Self {
+            root:         PathBuf::new(),
+            git_status:   lithe_rs::proxy::agent::git_status::GitStatus::default(),
+            git_entries:  Arc::new(HashMap::new()),
+            diffs:        Vec::new(),
+            last_refresh: std::time::Instant::now(),
+            rx:           None,
+        }
+    }
+}
+
 struct LitheApp {
     state:                         lithe_rs::proxy::SharedState,
     session:                       ChatSession,
@@ -188,120 +327,51 @@ struct LitheApp {
     mode:                          Mode,
     agent_state:                   Arc<Mutex<AgentState>>,
     skills:                        Vec<Arc<dyn Skill>>,
-    expanded_dirs:                 HashSet<String>,
-    open_file:                     Option<String>,
-    /// Workspace-relative path highlighted in the tree (last opened).
-    highlight_path:                Option<String>,
-    edited_content:                String,
-    /// Line to jump to after opening a file via a reference (66.1).
-    open_file_line:                Option<usize>,
-    /// One-shot line jump request for the file editor (consumed on the next
-    /// frame the editor renders; R16).
-    pending_editor_scroll_line:    Option<usize>,
     /// Memoized file-reference scans keyed by a hash of (text, workspace root),
     /// so per-frame rendering does not re-run the regex and `is_file` stat for
     /// unchanged messages (R18). `RefCell` keeps the cache mutable without
     /// forcing `&mut self` on the render path (which runs inside loops that
     /// borrow `self.messages`).
-    reference_cache:               RefCell<HashMap<u64, std::sync::Arc<Vec<FileReference>>>>,
+    reference_cache:               RefCell<HashMap<u64, Arc<Vec<FileReference>>>>,
+    /// Memoized per-message render inputs (markdown blocks, search ranges) so
+    /// unchanged messages are not re-derived every frame (M3).
+    message_render_cache:          RefCell<MessageRenderCache>,
     max_agent_iterations:          usize,
     visible_messages:              usize,
     show_more_increment:           usize,
     /// Session store and current session ID.
     store:                         SessionStore,
     current_session_id:            Option<String>,
-    session_list_page:             usize,
+    /// Number of newest sessions currently listed; "Show more" raises it by
+    /// `session_list_page_size` (M18).
+    session_list_visible_count:    usize,
     session_list_page_size:        usize,
     session_dir:                   String,
     renaming_session:              bool,
     rename_buffer:                 String,
-    /// deployment key that served the most recent completed turn (if any).
+    /// Deployment key that served the most recent completed turn (if any).
     last_served:                   Option<String>,
-    /// Structured agent events from the most recent agent run (inspector).
-    agent_events:                  std::collections::VecDeque<AgentEvent>,
-    agent_events_rx:               Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
-    show_agent_events:             bool,
-    /// Show the raw one-line-per-event dump instead of the timeline/summary.
-    agent_timeline_raw:            bool,
-    /// Expand the timeline detail rows (summary is the default once a run
-    /// ends).
-    agent_timeline_details:        bool,
     config_path:                   PathBuf,
     /// Result of the most recent UI-triggered config reload.
     reload_status:                 String,
-    /// Outcome of the most recent agent run (`cap` | `error`), from the
-    /// `_lithe_agent` meta field. Drives Continue / Try again buttons.
-    last_agent_outcome:            Option<AgentOutcome>,
-    /// Preserved agent message history (assistant + tool results) from the
-    /// most recent run, used to resume after the iteration cap.
-    last_agent_history:            Option<Vec<serde_json::Value>>,
     /// Which left side panels are shown (session-scoped).
     panel_visibility:              lithe_rs::proxy::panels::PanelVisibility,
-    /// Pending sends received from the background scheduler.
-    pending_due:                   VecDeque<lithe_rs::proxy::scheduler::PendingSend>,
-    /// Receiver for due pending sends.
-    pending_rx:
-        Option<tokio::sync::mpsc::UnboundedReceiver<lithe_rs::proxy::scheduler::PendingSend>>,
-    /// Delay amount for "Send later" quick scheduling.
-    send_later_delay:              u64,
-    /// Delay unit for "Send later" quick scheduling.
-    send_later_unit:               lithe_rs::proxy::delay::DelayUnit,
-    /// Optional absolute UTC datetime text for "Send later".
-    send_later_datetime:           String,
-    /// Whether the schedule form is shown.
-    show_schedule_form:            bool,
-    /// Cached pending sends for the Pending list.
-    pending_list:                  Vec<lithe_rs::proxy::scheduler::PendingSend>,
-    /// Last time the pending list was reloaded from disk.
-    last_pending_refresh:          std::time::Instant,
-    /// Automations received from the background scheduler.
-    automation_fire:               VecDeque<lithe_rs::proxy::automation::AutomationRun>,
-    /// Receiver for due automations.
-    automation_rx:
-        Option<tokio::sync::mpsc::UnboundedReceiver<lithe_rs::proxy::automation::AutomationRun>>,
-    /// Cached automations for the Automations list/editor.
-    automations:                   Vec<lithe_rs::proxy::automation::Automation>,
-    /// Editor draft state for a new automation.
-    automation_editor:             Option<AutomationDraft>,
-    /// Search query for in-conversation search.
-    search_query:                  String,
-    /// Whether search query is a regex.
-    search_regex:                  bool,
-    /// Indices of messages matching the search query.
-    search_results:
-        lithe_rs::utils::vec::HybridVec<usize, { lithe_rs::utils::budgets::ui::SEARCH_RESULTS }>,
-    /// Currently selected match index in `search_results`.
-    current_match:                 Option<usize>,
-    /// Message index to scroll to (search navigation).
-    need_scroll_to:                Option<usize>,
-    /// Global (cross-session) search query.
-    global_search_query:           String,
-    /// Whether global search uses regex.
-    global_search_regex:           bool,
-    /// Cached global search results.
-    global_search_hits:            Vec<lithe_rs::proxy::search::GlobalHit>,
+    /// Preview of a manual compaction: (plan, window_size_turns).
+    summarize_preview:             Option<(lithe_rs::proxy::compaction::BufferPreview, usize)>,
+    /// Receiver for the result of an in-flight manual summarize (65.3).
+    summarize_rx:                  Option<tokio::sync::mpsc::UnboundedReceiver<SummarizeOutcome>>,
+    /// Status line from the last summarize attempt (empty when clean).
+    summarize_status:              String,
+    /// Free-form scratchpad notes for the current session (69.3).
+    scratchpad:                    String,
+    /// Scratchpad text edited since the last persist.
+    scratchpad_dirty:              bool,
+    /// Whether the scratchpad is fed to the agent as system context.
+    include_scratchpad_in_context: bool,
     /// Per-skill override editor drafts (keyed by skill name).
     skill_override_drafts:         HashMap<String, SkillOverrideDraft>,
     /// Status message from the last skill-override save.
     skill_override_status:         String,
-    /// Git status markers for the workspace tree.
-    git_status:                    lithe_rs::proxy::agent::git_status::GitStatus,
-    /// Unified diffs for tracked workspace changes (66.2), refreshed with
-    /// `git_status`.
-    git_diffs:                     Vec<lithe_rs::proxy::agent::git_status::FileDiff>,
-    /// Tool-test form: selected tool, its form model, and field input state.
-    tool_test_tool:                Option<String>,
-    tool_test_model:               Option<FormModel>,
-    /// Tool name the current `tool_test_model` was built for.
-    tool_test_model_for:           Option<String>,
-    tool_test_texts:               HashMap<String, String>,
-    tool_test_bools:               HashMap<String, bool>,
-    tool_test_result:              String,
-    /// Last time the workspace tree/git status auto-refreshed.
-    last_workspace_refresh:        std::time::Instant,
-    /// Receiver for an in-flight background workspace git scan (R15); `None`
-    /// when no scan is running.
-    workspace_rx: Option<tokio::sync::mpsc::UnboundedReceiver<(GitStatus, Vec<FileDiff>)>>,
     /// Whether tool calls are rendered inside the conversation (persisted
     /// across restarts; falls back to the config default).
     show_tool_calls:               bool,
@@ -317,7 +387,7 @@ struct LitheApp {
     reasoning_effort:              Option<String>,
     /// Message indices whose Thinking block the user has expanded (completed
     /// messages); streaming messages are always expanded regardless.
-    expanded_thinking:             std::collections::HashSet<usize>,
+    expanded_thinking:             HashSet<usize>,
     /// Tool calls started during an agent run but not yet finished, keyed by
     /// call id -> `PendingToolCall`, so a Finished event can pair with its
     /// Started event to render a complete tool step. Inline up to the budgeted
@@ -327,21 +397,20 @@ struct LitheApp {
         PendingToolCall,
         { lithe_rs::utils::budgets::ui::PENDING_TOOL_CALLS },
     >,
-    /// Preview of a manual compaction: (plan, window_size_turns).
-    summarize_preview:             Option<(lithe_rs::proxy::compaction::BufferPreview, usize)>,
-    /// Receiver for the result of an in-flight manual summarize (65.3).
-    summarize_rx:                  Option<tokio::sync::mpsc::UnboundedReceiver<SummarizeOutcome>>,
-    /// Status line from the last summarize attempt (empty when clean).
-    summarize_status:              String,
-    /// Free-form scratchpad notes for the current session (69.3).
-    scratchpad:                    String,
-    /// Scratchpad text edited since the last persist.
-    scratchpad_dirty:              bool,
-    /// Whether the scratchpad is fed to the agent as system context.
-    include_scratchpad_in_context: bool,
-    /// Current text selection in the open file editor (for the "+ Selection"
-    /// context button), refreshed each frame while a file is open.
-    editor_selection:              Option<String>,
+    /// Open-file editor state (tree expansion, jump, selection).
+    editor:                        EditorState,
+    /// In-conversation + global search state.
+    search:                        SearchState,
+    /// Manual tool-test form state.
+    tool_test:                     ToolTestState,
+    /// Send-later scheduling and pending-send list state.
+    pending:                       PendingState,
+    /// Automation list/editor and due-run state.
+    automation:                    AutomationState,
+    /// Agent-event inspector state (log, caches, outcome).
+    timeline:                      TimelineState,
+    /// Workspace git-scan state.
+    workspace:                     WorkspaceState,
 }
 
 impl eframe::App for LitheApp {

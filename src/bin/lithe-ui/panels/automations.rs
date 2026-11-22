@@ -7,7 +7,7 @@ impl LitheApp {
 
         ui.horizontal_wrapped(|ui| {
             if ui.button("New").clicked() {
-                self.automation_editor = Some(AutomationDraft::new());
+                self.automation.editor = Some(AutomationDraft::new());
             }
             if ui.button("Refresh").clicked() {
                 self.refresh_automations();
@@ -15,7 +15,7 @@ impl LitheApp {
         });
 
         // Editor form for a new automation.
-        if let Some(draft) = &mut self.automation_editor {
+        if let Some(draft) = &mut self.automation.editor {
             ui.separator();
             ui.strong("New automation");
             ui.horizontal_wrapped(|ui| {
@@ -129,25 +129,21 @@ impl LitheApp {
                     ui.label(format!("Error: {e}"));
                 }
                 if ui.button("Cancel").clicked() {
-                    self.automation_editor = None;
+                    self.automation.editor = None;
                 }
             });
             ui.separator();
         }
 
         let mut to_delete: Option<String> = None;
+        let mut to_toggle: Option<(usize, bool)> = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for automation in self.automations.clone() {
+            for (i, automation) in self.automation.list.iter().enumerate() {
                 ui.group(|ui| {
                     ui.horizontal_wrapped(|ui| {
                         let mut enabled = automation.enabled;
                         if ui.checkbox(&mut enabled, "").changed() {
-                            if let Some(a) =
-                                self.automations.iter_mut().find(|a| a.id == automation.id)
-                            {
-                                a.enabled = enabled;
-                            }
-                            self.save_automations_now();
+                            to_toggle = Some((i, enabled));
                         }
                         ui.strong(&automation.name);
                         if ui.small_button("Delete").clicked() {
@@ -187,10 +183,14 @@ impl LitheApp {
                 });
                 ui.add_space(4.0);
             }
-            if self.automations.is_empty() && self.automation_editor.is_none() {
+            if self.automation.list.is_empty() && self.automation.editor.is_none() {
                 ui.weak("No automations yet — create one with New.");
             }
         });
+        if let Some((i, enabled)) = to_toggle {
+            self.automation.list[i].enabled = enabled;
+            self.save_automations_now();
+        }
         if let Some(id) = to_delete {
             self.delete_automation(&id);
         }

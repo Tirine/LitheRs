@@ -78,18 +78,18 @@ fn harness_hides_effort_selector_when_deployment_lacks_reasoning() {
 #[test]
 fn harness_timeline_shows_summary_when_run_finished() {
     let (_dir, mut app) = test_app();
-    app.show_agent_events = true;
-    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+    app.timeline.show = true;
+    app.timeline.events.push_back(AgentEvent::ToolCallStarted {
         call_id:   "1".into(),
         name:      "read_file".into(),
         arguments: json!({ "path": "a.rs" }),
     });
-    app.agent_events.push_back(AgentEvent::ToolCallFinished {
+    app.timeline.events.push_back(AgentEvent::ToolCallFinished {
         call_id: "1".into(),
         name:    "read_file".into(),
         result:  "ok".into(),
     });
-    app.agent_events.push_back(AgentEvent::AgentFinished {
+    app.timeline.events.push_back(AgentEvent::AgentFinished {
         content: "done".into(),
     });
     let mut harness = create_harness(app);
@@ -120,13 +120,13 @@ fn harness_timeline_shows_summary_when_run_finished() {
 #[test]
 fn harness_timeline_summary_expands_to_full_detail() {
     let (_dir, mut app) = test_app();
-    app.show_agent_events = true;
-    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+    app.timeline.show = true;
+    app.timeline.events.push_back(AgentEvent::ToolCallStarted {
         call_id:   "2".into(),
         name:      "run_command".into(),
         arguments: json!({ "cmd": "ls" }),
     });
-    app.agent_events.push_back(AgentEvent::AgentError {
+    app.timeline.events.push_back(AgentEvent::AgentError {
         message: "boom".into(),
     });
     let mut harness = create_harness(app);
@@ -162,8 +162,8 @@ fn harness_timeline_summary_expands_to_full_detail() {
 #[test]
 fn harness_timeline_rows_show_kind_badges() {
     let (_dir, mut app) = test_app();
-    app.show_agent_events = true;
-    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+    app.timeline.show = true;
+    app.timeline.events.push_back(AgentEvent::ToolCallStarted {
         call_id:   "3".into(),
         name:      "read_file".into(),
         arguments: json!({ "path": "a.rs" }),
@@ -186,9 +186,9 @@ fn harness_timeline_rows_show_kind_badges() {
 #[test]
 fn harness_timeline_raw_log_shows_raw_lines() {
     let (_dir, mut app) = test_app();
-    app.show_agent_events = true;
-    app.agent_timeline_raw = true;
-    app.agent_events.push_back(AgentEvent::AgentError {
+    app.timeline.show = true;
+    app.timeline.raw = true;
+    app.timeline.events.push_back(AgentEvent::AgentError {
         message: "boom".into(),
     });
     let mut harness = create_harness(app);
@@ -205,12 +205,12 @@ fn harness_timeline_raw_log_shows_raw_lines() {
 #[test]
 fn harness_workspace_shows_working_set_rows() {
     let (_dir, mut app) = test_app();
-    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+    app.timeline.events.push_back(AgentEvent::ToolCallStarted {
         call_id:   "1".into(),
         name:      "read_file".into(),
         arguments: json!({ "path": "a.rs" }),
     });
-    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+    app.timeline.events.push_back(AgentEvent::ToolCallStarted {
         call_id:   "2".into(),
         name:      "write_file".into(),
         arguments: json!({ "path": "src/b.rs", "content": "x" }),
@@ -240,7 +240,7 @@ fn harness_workspace_shows_working_set_rows() {
 #[test]
 fn harness_workspace_working_set_row_opens_editor_and_expands_tree() {
     let (_dir, mut app) = test_app();
-    app.agent_events.push_back(AgentEvent::ToolCallStarted {
+    app.timeline.events.push_back(AgentEvent::ToolCallStarted {
         call_id:   "1".into(),
         name:      "read_file".into(),
         arguments: json!({ "path": "src/sub/touched.txt" }),
@@ -253,11 +253,20 @@ fn harness_workspace_working_set_row_opens_editor_and_expands_tree() {
         .click_accesskit();
     harness.run();
     let state = harness.state();
-    assert_eq!(state.open_file.as_deref(), Some("src/sub/touched.txt"));
-    assert_eq!(state.highlight_path.as_deref(), Some("src/sub/touched.txt"));
-    assert!(state.expanded_dirs.contains("src"), "expected src expanded");
+    assert_eq!(
+        state.editor.open_file.as_deref(),
+        Some("src/sub/touched.txt")
+    );
+    assert_eq!(
+        state.editor.highlight_path.as_deref(),
+        Some("src/sub/touched.txt")
+    );
     assert!(
-        state.expanded_dirs.contains("src/sub"),
+        state.editor.expanded_dirs.contains("src"),
+        "expected src expanded"
+    );
+    assert!(
+        state.editor.expanded_dirs.contains("src/sub"),
         "expected src/sub expanded"
     );
 }

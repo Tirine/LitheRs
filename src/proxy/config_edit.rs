@@ -4,7 +4,10 @@
 //! The UI uses this to upsert just the top-level `skill_overrides` key,
 //! leaving every other line byte-for-byte untouched.
 
-use {crate::config::SkillOverride, std::collections::HashMap};
+use {
+    crate::config::SkillOverride,
+    std::collections::{BTreeMap, HashMap},
+};
 
 /// Result of locating the top-level `skill_overrides` value.
 enum Locate {
@@ -24,7 +27,10 @@ pub fn upsert_skill_overrides(
 ) -> Result<String, String> {
     let locate = locate_skill_overrides(text)?;
     let key = "\"skill_overrides\"";
-    let value = serde_json::to_string_pretty(overrides)
+    // Serialize through a BTreeMap so override blocks are written in a
+    // deterministic (name-sorted) order regardless of HashMap iteration (M6).
+    let sorted: BTreeMap<&String, &SkillOverride> = overrides.iter().collect();
+    let value = serde_json::to_string_pretty(&sorted)
         .map_err(|e| format!("serialize skill_overrides: {e}"))?;
 
     match locate {

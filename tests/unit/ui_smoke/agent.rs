@@ -92,23 +92,23 @@ fn smoke_agent_run_roundtrip_produces_tool_step() {
 
     // The timeline recorded the tool call lifecycle and a successful finish.
     assert!(
-        app.agent_events
+        app.timeline.events
             .iter()
             .any(|e| matches!(e, AgentEvent::ToolCallStarted { .. }))
     );
     assert!(
-        app.agent_events
+        app.timeline.events
             .iter()
             .any(|e| matches!(e, AgentEvent::ToolCallFinished { .. }))
     );
     assert!(
-        app.agent_events
+        app.timeline.events
             .iter()
             .any(|e| matches!(e, AgentEvent::AgentFinished { .. }))
     );
     // The preserved history for resume/retry is populated.
     assert!(
-        app.last_agent_history.is_some(),
+        app.timeline.history.is_some(),
         "expected preserved agent history"
     );
 }

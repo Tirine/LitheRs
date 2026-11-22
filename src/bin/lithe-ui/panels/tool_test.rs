@@ -6,33 +6,26 @@ impl LitheApp {
     pub(crate) fn tool_test_section(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.strong("Tool test");
-        let tool_names: Vec<String> = {
-            let agent_state = self.agent_state.lock().unwrap();
-            agent_state
-                .registry
-                .iter()
-                .map(|t| t.name().to_string())
-                .collect()
-        };
-        let current = self.tool_test_tool.clone();
+        let tool_names = self.agent_state.lock().unwrap().tool_names();
+        let current = self.tool_test.tool.clone();
         egui::ComboBox::from_id_salt("tool_test_select")
             .selected_text(current.as_deref().unwrap_or("select a tool"))
             .show_ui(ui, |ui| {
                 for name in &tool_names {
-                    ui.selectable_value(&mut self.tool_test_tool, Some(name.clone()), name);
+                    ui.selectable_value(&mut self.tool_test.tool, Some(name.clone()), name);
                 }
-                ui.selectable_value(&mut self.tool_test_tool, None, "none");
+                ui.selectable_value(&mut self.tool_test.tool, None, "none");
             });
-        if self.tool_test_tool != self.tool_test_model_for {
-            match self.tool_test_tool.clone() {
+        if self.tool_test.tool != self.tool_test.model_for {
+            match self.tool_test.tool.clone() {
                 Some(name) => self.load_tool_test(&name),
                 None => {
-                    self.tool_test_model = None;
-                    self.tool_test_model_for = None;
+                    self.tool_test.model = None;
+                    self.tool_test.model_for = None;
                 },
             }
         }
-        if let Some(model) = &self.tool_test_model {
+        if let Some(model) = &self.tool_test.model {
             let model = model.clone();
             for field in &model.fields {
                 ui.horizontal_wrapped(|ui| {
@@ -44,11 +37,11 @@ impl LitheApp {
                     ui.label(label);
                     match field.kind {
                         FieldKind::Text => {
-                            let buf = self.tool_test_texts.entry(field.name.clone()).or_default();
+                            let buf = self.tool_test.texts.entry(field.name.clone()).or_default();
                             ui.add(egui::TextEdit::singleline(buf).desired_width(180.0));
                         },
                         FieldKind::Number => {
-                            let buf = self.tool_test_texts.entry(field.name.clone()).or_default();
+                            let buf = self.tool_test.texts.entry(field.name.clone()).or_default();
                             ui.add(
                                 egui::TextEdit::singleline(buf)
                                     .hint_text("number")
@@ -57,13 +50,14 @@ impl LitheApp {
                         },
                         FieldKind::Boolean => {
                             let val = self
-                                .tool_test_bools
+                                .tool_test
+                                .bools
                                 .entry(field.name.clone())
                                 .or_insert(false);
                             ui.checkbox(val, "");
                         },
                         FieldKind::Enum(ref opts) => {
-                            let sel = self.tool_test_texts.entry(field.name.clone()).or_default();
+                            let sel = self.tool_test.texts.entry(field.name.clone()).or_default();
                             egui::ComboBox::from_id_salt(&field.name)
                                 .selected_text(sel.clone())
                                 .show_ui(ui, |ui| {
@@ -85,9 +79,9 @@ impl LitheApp {
                 self.run_tool_test();
             }
         }
-        if !self.tool_test_result.is_empty() {
+        if !self.tool_test.result.is_empty() {
             ui.separator();
-            ui.monospace(&self.tool_test_result);
+            ui.monospace(&self.tool_test.result);
         }
     }
 
@@ -101,8 +95,8 @@ impl LitheApp {
                 .map(|t| t.parameters_schema())
         };
         let Some(schema) = schema else {
-            self.tool_test_result = format!("unknown tool: {name}");
-            self.tool_test_model_for = self.tool_test_tool.clone();
+            self.tool_test.result = format!("unknown tool: {name}");
+            self.tool_test.model_for = self.tool_test.tool.clone();
             return;
         };
         match FormModel::from_schema(&schema) {
@@ -110,99 +104,49 @@ impl LitheApp {
                 let mut texts = HashMap::new();
                 let mut bools = HashMap::new();
                 for field in &model.fields {
-                    match field.kind {
-                        FieldKind::Text | FieldKind::Enum(_) => {
-                            let v = field
-                                .default
-                                .as_ref()
-                                .and_then(|d| d.as_str())
-                                .unwrap_or("")
-                                .to_string();
-                            texts.insert(field.name.clone(), v);
+                    match field_default(field) {
+                        (Some(text), _) => {
+                            texts.insert(field.name.clone(), text);
                         },
-                        FieldKind::Number => {
-                            let v = field
-                                .default
-                                .as_ref()
-                                .map(|d| d.to_string())
-                                .unwrap_or_default();
-                            texts.insert(field.name.clone(), v);
+                        (None, Some(b)) => {
+                            bools.insert(field.name.clone(), b);
                         },
-                        FieldKind::Boolean => {
-                            let v = field
-                                .default
-                                .as_ref()
-                                .and_then(|d| d.as_bool())
-                                .unwrap_or(false);
-                            bools.insert(field.name.clone(), v);
-                        },
-                        FieldKind::Object | FieldKind::Array => {},
+                        (None, None) => {},
                     }
                 }
-                self.tool_test_model = Some(model);
-                self.tool_test_texts = texts;
-                self.tool_test_bools = bools;
-                self.tool_test_result.clear();
+                self.tool_test.model = Some(model);
+                self.tool_test.texts = texts;
+                self.tool_test.bools = bools;
+                self.tool_test.result.clear();
             },
-            Err(e) => self.tool_test_result = format!("form error: {e}"),
+            Err(e) => self.tool_test.result = format!("form error: {e}"),
         }
-        self.tool_test_model_for = self.tool_test_tool.clone();
+        self.tool_test.model_for = self.tool_test.tool.clone();
     }
 
     /// Collect the form values and run the selected tool.
     pub(crate) fn run_tool_test(&mut self) {
-        let Some(tool_name) = self.tool_test_tool.clone() else {
+        let Some(tool_name) = self.tool_test.tool.clone() else {
             return;
         };
-        let Some(model) = self.tool_test_model.clone() else {
+        let Some(model) = self.tool_test.model.clone() else {
             return;
         };
         let mut values = Vec::new();
         for field in &model.fields {
-            match field.kind {
-                FieldKind::Text | FieldKind::Enum(_) => {
-                    let s = self
-                        .tool_test_texts
-                        .get(&field.name)
-                        .cloned()
-                        .unwrap_or_default();
-                    values.push((field.name.clone(), json!(s)));
+            match collect_field_value(field, &self.tool_test.texts, &self.tool_test.bools) {
+                Ok(Some(pair)) => values.push(pair),
+                Ok(None) => {},
+                Err(e) => {
+                    self.tool_test.result = e;
+                    return;
                 },
-                FieldKind::Number => {
-                    let s = self
-                        .tool_test_texts
-                        .get(&field.name)
-                        .cloned()
-                        .unwrap_or_default();
-                    match s.trim().parse::<f64>() {
-                        Ok(n) => {
-                            // Emit integers for whole-number inputs so tools
-                            // that read `as_u64`/
-                            // `as_i64` (e.g. depth, timeout_secs)
-                            // see a real integer instead of a float.
-                            if n.fract() == 0.0 && n >= 0.0 && n <= u64::MAX as f64 {
-                                values.push((field.name.clone(), json!(n as u64)));
-                            } else {
-                                values.push((field.name.clone(), json!(n)));
-                            }
-                        },
-                        Err(_) => {
-                            self.tool_test_result = format!("invalid number for '{}'", field.name);
-                            return;
-                        },
-                    }
-                },
-                FieldKind::Boolean => {
-                    let b = *self.tool_test_bools.get(&field.name).unwrap_or(&false);
-                    values.push((field.name.clone(), json!(b)));
-                },
-                FieldKind::Object | FieldKind::Array => {},
             }
         }
         let args = match model.to_arguments(&values) {
             Ok(args) => args,
             Err(e) => {
-                self.tool_test_result = format!("arguments error: {e}");
+                self.tool_test.result = format!("arguments error: {e}");
                 return;
             },
         };
@@ -213,10 +157,93 @@ impl LitheApp {
                 .get(&tool_name)
                 .map(|t| t.execute(&args))
         };
-        self.tool_test_result = match result {
+        self.tool_test.result = match result {
             Some(Ok(text)) => text,
             Some(Err(e)) => format!("error: {e}"),
             None => format!("unknown tool: {tool_name}"),
         };
+    }
+}
+
+/// Default editor value for a form field: `(text, bool)`. Object/array fields
+/// set neither and render no editor (M13).
+fn field_default(field: &FormField) -> (Option<String>, Option<bool>) {
+    match field.kind {
+        FieldKind::Text | FieldKind::Enum(_) => {
+            (
+                Some(
+                    field
+                        .default
+                        .as_ref()
+                        .and_then(|d| d.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                ),
+                None,
+            )
+        },
+        FieldKind::Number => {
+            (
+                Some(
+                    field
+                        .default
+                        .as_ref()
+                        .map(|d| d.to_string())
+                        .unwrap_or_default(),
+                ),
+                None,
+            )
+        },
+        FieldKind::Boolean => {
+            (
+                None,
+                Some(
+                    field
+                        .default
+                        .as_ref()
+                        .and_then(|d| d.as_bool())
+                        .unwrap_or(false),
+                ),
+            )
+        },
+        FieldKind::Object | FieldKind::Array => (None, None),
+    }
+}
+
+/// Collect a field's runtime value from the input buffers. Emits integers for
+/// whole-number inputs so tools that read `as_u64`/`as_i64` (e.g. depth,
+/// timeout_secs) see a real integer instead of a float.
+fn collect_field_value(
+    field: &FormField,
+    texts: &HashMap<String, String>,
+    bools: &HashMap<String, bool>,
+) -> Result<Option<(String, Value)>, String> {
+    match field.kind {
+        FieldKind::Text | FieldKind::Enum(_) => {
+            Ok(Some((
+                field.name.clone(),
+                json!(texts.get(&field.name).cloned().unwrap_or_default()),
+            )))
+        },
+        FieldKind::Number => {
+            let s = texts.get(&field.name).cloned().unwrap_or_default();
+            match s.trim().parse::<f64>() {
+                Ok(n) => {
+                    if n.fract() == 0.0 && n >= 0.0 && n <= u64::MAX as f64 {
+                        Ok(Some((field.name.clone(), json!(n as u64))))
+                    } else {
+                        Ok(Some((field.name.clone(), json!(n))))
+                    }
+                },
+                Err(_) => Err(format!("invalid number for '{}'", field.name)),
+            }
+        },
+        FieldKind::Boolean => {
+            Ok(Some((
+                field.name.clone(),
+                json!(*bools.get(&field.name).unwrap_or(&false)),
+            )))
+        },
+        FieldKind::Object | FieldKind::Array => Ok(None),
     }
 }

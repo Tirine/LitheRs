@@ -13,7 +13,7 @@ impl LitheApp {
             return;
         }
         // Prioritize pending sends over user queue.
-        if let Some(send) = self.pending_due.pop_front() {
+        if let Some(send) = self.pending.due.pop_front() {
             self.fire_pending_send(send);
             return;
         }
@@ -29,15 +29,18 @@ impl LitheApp {
         if prompt.trim().is_empty() {
             return "nothing to schedule — input is empty".to_string();
         }
-        let delay_secs =
-            lithe_rs::proxy::delay::delay_secs(self.send_later_delay, self.send_later_unit);
-        let due_at_secs = if !self.send_later_datetime.trim().is_empty() {
-            match lithe_rs::proxy::scheduler::parse_utc_datetime(&self.send_later_datetime) {
+        let delay_secs = lithe_rs::proxy::delay::delay_secs(
+            self.pending.send_later_delay,
+            self.pending.send_later_unit,
+        );
+        let due_at_secs = if !self.pending.send_later_datetime.trim().is_empty() {
+            match lithe_rs::proxy::scheduler::parse_utc_datetime(&self.pending.send_later_datetime)
+            {
                 Some(secs) => secs,
                 None => {
                     return format!(
                         "invalid datetime {:?} — expected YYYY-MM-DDTHH:MM[:SS]Z",
-                        self.send_later_datetime.trim()
+                        self.pending.send_later_datetime.trim()
                     );
                 },
             }
@@ -64,7 +67,7 @@ impl LitheApp {
         match lithe_rs::proxy::scheduler::save_pending(&path, &pending) {
             Ok(()) => {
                 self.input.clear();
-                self.send_later_datetime.clear();
+                self.pending.send_later_datetime.clear();
                 format!(
                     "scheduled for {} UTC",
                     lithe_rs::proxy::scheduler::format_utc(due_at_secs)
@@ -78,7 +81,7 @@ impl LitheApp {
     pub(crate) fn refresh_pending_list(&mut self) {
         let path =
             lithe_rs::proxy::scheduler::pending_path(std::path::Path::new(&self.session_dir));
-        self.pending_list = lithe_rs::proxy::scheduler::load_pending(&path);
+        self.pending.list = lithe_rs::proxy::scheduler::load_pending(&path);
     }
 
     /// Cancel a pending send by id and persist.
@@ -99,9 +102,9 @@ impl LitheApp {
     pub(crate) fn refresh_automations(&mut self) {
         let path =
             lithe_rs::proxy::automation::automations_path(std::path::Path::new(&self.session_dir));
-        self.automations = lithe_rs::proxy::automation::load_automations(&path);
+        self.automation.list = lithe_rs::proxy::automation::load_automations(&path);
         // Keep the editor's target dropdown in sync with live session ids.
-        if let Some(draft) = &mut self.automation_editor {
+        if let Some(draft) = &mut self.automation.editor {
             let ids: Vec<String> = self.store.list().into_iter().map(|m| m.id).collect();
             if let Some(id) = &draft.target_session_id
                 && !ids.iter().any(|i| i == id)
@@ -117,19 +120,19 @@ impl LitheApp {
             lithe_rs::proxy::automation::automations_path(std::path::Path::new(&self.session_dir));
         log_io_error(
             "save_automations",
-            lithe_rs::proxy::automation::save_automations(&path, &self.automations),
+            lithe_rs::proxy::automation::save_automations(&path, &self.automation.list),
         );
     }
 
     /// Delete an automation by id and persist.
     pub(crate) fn delete_automation(&mut self, id: &str) {
-        self.automations.retain(|a| a.id != id);
+        self.automation.list.retain(|a| a.id != id);
         self.save_automations_now();
     }
 
     /// Build an `Automation` from the editor draft and persist it.
     pub(crate) fn save_automation_draft(&mut self) -> Result<(), String> {
-        let Some(draft) = self.automation_editor.clone() else {
+        let Some(draft) = self.automation.editor.clone() else {
             return Ok(());
         };
         if draft.name.trim().is_empty() {
@@ -167,7 +170,8 @@ impl LitheApp {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         );
-        self.automations
+        self.automation
+            .list
             .push(lithe_rs::proxy::automation::Automation {
                 id,
                 name: draft.name.trim().to_string(),
@@ -181,7 +185,7 @@ impl LitheApp {
                 mode: draft.mode,
             });
         self.save_automations_now();
-        self.automation_editor = None;
+        self.automation.editor = None;
         Ok(())
     }
 

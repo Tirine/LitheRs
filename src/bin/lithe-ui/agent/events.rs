@@ -24,10 +24,10 @@ impl LitheApp {
                 // the preserved message history for Continue / Try again.
                 if let Some(meta) = val.get("_lithe_agent") {
                     if let Some(outcome) = meta.get("outcome").and_then(|o| o.as_str()) {
-                        self.last_agent_outcome = AgentOutcome::from_meta(outcome);
+                        self.timeline.outcome = AgentOutcome::from_meta(outcome);
                     }
                     if let Some(msgs) = meta.get("messages").and_then(|m| m.as_array()) {
-                        self.last_agent_history = Some(msgs.clone());
+                        self.timeline.history = Some(msgs.clone());
                     }
                 }
                 // Accumulate content and reasoning into the trailing assistant
@@ -63,12 +63,12 @@ impl LitheApp {
     /// Results are applied from `workspace_rx` in `drain_background`, keeping
     /// subprocess work off the UI thread (R15).
     pub(crate) fn request_workspace_refresh(&mut self) {
-        if self.workspace_rx.is_some() {
+        if self.workspace.rx.is_some() {
             return;
         }
         let workspace_root = self.agent_state.lock().unwrap().workspace_root.clone();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        self.workspace_rx = Some(rx);
+        self.workspace.rx = Some(rx);
         self.runtime.handle().spawn_blocking(move || {
             let status = lithe_rs::proxy::agent::git_status::worktree_status(&workspace_root);
             let diffs = lithe_rs::proxy::agent::git_status::worktree_diffs(&workspace_root);
@@ -93,7 +93,7 @@ impl LitheApp {
     /// conversation. Events are collected first so processing does not hold a
     /// borrow of `self` while mutating it.
     fn drain_agent_events(&mut self) {
-        if let Some(rx) = &mut self.agent_events_rx {
+        if let Some(rx) = &mut self.timeline.rx {
             let mut events = Vec::new();
             while let Ok(ev) = rx.try_recv() {
                 events.push(ev);
@@ -103,9 +103,9 @@ impl LitheApp {
                 self.record_agent_tool_step(ev);
             }
             for ev in events {
-                self.agent_events.push_back(ev);
-                if self.agent_events.len() > MAX_EVENT_LOG_LEN {
-                    self.agent_events.pop_front();
+                self.timeline.events.push_back(ev);
+                if self.timeline.events.len() > MAX_EVENT_LOG_LEN {
+                    self.timeline.events.pop_front();
                 }
             }
         }
@@ -113,24 +113,24 @@ impl LitheApp {
 
     /// Drain due pending sends from the background scheduler.
     fn drain_pending_sends(&mut self) {
-        if let Some(rx) = &mut self.pending_rx {
+        if let Some(rx) = &mut self.pending.rx {
             while let Ok(send) = rx.try_recv() {
-                self.pending_due.push_back(send);
+                self.pending.due.push_back(send);
             }
         }
-        if !self.pending_due.is_empty() && !self.loading {
+        if !self.pending.due.is_empty() && !self.loading {
             self.drain_queue();
         }
     }
 
     /// Drain due automation runs from the background scheduler.
     fn drain_automations(&mut self) {
-        if let Some(rx) = &mut self.automation_rx {
+        if let Some(rx) = &mut self.automation.rx {
             while let Ok(run) = rx.try_recv() {
-                self.automation_fire.push_back(run);
+                self.automation.fire.push_back(run);
             }
         }
-        while let Some(run) = self.automation_fire.pop_front() {
+        while let Some(run) = self.automation.fire.pop_front() {
             self.fire_automation(run);
         }
     }
@@ -167,28 +167,28 @@ impl LitheApp {
 
     /// Refresh the pending-send and automation lists at most once per second.
     fn refresh_scheduler_lists_if_due(&mut self) {
-        if self.last_pending_refresh.elapsed() >= std::time::Duration::from_secs(1) {
+        if self.pending.last_refresh.elapsed() >= std::time::Duration::from_secs(1) {
             self.refresh_pending_list();
             self.refresh_automations();
-            self.last_pending_refresh = std::time::Instant::now();
+            self.pending.last_refresh = std::time::Instant::now();
         }
     }
 
     /// Apply a completed background workspace scan, then allow the next one.
     fn apply_workspace_scan_if_ready(&mut self) {
-        if let Some((status, diffs)) = self.workspace_rx.as_mut().and_then(|rx| rx.try_recv().ok())
+        if let Some((status, diffs)) = self.workspace.rx.as_mut().and_then(|rx| rx.try_recv().ok())
         {
-            self.git_status = status;
-            self.git_diffs = diffs;
-            self.last_workspace_refresh = std::time::Instant::now();
-            self.workspace_rx = None;
+            self.workspace.git_status = status;
+            self.workspace.diffs = diffs;
+            self.workspace.last_refresh = std::time::Instant::now();
+            self.workspace.rx = None;
         }
     }
 
     /// Kick off a background workspace scan when the panel is visible, the
     /// interval elapsed, and no scan is running.
     fn maybe_start_workspace_scan(&mut self) {
-        if self.panel_visibility.is_visible(panels::Panel::Workspace) && self.workspace_rx.is_none()
+        if self.panel_visibility.is_visible(panels::Panel::Workspace) && self.workspace.rx.is_none()
         {
             let interval = self
                 .state
@@ -197,7 +197,7 @@ impl LitheApp {
                 .read()
                 .unwrap()
                 .workspace_refresh_interval_secs;
-            if self.last_workspace_refresh.elapsed() >= std::time::Duration::from_secs(interval) {
+            if self.workspace.last_refresh.elapsed() >= std::time::Duration::from_secs(interval) {
                 self.request_workspace_refresh();
             }
         }

@@ -94,7 +94,7 @@ impl LitheApp {
                 }
             }
             ui.separator();
-            ui.checkbox(&mut self.show_agent_events, "Agent events");
+            ui.checkbox(&mut self.timeline.show, "Agent events");
         });
         ui.separator();
     }

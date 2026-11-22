@@ -58,6 +58,50 @@ pub enum ToolKind {
     Generic,
 }
 
+impl AgentEvent {
+    /// One-line rendering for the inspector's raw debug dump.
+    pub fn raw_line(&self) -> String {
+        match self {
+            AgentEvent::ToolCallStarted {
+                name, arguments, ..
+            } => {
+                format!("tool {name} start: {arguments}")
+            },
+            AgentEvent::ToolCallFinished { name, result, .. } => {
+                format!("tool {name} finish: {result}")
+            },
+            AgentEvent::AgentFinished { content } => format!("agent finished: {content}"),
+            AgentEvent::AgentCapReached { iterations } => {
+                format!("iteration cap reached: {iterations}")
+            },
+            AgentEvent::AgentError { message } => format!("agent error: {message}"),
+        }
+    }
+
+    /// Short detail line for the timeline view, paired with the event's tool
+    /// kind so the UI can pick a deterministic badge color.
+    pub fn timeline_row(&self) -> (ToolKind, String) {
+        match self {
+            AgentEvent::ToolCallStarted {
+                name, arguments, ..
+            } => (ToolKind::of(name), format!("{name} <- {arguments}")),
+            AgentEvent::ToolCallFinished { name, result, .. } => {
+                (ToolKind::of(name), format!("{name} -> {result}"))
+            },
+            AgentEvent::AgentFinished { content } => {
+                (ToolKind::Generic, format!("finished: {content}"))
+            },
+            AgentEvent::AgentCapReached { iterations } => {
+                (
+                    ToolKind::Generic,
+                    format!("iteration cap reached after {iterations} turns"),
+                )
+            },
+            AgentEvent::AgentError { message } => (ToolKind::Generic, format!("error: {message}")),
+        }
+    }
+}
+
 impl ToolKind {
     /// Classify a tool name by its known prefix; unknown names fall back to
     /// [`ToolKind::Generic`].

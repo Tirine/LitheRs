@@ -64,6 +64,11 @@ impl AgentState {
         }
     }
 
+    /// Names of every registered tool, in registry order.
+    pub fn tool_names(&self) -> Vec<String> {
+        self.registry.iter().map(|t| t.name().to_string()).collect()
+    }
+
     /// Return the names of currently active skills.
     pub fn active_skills(&self) -> &[String] { &self.active_skills }
 

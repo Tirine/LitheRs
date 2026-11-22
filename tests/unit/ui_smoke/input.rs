@@ -98,7 +98,7 @@ fn smoke_selection_button_appends_selected_text_to_input() {
     let (_dir, mut app) = test_app();
     app.mode = Mode::Agent;
     app.open_file_by_path("Cargo.toml");
-    app.editor_selection = Some("fn main() {}".to_string());
+    app.editor.selection = Some("fn main() {}".to_string());
 
     let mut harness = create_harness(app);
     harness.run();
@@ -142,7 +142,7 @@ fn smoke_selection_button_appends_real_editor_selection() {
     harness.run();
 
     // The live selection must have been captured by `file_editor`.
-    let captured = harness.state().editor_selection.clone();
+    let captured = harness.state().editor.selection.clone();
     assert!(
         captured.as_ref().is_some_and(|s| !s.trim().is_empty()),
         "expected the editor selection to be captured, got {captured:?}"

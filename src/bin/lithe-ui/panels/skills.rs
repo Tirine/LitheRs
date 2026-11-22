@@ -64,11 +64,7 @@ impl LitheApp {
             {
                 let agent_state = self.agent_state.lock().unwrap();
                 ui.label(format!("Workspace: {:?}", agent_state.workspace_root));
-                let tool_names: Vec<String> = agent_state
-                    .registry
-                    .iter()
-                    .map(|t| t.name().to_string())
-                    .collect();
+                let tool_names = agent_state.tool_names();
                 ui.label(format!(
                     "Tools ({}): {}",
                     tool_names.len(),

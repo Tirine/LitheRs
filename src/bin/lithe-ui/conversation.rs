@@ -133,36 +133,37 @@ impl LitheApp {
 
     /// Recompute which messages match the search query.
     pub(crate) fn recompute_search(&mut self) {
-        if self.search_query.trim().is_empty() {
-            self.search_results.clear();
-            self.current_match = None;
+        if self.search.query.trim().is_empty() {
+            self.search.results.clear();
+            self.search.current_match = None;
             return;
         }
         let contents: Vec<String> = self.messages.iter().map(|m| m.content.clone()).collect();
-        self.search_results = lithe_rs::proxy::search::find_matching_indices(
+        self.search.results = lithe_rs::proxy::search::find_matching_indices(
             &contents,
-            &self.search_query,
-            self.search_regex,
+            &self.search.query,
+            self.search.regex,
         )
         .into_iter()
         .collect();
-        if self.search_results.is_empty() {
-            self.current_match = None;
+        if self.search.results.is_empty() {
+            self.search.current_match = None;
         } else {
             let idx = self
+                .search
                 .current_match
                 .unwrap_or(0)
-                .min(self.search_results.len() - 1);
-            self.current_match = Some(idx);
-            self.reveal_message(self.search_results[idx]);
+                .min(self.search.results.len() - 1);
+            self.search.current_match = Some(idx);
+            self.reveal_message(self.search.results[idx]);
         }
     }
 
     /// Clear all search state.
     pub(crate) fn clear_search(&mut self) {
-        self.search_results.clear();
-        self.current_match = None;
-        self.need_scroll_to = None;
+        self.search.results.clear();
+        self.search.current_match = None;
+        self.search.need_scroll_to = None;
     }
 
     /// Ensure `index` is inside the visible message window, then scroll to it.
@@ -171,25 +172,25 @@ impl LitheApp {
         if index >= needed {
             self.visible = index + 1;
         }
-        self.need_scroll_to = Some(index);
+        self.search.need_scroll_to = Some(index);
     }
 
     /// Move the current match by `delta` (+1/-1), wrapping around.
     pub(crate) fn step_search(&mut self, delta: isize) {
-        if self.search_results.is_empty() {
+        if self.search.results.is_empty() {
             return;
         }
-        let len = self.search_results.len() as isize;
-        let cur = self.current_match.unwrap_or(0) as isize;
+        let len = self.search.results.len() as isize;
+        let cur = self.search.current_match.unwrap_or(0) as isize;
         let next = (cur + delta).rem_euclid(len) as usize;
-        self.current_match = Some(next);
-        self.reveal_message(self.search_results[next]);
+        self.search.current_match = Some(next);
+        self.reveal_message(self.search.results[next]);
     }
 
     /// Recompute global (cross-session) search results on demand.
     pub(crate) fn recompute_global_search(&mut self) {
-        if self.global_search_query.trim().is_empty() {
-            self.global_search_hits.clear();
+        if self.search.global_query.trim().is_empty() {
+            self.search.global_hits.clear();
             return;
         }
         let metas = self.store.list();
@@ -203,10 +204,10 @@ impl LitheApp {
                 .collect();
             sessions.push((meta.id, meta.title, messages));
         }
-        self.global_search_hits = lithe_rs::proxy::search::find_global_hits(
+        self.search.global_hits = lithe_rs::proxy::search::find_global_hits(
             &sessions,
-            &self.global_search_query,
-            self.global_search_regex,
+            &self.search.global_query,
+            self.search.global_regex,
             MAX_GLOBAL_SEARCH_HITS,
         );
     }
@@ -224,30 +225,30 @@ impl LitheApp {
         ui.horizontal(|ui| {
             ui.label("Search:");
             let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.search_query)
+                egui::TextEdit::singleline(&mut self.search.query)
                     .hint_text("find in this conversation")
                     .desired_width(180.0),
             );
             if resp.changed() {
                 self.recompute_search();
             }
-            if ui.checkbox(&mut self.search_regex, "Regex").changed() {
+            if ui.checkbox(&mut self.search.regex, "Regex").changed() {
                 self.recompute_search();
             }
-            if !self.search_results.is_empty() {
-                let cur = self.current_match.unwrap_or(0);
-                ui.label(format!("{}/{}", cur + 1, self.search_results.len()));
+            if !self.search.results.is_empty() {
+                let cur = self.search.current_match.unwrap_or(0);
+                ui.label(format!("{}/{}", cur + 1, self.search.results.len()));
                 if ui.small_button("↑").clicked() {
                     self.step_search(-1);
                 }
                 if ui.small_button("↓").clicked() {
                     self.step_search(1);
                 }
-            } else if !self.search_query.trim().is_empty() {
+            } else if !self.search.query.trim().is_empty() {
                 ui.weak("no matches");
             }
-            if !self.search_query.trim().is_empty() && ui.small_button("✕").clicked() {
-                self.search_query.clear();
+            if !self.search.query.trim().is_empty() && ui.small_button("✕").clicked() {
+                self.search.query.clear();
                 self.clear_search();
             }
         });
@@ -258,8 +259,8 @@ impl LitheApp {
         // `render_message_card` (H1). Deferred actions are collected while
         // rendering (the loop borrows `self.messages`) and applied here.
         let mut actions = MessageActions::default();
-        let scroll_target = self.need_scroll_to.take();
-        let search_active = !self.search_query.trim().is_empty() && !self.search_results.is_empty();
+        let scroll_target = self.search.need_scroll_to.take();
+        let search_active = !self.search.query.trim().is_empty() && !self.search.results.is_empty();
         let scroll_out = egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .max_height(ui.available_height() - MESSAGE_LIST_BOTTOM_RESERVE)
@@ -295,10 +296,11 @@ impl LitheApp {
                     lithe_rs::proxy::paging::visible_start(self.visible, self.messages.len());
                 for (i, msg) in self.messages[start..].iter().enumerate() {
                     let index = start + i;
-                    let is_match = search_active && self.search_results.contains(&index);
+                    let is_match = search_active && self.search.results.contains(&index);
                     let is_current = self
+                        .search
                         .current_match
-                        .map(|c| self.search_results.get(c) == Some(&index))
+                        .map(|c| self.search.results.get(c) == Some(&index))
                         .unwrap_or(false);
                     let group_resp = ui.push_id(index, |ui| {
                         self.render_message_card(ui, index, msg, is_match, is_current, &mut actions)
@@ -442,15 +444,20 @@ impl LitheApp {
                 self.render_tool_calls(ui, msg, actions);
             }
             if is_match {
-                let ranges = lithe_rs::proxy::search::match_ranges(
+                let ranges = self.message_render_cache.borrow_mut().search_ranges(
                     &msg.content,
-                    &self.search_query,
-                    self.search_regex,
+                    &self.search.query,
+                    self.search.regex,
                 );
                 render_search_highlighted(ui, &msg.content, &ranges, is_current);
             } else {
-                // Render content as markdown.
-                for block in markdown::parse(&msg.content) {
+                // Render content as markdown (parsed blocks memoized per
+                // content, M3).
+                let blocks = self
+                    .message_render_cache
+                    .borrow_mut()
+                    .markdown_blocks(&msg.content);
+                for block in blocks.iter() {
                     match block {
                         markdown::Block::Paragraph(spans) => {
                             // Wrap at the full available width so the
@@ -467,7 +474,7 @@ impl LitheApp {
                                             markdown::Span::Text(t) => {
                                                 self.render_text_with_references(
                                                     ui,
-                                                    &t,
+                                                    t,
                                                     &mut actions.open_requested,
                                                 );
                                             },
@@ -486,7 +493,7 @@ impl LitheApp {
                             ui.add_space(4.0);
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
-                                    let label = if lang.is_empty() { "text" } else { &lang };
+                                    let label = if lang.is_empty() { "text" } else { lang };
                                     ui.weak(format!("lang: {label}"));
                                     if ui.button("Copy").clicked() {
                                         ui.ctx().copy_text(code.clone());
@@ -510,7 +517,7 @@ impl LitheApp {
                                     ui.label("•");
                                     self.render_text_with_references(
                                         ui,
-                                        &item,
+                                        item,
                                         &mut actions.open_requested,
                                     );
                                 },
@@ -573,7 +580,7 @@ impl LitheApp {
                 });
             }
         } else {
-            match self.last_agent_outcome {
+            match self.timeline.outcome {
                 Some(AgentOutcome::Cap) => {
                     ui.horizontal(|ui| {
                         ui.label("Agent hit its iteration cap.");
@@ -592,7 +599,7 @@ impl LitheApp {
                         {
                             self.retry();
                         }
-                        if self.last_agent_history.is_some()
+                        if self.timeline.history.is_some()
                             && ui
                                 .button("Resume")
                                 .on_hover_text("Continue from the last completed step")
@@ -622,7 +629,11 @@ impl LitheApp {
                 ("Running tools", egui::Color32::LIGHT_BLUE)
             };
             ui.colored_label(title_color, title);
-            for (_call_id, call) in self.pending_tool_calls.iter() {
+            // Iterate in call-id order so rows do not reorder across frames
+            // (HybridMap order is unspecified, M5).
+            let mut calls: Vec<_> = self.pending_tool_calls.iter().collect();
+            calls.sort_by(|a, b| a.0.cmp(b.0));
+            for (_call_id, call) in calls {
                 let (badge, badge_color) = tool_badge(&call.name);
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(badge_color, badge);
@@ -637,14 +648,14 @@ impl LitheApp {
 
     pub(crate) fn pending_sends_view(&mut self, ui: &mut egui::Ui) {
         // Pending sends (send-later) and user queue overview.
-        if !self.pending_list.is_empty() || !self.queue.is_empty() {
+        if !self.pending.list.is_empty() || !self.queue.is_empty() {
             ui.collapsing(
-                format!("Pending ({})", self.pending_list.len() + self.queue.len()),
+                format!("Pending ({})", self.pending.list.len() + self.queue.len()),
                 |ui| {
                     let due = lithe_rs::proxy::scheduler::now_secs();
                     let mut to_cancel: Option<String> = None;
 
-                    for send in self.pending_list.clone() {
+                    for send in &self.pending.list {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(lithe_rs::proxy::scheduler::format_utc(send.due_at_secs));
                             let overdue = send.due_at_secs <= due;

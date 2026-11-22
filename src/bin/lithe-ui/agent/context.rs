@@ -3,7 +3,7 @@ use crate::*;
 impl LitheApp {
     pub(crate) fn run_turn(&mut self, prompt: String) {
         // A fresh turn invalidates the previous agent run's outcome.
-        self.last_agent_outcome = None;
+        self.timeline.outcome = None;
         self.messages.push(Message {
             role:       "user".to_string(),
             content:    prompt.clone(),
@@ -20,39 +20,18 @@ impl LitheApp {
         self.loading = true;
         self.run_stopped = false;
 
-        let abort = match self.mode {
+        match self.mode {
             Mode::Chat => {
                 let body = self.build_chat_body(&prompt);
-                self.session.send_on(&self.runtime.handle().clone(), body)
+                let abort = self.session.send_on(&self.runtime.handle().clone(), body);
+                self.active_abort = Some(abort);
             },
             Mode::Agent => {
                 let messages = self.agent_request_messages(&prompt);
-                let model = if self.model == DEFAULT_MODEL {
-                    "any".to_string()
-                } else {
-                    self.model.clone()
-                };
-                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-                self.agent_events.clear();
                 self.pending_tool_calls.clear();
-                let cancel = tokio_util::sync::CancellationToken::new();
-                self.active_cancel = Some(cancel.clone());
-                self.agent_events_rx = Some(rx);
-                self.session.run_agent_on_with_events(
-                    &self.runtime.handle().clone(),
-                    Arc::new(self.agent_state.lock().unwrap().clone()),
-                    messages,
-                    model,
-                    self.max_agent_iterations,
-                    AgentRunOptions {
-                        events:           Some(tx),
-                        reasoning_effort: self.reasoning_effort.clone(),
-                        cancel:           Some(cancel),
-                    },
-                )
+                self.spawn_agent_run(messages);
             },
-        };
-        self.active_abort = Some(abort);
+        }
     }
 
     /// System-context message carrying the scratchpad notes, when enabled and
@@ -86,13 +65,16 @@ impl LitheApp {
 
     /// Snippet for the "+ File" context button: the open file's path.
     pub(crate) fn file_context_snippet(&self) -> Option<String> {
-        self.open_file.as_ref().map(|p| format!("[file: {p}]"))
+        self.editor
+            .open_file
+            .as_ref()
+            .map(|p| format!("[file: {p}]"))
     }
 
     /// Snippet for the "+ Directory" context button: the open file's parent
     /// directory, falling back to the workspace root when no file is open.
     pub(crate) fn directory_context_snippet(&self) -> String {
-        if let Some(path) = &self.open_file
+        if let Some(path) = &self.editor.open_file
             && let Some(parent) = std::path::Path::new(path).parent()
             && !parent.as_os_str().is_empty()
         {
@@ -105,7 +87,7 @@ impl LitheApp {
     /// Snippet for the "+ Selection" context button: the live editor
     /// selection, wrapped in a code block and truncated to a bound.
     pub(crate) fn selection_context_snippet(&self) -> Option<String> {
-        let sel = self.editor_selection.as_ref()?.trim();
+        let sel = self.editor.selection.as_ref()?.trim();
         if sel.is_empty() {
             return None;
         }

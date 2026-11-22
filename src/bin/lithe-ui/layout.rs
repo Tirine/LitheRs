@@ -1,5 +1,14 @@
 use {crate::*, lithe_rs::proxy::panels};
 
+/// Left side panels in fixed display order, with their egui panel ids (M17).
+const LEFT_PANELS: [(panels::Panel, &str); 5] = [
+    (panels::Panel::Sessions, "sessions_panel"),
+    (panels::Panel::Workspace, "workspace_panel"),
+    (panels::Panel::Skills, "skills_panel"),
+    (panels::Panel::Automations, "automations_panel"),
+    (panels::Panel::Scratchpad, "scratchpad_panel"),
+];
+
 impl LitheApp {
     /// Render the full application UI. Extracted from `eframe::App::ui`
     /// so an `egui_kittest` harness drives the exact real code path.
@@ -34,7 +43,7 @@ impl LitheApp {
         .iter()
         .filter(|p| self.panel_visibility.is_visible(**p))
         .count();
-        let reserved_right = if self.show_agent_events {
+        let reserved_right = if self.timeline.show {
             AGENT_TIMELINE_DEFAULT_WIDTH
         } else {
             0.0
@@ -46,52 +55,25 @@ impl LitheApp {
             SIDE_PANEL_MAX_WIDTH
         };
 
-        if self.panel_visibility.is_visible(panels::Panel::Sessions) {
-            egui::Panel::left("sessions_panel")
+        for (panel, id) in LEFT_PANELS {
+            if !self.panel_visibility.is_visible(panel) {
+                continue;
+            }
+            egui::Panel::left(id)
                 .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
                 .max_size(per_panel_max)
                 .show(ui, |ui| {
-                    self.sessions_panel(ui);
+                    match panel {
+                        panels::Panel::Sessions => self.sessions_panel(ui),
+                        panels::Panel::Workspace => self.workspace_panel(ui),
+                        panels::Panel::Skills => self.skills_panel(ui),
+                        panels::Panel::Automations => self.automations_panel(ui),
+                        panels::Panel::Scratchpad => self.scratchpad_panel(ui),
+                    }
                 });
         }
 
-        if self.panel_visibility.is_visible(panels::Panel::Workspace) {
-            egui::Panel::left("workspace_panel")
-                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
-                .max_size(per_panel_max)
-                .show(ui, |ui| {
-                    self.workspace_panel(ui);
-                });
-        }
-
-        if self.panel_visibility.is_visible(panels::Panel::Skills) {
-            egui::Panel::left("skills_panel")
-                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
-                .max_size(per_panel_max)
-                .show(ui, |ui| {
-                    self.skills_panel(ui);
-                });
-        }
-
-        if self.panel_visibility.is_visible(panels::Panel::Automations) {
-            egui::Panel::left("automations_panel")
-                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
-                .max_size(per_panel_max)
-                .show(ui, |ui| {
-                    self.automations_panel(ui);
-                });
-        }
-
-        if self.panel_visibility.is_visible(panels::Panel::Scratchpad) {
-            egui::Panel::left("scratchpad_panel")
-                .default_size(per_panel_max.min(DEFAULT_SIDE_PANEL_WIDTH))
-                .max_size(per_panel_max)
-                .show(ui, |ui| {
-                    self.scratchpad_panel(ui);
-                });
-        }
-
-        if self.show_agent_events {
+        if self.timeline.show {
             egui::Panel::right("agent_timeline_panel")
                 .default_size(AGENT_TIMELINE_DEFAULT_WIDTH)
                 .show(ui, |ui| {
@@ -103,7 +85,7 @@ impl LitheApp {
             // A file open in the editor replaces the conversation pane so it
             // gets the full central height above the input; the message list
             // and run controls come back when it is closed.
-            if self.open_file.is_none() {
+            if self.editor.open_file.is_none() {
                 self.conversation_search_bar(ui);
                 self.message_list(ui);
                 self.agent_run_control(ui);

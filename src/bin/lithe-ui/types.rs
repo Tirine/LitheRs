@@ -1,5 +1,67 @@
 use crate::*;
 
+/// Upper bound on cached message-render entries (markdown blocks, search
+/// ranges). Overflow clears the whole cache; entries are cheap to recompute.
+pub(crate) const MESSAGE_RENDER_CACHE_MAX: usize = 512;
+
+/// Per-message render memoization (M3): parsed markdown blocks and search
+/// highlight ranges, keyed by a hash of the content (plus query/regex for
+/// ranges) so unchanged messages are not re-derived every frame.
+#[derive(Default)]
+pub(crate) struct MessageRenderCache {
+    markdown: HashMap<u64, Arc<Vec<markdown::Block>>>,
+    search:   HashMap<u64, Arc<Vec<(usize, usize)>>>,
+}
+
+impl MessageRenderCache {
+    /// Parsed markdown blocks for `content`, computing them on miss.
+    pub(crate) fn markdown_blocks(&mut self, content: &str) -> Arc<Vec<markdown::Block>> {
+        let key = render_cache_key(content, "", false);
+        if let Some(blocks) = self.markdown.get(&key) {
+            return blocks.clone();
+        }
+        self.evict_if_full(self.markdown.len());
+        let blocks = Arc::new(markdown::parse(content));
+        self.markdown.insert(key, blocks.clone());
+        blocks
+    }
+
+    /// Search highlight ranges for `content` under the current query,
+    /// computing them on miss.
+    pub(crate) fn search_ranges(
+        &mut self,
+        content: &str,
+        query: &str,
+        use_regex: bool,
+    ) -> Arc<Vec<(usize, usize)>> {
+        let key = render_cache_key(content, query, use_regex);
+        if let Some(ranges) = self.search.get(&key) {
+            return ranges.clone();
+        }
+        self.evict_if_full(self.search.len());
+        let ranges = Arc::new(lithe_rs::proxy::search::match_ranges(
+            content, query, use_regex,
+        ));
+        self.search.insert(key, ranges.clone());
+        ranges
+    }
+
+    fn evict_if_full(&mut self, len: usize) {
+        if len >= MESSAGE_RENDER_CACHE_MAX {
+            self.markdown.clear();
+            self.search.clear();
+        }
+    }
+}
+
+fn render_cache_key(content: &str, query: &str, use_regex: bool) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    content.hash(&mut hasher);
+    query.hash(&mut hasher);
+    use_regex.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[derive(Serialize, Deserialize, Default)]
 pub(crate) struct Message {
     pub(crate) role:       String,

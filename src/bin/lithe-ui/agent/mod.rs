@@ -42,7 +42,7 @@ impl LitheApp {
         if self.loading {
             return;
         }
-        let Some(history) = self.last_agent_history.take() else {
+        let Some(history) = self.timeline.history.take() else {
             return;
         };
         self.resume_agent(history);
@@ -55,7 +55,7 @@ impl LitheApp {
         if self.loading {
             return;
         }
-        let Some(history) = self.last_agent_history.take() else {
+        let Some(history) = self.timeline.history.take() else {
             return;
         };
         let Some(history) = truncated_history_for_retry(&history, call_id) else {
@@ -80,23 +80,34 @@ impl LitheApp {
         self.mark_messages_changed();
         self.loading = true;
         self.run_stopped = false;
+        // Keep pending (and interrupted) tool rows from the previous leg; a
+        // fresh call in this continuation adds its own row.
+        self.spawn_agent_run(history);
+    }
 
-        let model = if self.model == DEFAULT_MODEL {
+    /// Resolve the routing model: mix mode sends no explicit model
+    /// (`"any"`), otherwise the selected model id (M2).
+    pub(crate) fn effective_model(&self) -> String {
+        if self.model == DEFAULT_MODEL {
             "any".to_string()
         } else {
             self.model.clone()
-        };
+        }
+    }
+
+    /// Start an agent run against `messages` with the shared plumbing: event
+    /// channel, cancellation token, and active-abort tracking (M1).
+    fn spawn_agent_run(&mut self, messages: Vec<Value>) {
+        let model = self.effective_model();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        self.agent_events.clear();
-        // Keep pending (and interrupted) tool rows from the previous leg; a
-        // fresh call in this continuation adds its own row.
+        self.timeline.events.clear();
         let cancel = tokio_util::sync::CancellationToken::new();
         self.active_cancel = Some(cancel.clone());
-        self.agent_events_rx = Some(rx);
-        let abort = self.session.continue_agent_on_with_events(
+        self.timeline.rx = Some(rx);
+        let abort = self.session.run_agent_on_with_events(
             &self.runtime.handle().clone(),
             Arc::new(self.agent_state.lock().unwrap().clone()),
-            history,
+            messages,
             model,
             self.max_agent_iterations,
             AgentRunOptions {
@@ -160,7 +171,7 @@ impl LitheApp {
             );
         }
 
-        if !self.search_query.trim().is_empty() {
+        if !self.search.query.trim().is_empty() {
             self.recompute_search();
         }
         self.drain_queue();

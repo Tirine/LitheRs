@@ -103,7 +103,7 @@ fn save_history_persists_scratchpad_when_dirty() {
 fn file_context_snippet_reflects_open_file() {
     let (_dir, mut app) = test_app();
     assert!(app.file_context_snippet().is_none());
-    app.open_file = Some("src/main.rs".to_string());
+    app.editor.open_file = Some("src/main.rs".to_string());
     assert_eq!(
         app.file_context_snippet().as_deref(),
         Some("[file: src/main.rs]")
@@ -114,12 +114,12 @@ fn file_context_snippet_reflects_open_file() {
 fn selection_context_snippet_wraps_selection() {
     let (_dir, mut app) = test_app();
     assert!(app.selection_context_snippet().is_none());
-    app.editor_selection = Some("fn main() {}".to_string());
+    app.editor.selection = Some("fn main() {}".to_string());
     assert_eq!(
         app.selection_context_snippet().as_deref(),
         Some("[selection]\n```\nfn main() {}\n```")
     );
-    app.editor_selection = Some("   ".to_string());
+    app.editor.selection = Some("   ".to_string());
     assert!(app.selection_context_snippet().is_none());
 }
 
@@ -136,7 +136,7 @@ fn append_context_appends_to_input() {
 fn harness_agent_mode_context_buttons_append_file() {
     let (_dir, mut app) = test_app();
     app.mode = super::Mode::Agent;
-    app.open_file = Some("src/main.rs".to_string());
+    app.editor.open_file = Some("src/main.rs".to_string());
     let mut harness = create_harness(app);
     harness.run();
     harness

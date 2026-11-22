@@ -63,11 +63,11 @@ impl LitheApp {
         ui.separator();
 
         // Lazy conversation list: metadata only. Show
-        // `session_list_page` newest sessions; "Show
+        // `session_list_visible_count` newest sessions; "Show
         // more" reveals `session_list_page_size` more.
         egui::ScrollArea::vertical().show(ui, |ui| {
             let metas = self.store.list();
-            let visible_count = metas.len().min(self.session_list_page);
+            let visible_count = metas.len().min(self.session_list_visible_count);
             for meta in metas.iter().take(visible_count) {
                 let is_current = self.current_session_id.as_deref() == Some(&meta.id);
                 if ui.selectable_label(is_current, &meta.title).clicked() {
@@ -79,7 +79,7 @@ impl LitheApp {
                     .button(format!("Show more… ({} more)", metas.len() - visible_count))
                     .clicked()
             {
-                self.session_list_page += self.session_list_page_size;
+                self.session_list_visible_count += self.session_list_page_size;
             }
         });
         ui.separator();
@@ -89,7 +89,7 @@ impl LitheApp {
         ui.collapsing("Search all sessions", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.global_search_query)
+                    egui::TextEdit::singleline(&mut self.search.global_query)
                         .hint_text("search all conversations")
                         .desired_width(140.0),
                 );
@@ -97,25 +97,30 @@ impl LitheApp {
                     self.recompute_global_search();
                 }
                 if ui
-                    .checkbox(&mut self.global_search_regex, "Regex")
+                    .checkbox(&mut self.search.global_regex, "Regex")
                     .changed()
                 {
                     self.recompute_global_search();
                 }
             });
-            if !self.global_search_query.trim().is_empty() {
-                if self.global_search_hits.is_empty() {
+            if !self.search.global_query.trim().is_empty() {
+                if self.search.global_hits.is_empty() {
                     ui.weak("no matches");
                 } else {
-                    ui.weak(format!("{} hit(s)", self.global_search_hits.len()));
-                    for hit in self.global_search_hits.clone() {
+                    ui.weak(format!("{} hit(s)", self.search.global_hits.len()));
+                    let mut hit_to_open: Option<usize> = None;
+                    for (i, hit) in self.search.global_hits.iter().enumerate() {
                         let label = format!(
                             "{} · msg {} · {}",
                             hit.session_title, hit.message_index, hit.snippet
                         );
                         if ui.selectable_label(false, label).clicked() {
-                            self.jump_to_global_hit(&hit);
+                            hit_to_open = Some(i);
                         }
+                    }
+                    if let Some(i) = hit_to_open {
+                        let hit = self.search.global_hits[i].clone();
+                        self.jump_to_global_hit(&hit);
                     }
                 }
             }

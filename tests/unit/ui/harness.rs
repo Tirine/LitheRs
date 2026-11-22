@@ -34,25 +34,24 @@ fn test_app() -> (tempfile::TempDir, super::LitheApp) {
 /// the model pool (e.g. enable reasoning effort).
 fn test_app_with_config(config_json: &str) -> (tempfile::TempDir, super::LitheApp) {
     let dir = tempfile::tempdir().unwrap();
-    let cfg_path = dir.path().join("config.json");
-    std::fs::write(&cfg_path, config_json).unwrap();
-    let config = lithe_rs::config::Config::load(&cfg_path).unwrap();
-    let boot = lithe_rs::bootstrap::build_state(&config).unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let app = super::LitheApp::new(
-        boot,
-        runtime,
-        10,
-        30,
-        30,
-        10,
+    let mut cfg: serde_json::Value = serde_json::from_str(config_json).expect("valid test config");
+    // Isolate history/session storage in the temp dir; without these the
+    // new `&Config` constructor falls back to repo-root defaults and tests
+    // would share (and clobber) each other's state.
+    cfg["history_file"] = serde_json::Value::String(
         dir.path()
             .join("history.json")
             .to_string_lossy()
             .into_owned(),
-        dir.path().join("sessions").to_string_lossy().into_owned(),
-        cfg_path,
     );
+    cfg["session_dir"] =
+        serde_json::Value::String(dir.path().join("sessions").to_string_lossy().into_owned());
+    let cfg_path = dir.path().join("config.json");
+    std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()).unwrap();
+    let config = lithe_rs::config::Config::load(&cfg_path).unwrap();
+    let boot = lithe_rs::bootstrap::build_state(&config).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let app = super::LitheApp::new(boot, runtime, &config, cfg_path);
     (dir, app)
 }
 

@@ -30,6 +30,9 @@ pub(crate) const TIMELINE_RESULT_SNIPPET_LEN: usize = 120;
 /// Upper bound on distinct cached file-reference scans (R18). Overflow clears
 /// the whole cache; entries are cheap to recompute.
 pub(crate) const REFERENCE_CACHE_MAX: usize = 256;
+/// Upper bound on cached workspace-tree directory listings (M8); overflow
+/// clears the cache, and entries are re-read on the next frame.
+pub(crate) const TREE_DIR_CACHE_MAX: usize = 256;
 /// Max characters of the editor selection injected by the "+ Selection" button.
 pub(crate) const SELECTION_CONTEXT_MAX_LEN: usize = 4000;
 /// Max width of the left side panels; keeps the conversation area usable at

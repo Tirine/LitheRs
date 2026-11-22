@@ -1,74 +1,47 @@
 use crate::*;
 
 impl LitheApp {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         boot: bootstrap::Bootstrapped,
         runtime: tokio::runtime::Runtime,
-        max_agent_iterations: usize,
-        visible_messages: usize,
-        show_more_increment: usize,
-        session_list_page_size: usize,
-        history_file: String,
-        session_dir: String,
+        config: &Config,
         config_path: PathBuf,
     ) -> Self {
-        let mut models = boot.state.0.router().chat_model_ids();
+        let shared = boot.state.0.clone();
+        let mut models = shared.router().chat_model_ids();
         models.insert(0, DEFAULT_MODEL.to_string());
 
         let (store, current_session_id, messages, visible) = Self::bootstrap_session_store(
-            &PathBuf::from(&history_file),
-            &session_dir,
-            visible_messages,
+            &PathBuf::from(&config.history_file),
+            &config.session_dir,
+            config.visible_messages,
         );
-        let cfg = boot.state.0.config.read().unwrap();
+        let cfg = shared.config.read().unwrap();
         let allowed_run_commands = cfg.allowed_run_commands.clone();
         let run_command_timeout_secs = cfg.run_command_timeout_secs;
+        let configured_overrides = cfg.skill_overrides.clone();
+        let default_show_tool_calls = cfg.show_tool_calls_in_conversation;
+        let default_show_reasoning = cfg.show_reasoning_in_conversation;
+        let auto_fold_reasoning = cfg.auto_fold_reasoning;
+        drop(cfg);
+
         let (agent_state, skills) =
             Self::setup_agent_state(allowed_run_commands, run_command_timeout_secs);
+        let workspace_root = agent_state.workspace_root.clone();
+        let skill_override_drafts = Self::build_skill_drafts(&skills, &configured_overrides);
 
-        // Seed per-skill override editor drafts from config, covering both
-        // loaded skills and any configured overrides for unloaded skills.
-        let configured_overrides = boot.state.0.config.read().unwrap().skill_overrides.clone();
-        let mut skill_override_drafts = HashMap::new();
-        for skill in &skills {
-            let name = skill.name().to_string();
-            let draft = configured_overrides
-                .get(&name)
-                .map(SkillOverrideDraft::from_override)
-                .unwrap_or_default();
-            skill_override_drafts.insert(name, draft);
-        }
-        for (name, spec) in &configured_overrides {
-            skill_override_drafts
-                .entry(name.clone())
-                .or_insert_with(|| SkillOverrideDraft::from_override(spec));
-        }
-
-        // Restore persisted UI state: Chat/Agent mode and the tool-call
-        // toggle (falls back to defaults for absent fields).
-        let ui_state =
-            ui_state::load_ui_state(&ui_state::ui_state_path(std::path::Path::new(&session_dir)));
+        // Restore persisted UI state: Chat/Agent mode, the tool-call toggle,
+        // and reasoning display preferences (defaults for absent fields).
+        let ui_state = ui_state::load_ui_state(&ui_state::ui_state_path(std::path::Path::new(
+            &config.session_dir,
+        )));
         let mode = match ui_state.mode.as_deref() {
             Some("agent") => Mode::Agent,
             _ => Mode::Chat,
         };
-        let default_show_tool_calls = boot
-            .state
-            .0
-            .config
-            .read()
-            .unwrap()
-            .show_tool_calls_in_conversation;
         let show_tool_calls = ui_state.show_tool_calls.unwrap_or(default_show_tool_calls);
-
-        let cfg = boot.state.0.config.read().unwrap();
-        let default_show_reasoning = cfg.show_reasoning_in_conversation;
         let show_reasoning = ui_state.show_reasoning.unwrap_or(default_show_reasoning);
-        let auto_fold_reasoning = cfg.auto_fold_reasoning;
         let reasoning_effort = ui_state.reasoning_effort.clone();
-        drop(cfg);
-
         let include_scratchpad_in_context = ui_state.include_scratchpad_in_context.unwrap_or(false);
         let initial_scratchpad = current_session_id
             .as_ref()
@@ -77,7 +50,7 @@ impl LitheApp {
 
         let mut app = Self {
             state: boot.state.clone(),
-            session: ChatSession::new(boot.state.0.clone()),
+            session: ChatSession::new(shared),
             runtime,
             messages,
             models,
@@ -92,86 +65,82 @@ impl LitheApp {
             mode,
             agent_state: Arc::new(Mutex::new(agent_state)),
             skills,
-            expanded_dirs: HashSet::new(),
-            open_file: None,
-            highlight_path: None,
-            edited_content: String::new(),
-            open_file_line: None,
-            pending_editor_scroll_line: None,
             reference_cache: RefCell::new(HashMap::new()),
+            message_render_cache: RefCell::new(MessageRenderCache::default()),
             messages_version: 0,
             cached_token_estimate: 0,
             cached_token_estimate_version: u64::MAX,
-            max_agent_iterations,
-            visible_messages,
-            show_more_increment,
+            max_agent_iterations: config.max_agent_iterations,
+            visible_messages: config.visible_messages,
+            show_more_increment: config.show_more_increment,
             store,
             current_session_id,
-            session_list_page: session_list_page_size,
-            session_list_page_size,
-            session_dir,
+            session_list_visible_count: config.session_list_page_size,
+            session_list_page_size: config.session_list_page_size,
+            session_dir: config.session_dir.clone(),
             renaming_session: false,
             rename_buffer: String::new(),
             last_served: None,
-            agent_events: VecDeque::new(),
-            agent_events_rx: None,
-            show_agent_events: false,
-            agent_timeline_raw: false,
-            agent_timeline_details: false,
             config_path,
             reload_status: String::new(),
-            last_agent_outcome: None,
-            last_agent_history: None,
             panel_visibility: lithe_rs::proxy::panels::PanelVisibility::default(),
-            pending_due: VecDeque::new(),
-            pending_rx: None,
-            send_later_delay: 1,
-            send_later_unit: lithe_rs::proxy::delay::DelayUnit::Minutes,
-            send_later_datetime: String::new(),
-            show_schedule_form: false,
-            pending_list: Vec::new(),
-            last_pending_refresh: std::time::Instant::now(),
-            automation_fire: VecDeque::new(),
-            automation_rx: None,
-            automations: Vec::new(),
-            automation_editor: None,
-            search_query: String::new(),
-            search_regex: false,
-            search_results: lithe_rs::utils::vec::HybridVec::new(),
-            current_match: None,
-            need_scroll_to: None,
-            global_search_query: String::new(),
-            global_search_regex: false,
-            global_search_hits: Vec::new(),
-            skill_override_drafts,
-            skill_override_status: String::new(),
-            git_status: lithe_rs::proxy::agent::git_status::GitStatus::default(),
-            git_diffs: Vec::new(),
-            tool_test_tool: None,
-            tool_test_model: None,
-            tool_test_model_for: None,
-            tool_test_texts: HashMap::new(),
-            tool_test_bools: HashMap::new(),
-            tool_test_result: String::new(),
-            last_workspace_refresh: std::time::Instant::now(),
-            workspace_rx: None,
-            show_tool_calls,
-            show_reasoning,
-            auto_fold_reasoning,
-            reasoning_effort,
-            expanded_thinking: HashSet::new(),
-            pending_tool_calls: lithe_rs::utils::map::HybridMap::new(),
             summarize_preview: None,
             summarize_rx: None,
             summarize_status: String::new(),
             scratchpad: initial_scratchpad,
             scratchpad_dirty: false,
             include_scratchpad_in_context,
-            editor_selection: None,
+            skill_override_drafts,
+            skill_override_status: String::new(),
+            show_tool_calls,
+            show_reasoning,
+            auto_fold_reasoning,
+            reasoning_effort,
+            expanded_thinking: HashSet::new(),
+            pending_tool_calls: lithe_rs::utils::map::HybridMap::new(),
+            editor: EditorState::default(),
+            search: SearchState::default(),
+            tool_test: ToolTestState::default(),
+            pending: PendingState {
+                send_later_delay: 1,
+                send_later_unit: lithe_rs::proxy::delay::DelayUnit::Minutes,
+                last_refresh: std::time::Instant::now(),
+                ..Default::default()
+            },
+            automation: AutomationState::default(),
+            timeline: TimelineState::default(),
+            workspace: WorkspaceState {
+                root: workspace_root,
+                last_refresh: std::time::Instant::now(),
+                ..Default::default()
+            },
         };
 
         app.spawn_background_tickers();
         app
+    }
+
+    /// Seed per-skill override editor drafts from config, covering both loaded
+    /// skills and any configured overrides for unloaded skills (M16).
+    fn build_skill_drafts(
+        skills: &[Arc<dyn Skill>],
+        configured_overrides: &HashMap<String, lithe_rs::config::SkillOverride>,
+    ) -> HashMap<String, SkillOverrideDraft> {
+        let mut drafts = HashMap::new();
+        for skill in skills {
+            let name = skill.name().to_string();
+            let draft = configured_overrides
+                .get(&name)
+                .map(SkillOverrideDraft::from_override)
+                .unwrap_or_default();
+            drafts.insert(name, draft);
+        }
+        for (name, spec) in configured_overrides {
+            drafts
+                .entry(name.clone())
+                .or_insert_with(|| SkillOverrideDraft::from_override(spec));
+        }
+        drafts
     }
 
     /// Load the session store, restoring from the legacy single history file
@@ -254,9 +223,9 @@ impl LitheApp {
     /// automations to the UI over unbounded channels.
     pub(crate) fn spawn_background_tickers(&mut self) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        self.pending_rx = Some(rx);
+        self.pending.rx = Some(rx);
         let (auto_tx, auto_rx) = tokio::sync::mpsc::unbounded_channel();
-        self.automation_rx = Some(auto_rx);
+        self.automation.rx = Some(auto_rx);
         let session_dir = PathBuf::from(self.session_dir.clone());
         let runtime_handle = self.runtime.handle().clone();
         runtime_handle.spawn(async move {

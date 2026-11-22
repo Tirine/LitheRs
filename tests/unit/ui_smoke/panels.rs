@@ -59,7 +59,7 @@ fn smoke_automation_editor_rows_stay_in_window_at_panel_width() {
     app.panel_visibility.sessions = false;
     app.panel_visibility.automations = true;
     let long_name = "a very long automation name that spans far beyond the panel width".to_string();
-    app.automations = vec![lithe_rs::proxy::automation::Automation {
+    app.automation.list = vec![lithe_rs::proxy::automation::Automation {
         id:                "a1".to_string(),
         name:              long_name,
         enabled:           true,

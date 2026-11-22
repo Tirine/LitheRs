@@ -167,7 +167,7 @@ fn harness_conversation_tool_call_path_navigates_editor() {
         .click_accesskit();
     harness.run_steps(5);
     assert_eq!(
-        harness.state().open_file.as_deref(),
+        harness.state().editor.open_file.as_deref(),
         Some("src/main.rs"),
         "expected the tool-call path to open the editor"
     );
