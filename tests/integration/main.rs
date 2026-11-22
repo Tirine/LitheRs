@@ -115,6 +115,24 @@ struct RecordingUpstream {
     bodies: Arc<Mutex<Vec<Value>>>,
 }
 
+/// Upstream that sleeps 30 s before answering, for cancellation tests.
+async fn slow_chat() -> Response {
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    (
+        StatusCode::OK,
+        Json(json!({
+            "id": "cmpl-slow",
+            "object": "chat.completion",
+            "model": "up",
+            "choices": [{"index": 0, "message": {"role": "assistant",
+                                                 "content": "done"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        })),
+    )
+        .into_response()
+}
+
 async fn recording_chat(
     State(mock): State<RecordingUpstream>,
     Json(body): Json<Value>,
@@ -3176,6 +3194,58 @@ async fn routing_info_records_last_served_deployment() {
     assert!(
         served.contains("::m"),
         "expected deployment key containing ::m, got {served}"
+    );
+}
+
+/// 57.4.1: Stop cancels a long in-flight upstream chat request cooperatively:
+/// the agent run returns promptly with a cancellation error instead of
+/// waiting for the upstream to finish (or aborting the task).
+#[tokio::test]
+async fn agent_stop_cancels_long_upstream_request_promptly() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = AxumRouter::new().route("/v1/chat/completions", post(slow_chat));
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let cfg = config_with(
+        vec![model(
+            "m",
+            &format!("http://127.0.0.1:{port}/v1"),
+            None,
+            None,
+        )],
+        1,
+    );
+    let state = make_state(cfg);
+    let agent_state = Arc::new(lithe_rs::proxy::agent::AgentState::new(std::env::temp_dir()));
+    let mut agent =
+        lithe_rs::proxy::agent::AgentLoop::new(state.0.clone(), agent_state, "m".to_string(), 1);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let worker_cancel = cancel.clone();
+    let start = std::time::Instant::now();
+    let worker = tokio::spawn(async move {
+        let mut messages = vec![json!({"role": "user", "content": "hi"})];
+        agent.run(&mut messages, Some(worker_cancel)).await
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    cancel.cancel();
+
+    let outcome = tokio::time::timeout(Duration::from_secs(5), worker)
+        .await
+        .expect("agent run did not stop within 5s")
+        .expect("agent task join failed");
+    match outcome {
+        Err(lithe_rs::proxy::agent::AgentRunError::Other(msg)) => {
+            assert!(msg.contains("cancelled"), "unexpected error message: {msg}")
+        },
+        other => panic!("expected cancellation error, got {other:?}"),
+    }
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "cancel took {:?}",
+        start.elapsed()
     );
 }
 

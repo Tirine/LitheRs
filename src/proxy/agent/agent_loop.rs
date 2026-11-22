@@ -242,8 +242,27 @@ impl AgentLoop {
                 &self.reasoning_effort,
             );
 
-            // Think step
-            let outcome = complete_chat(&self.state, body).await;
+            // Think step. Cooperative cancellation: Stop aborts the wait for
+            // a long upstream request promptly instead of letting it run to
+            // completion (57.4.1). The dropped future tears down the in-flight
+            // upstream call (slot release, connection close) via its normal
+            // drop paths.
+            let outcome = match &cancel {
+                Some(token) => {
+                    tokio::select! {
+                        biased;
+                        _ = token.cancelled() => {
+                            let message = "Agent cancelled by user".to_string();
+                            self.emit(AgentEvent::AgentError {
+                                message: message.clone(),
+                            });
+                            return Err(AgentRunError::Other(message));
+                        }
+                        o = complete_chat(&self.state, body) => o,
+                    }
+                },
+                None => complete_chat(&self.state, body).await,
+            };
             let json_resp = match outcome {
                 ChatOutcome::Json(v) => v,
                 ChatOutcome::Sse(_) => {

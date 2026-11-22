@@ -1464,8 +1464,8 @@ source.
   - [x] 57.2.1 Corrected the doc: the counter is in-memory and combined with PID bits; IDs are not persisted.
 - [x] 57.3 — Kill orphaned process on `run_command` timeout
   - [x] 57.3.1 Replaced the detached worker with a child process deadline; timeout kills and reaps the child, and Unix kills its process group. A regression test proves the timed-out command cannot write afterward.
-- [ ] 57.4 — Agent-loop cancellation behavior
-  - [ ] 57.4.1 Cooperative cancellation now covers blocking tools (61.6.2): `AgentRunOptions.cancel` is threaded into the loop and `run_command` kills the child promptly. Still open: cooperative cancellation of a long upstream request (Stop still aborts the Tokio task there).
+- [x] 57.4 — Agent-loop cancellation behavior
+  - [x] 57.4.1 Cooperative cancellation now covers blocking tools (61.6.2): `AgentRunOptions.cancel` is threaded into the loop and `run_command` kills the child promptly. Long upstream chat requests are cancelled cooperatively too: `AgentLoop::run` selects on the cancel token around `complete_chat`, so Stop returns promptly with "Agent cancelled by user" instead of aborting the Tokio task. Integration test `agent_stop_cancels_long_upstream_request_promptly` proves a 30 s upstream stops in <5 s.
 - [x] 57.5 — Validate `workspace_refresh_interval_secs > 0`
   - [x] 57.5.1 `Config::validate` rejects zero; the focused regression test passes.
 - [x] 57.6 — Markdown unclosed-fence edge case

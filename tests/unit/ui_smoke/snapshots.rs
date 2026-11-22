@@ -3,13 +3,15 @@
 //
 // Snapshots render the real `ui_body` headless through egui_kittest's wgpu
 // renderer (software Vulkan via lavapipe). Baselines live in
+// Baselines live in
 // `tests/snapshots/*.png`; regenerate them with:
 //
-//   UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui snapshot_
+//   UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui
 //
-// A missing baseline fails the test (after writing `<name>.new.png`), so the
-// committed PNGs are the reviewable record for 61.5.2 (file-open overlay) and
-// 61.6.1 (tool steps visible while running / in the conversation).
+// Regenerate with the *full* UI bin suite, not only the `snapshot_` tests:
+// a few harness-level glyphs render only when the whole suite shares the
+// process (texture-atlas reuse), so baselines written by an isolated
+// `snapshot_` run can mismatch the full gate run.
 //
 // Note: all `include!`d test files share one module, so `Mode`, `json!`, and
 // `MissingGlyphPolicy` come from sibling files (`ui/harness.rs`).
