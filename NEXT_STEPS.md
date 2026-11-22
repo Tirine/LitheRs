@@ -950,6 +950,29 @@ preserved tail` with `head_tokens`/`history_tokens`/`tail_tokens`/
       instead of eliding them; threshold basis discussion (conversation vs
       full estimate including tools).
 
+### Compaction live verification (2026-11-22)
+
+- config-test.json now uses one compactor (`compactor-only` →
+  `gemini-3.1-flash-lite`, `context_window_tokens: 500000`,
+  `reasoning_effort: high`) after the groq/gemma compactors failed with 413
+  Payload Too Large (~13k requested vs 4.5k budget) on chunked summarization.
+  `compaction_threshold_tokens` raised to 100000 in both configs.
+- Verified live in the `mix` agent loop: `compaction decision` logs show
+  requests below threshold (`estimated_tokens` ≈ 24–34k) set
+  `compaction_eligible=false` and are forwarded whole; requests above it
+  (≈121k) set `compaction_eligible=true` and compact in ~3.5s
+  (`compacted oversized chat history … compactors=1 chunks=0 head=1
+tail=31/33`).
+- `chunks=0` reads as zero but means one chunk: `summaries.pop()` runs
+  before the log line, so one 500k-window chunk covered the whole history;
+  the rebuilt body fits the response models (no "compaction result still
+  exceeds response context" warn).
+- Backlog (do not implement unprompted): token estimator `chars/4`
+  undercounts (ignores `image_url` parts); `cut_first_chunk` has no
+  `tpm_limit` cap; `compactor_candidates` returning `Blocked` fails instantly
+  instead of waiting until `retry_at`; compaction failure forwards the
+  oversized original (no drop-oldest fallback).
+
 ## Phase 42 — Minimal native UI for AI coding (egui, in-process)
 
 Goal: a minimal, fast, native chat UI for driving the LitheRs proxy. The UI
@@ -2001,11 +2024,11 @@ UI is as easy to work with as the rest of the repo.
       holds entry, fonts, the struct, and `impl eframe::App`.
 - [x] 72.4 — No module exceeds ~1500 lines (largest: `conversation.rs` ~770);
       no helper duplicated across modules after extraction.
-- [ ] 72.5 — Verification: automated gates pass (fmt clean, clippy `-D
-  warnings` clean, `cargo test --all-targets` green: 401 lib + 63 UI + 69
-      integration, including every `tests/unit/ui*` smoke test). Manual
-      spot-check of the conversation view (render, scroll, tool calls, chat
-      input) still open.
+- [ ] 72.5 — Verification: automated gates pass (fmt clean after the
+      2026-11-22 `cargo fmt` commit, clippy `-D warnings` clean, `cargo test
+    --all-targets` green: 401 lib + 65 UI + 69 integration, including every
+      `tests/unit/ui*` smoke test). Manual spot-check of the conversation view
+      (render, scroll, tool calls, chat input) still open.
 
 ## Phase 73 — Full clean-code review of the UI
 
@@ -2098,8 +2121,10 @@ correctness bug was found; these are robustness/perf/docs gaps.
       after applying a summary (lithe-ui.rs:1557-1568).
 - [x] R18 — Reference rendering re-runs the regex and an `is_file()` stat per match
       per frame (lithe-ui.rs:1272-1274). Cache per text span.
-- [x] R19 — Harness test `harness_ui_has_toolbar_heading` is a no-op TODO
-      asserting nothing (tests/unit/ui.rs:67-74). Replace with a working query.
+- [x] R19 — Removed the no-op `harness_ui_has_toolbar_heading` stub during
+      the Phase 72 test split; real queries replaced it
+      (`query_by_label("Send"/"Stop")` + rect assertions in
+      `tests/unit/ui_smoke/panels.rs`, e.g. `smoke_toolbar_stop_reachable_at_narrow_width`).
 
 ## U-series — Embedded-friendly utils library (worktree `feat/lithe-utils`)
 
