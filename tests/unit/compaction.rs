@@ -120,15 +120,73 @@ fn cut_first_chunk_respects_budget_and_message_boundaries() {
 }
 
 #[test]
-fn cut_first_chunk_keeps_oversized_message_alone() {
-    // A single message larger than the budget is still taken as its own chunk
-    // (it can never be split further).
+fn cut_first_chunk_splits_oversized_message_into_budgeted_pieces() {
+    // A single message larger than the budget is split into pieces that each
+    // fit the budget; the remaining pieces stay queued in history.
     let mut history = vec![msg("user", &"x".repeat(10_000)), msg("user", "end")];
 
     let chunk = cut_first_chunk(&mut history, 1000).unwrap();
     assert_eq!(chunk.len(), 1);
-    assert_eq!(history.len(), 1);
-    assert_eq!(history[0]["content"], "end");
+    assert!(chunk[0]["content"].as_str().unwrap().len() <= 4000);
+    assert!(!history.is_empty());
+
+    // Draining the rest yields only budget-fitting chunks and conserves the
+    // original text exactly.
+    let mut all = chunk;
+    while !history.is_empty() {
+        all.extend(cut_first_chunk(&mut history, 1000).unwrap());
+    }
+    let joined: String = all.iter().map(|m| m["content"].as_str().unwrap()).collect();
+    assert_eq!(joined, format!("{}end", "x".repeat(10_000)));
+    for m in &all {
+        let cost = tokens_of_message(m);
+        assert!(cost <= 1000, "piece cost {cost} > 1000");
+    }
+}
+
+#[test]
+fn split_message_splits_array_content_across_budgeted_pieces() {
+    let content = json!([
+        {"type": "text", "text": "a".repeat(4000)},
+        {"type": "text", "text": "b".repeat(3000)},
+        {"type": "image_url", "image_url": {"url": "x"}},
+        {"type": "text", "text": "c".repeat(100)},
+    ]);
+    let pieces = split_message(json!({"role": "user", "content": content}), 1000);
+
+    assert!(pieces.len() >= 2);
+    let mut text = String::new();
+    let mut total_parts = 0usize;
+    for piece in &pieces {
+        let cost = tokens_of_message(piece);
+        assert!(cost <= 1000, "piece cost {cost} > 1000");
+        let parts = piece["content"].as_array().unwrap();
+        total_parts += parts.len();
+        for part in parts {
+            if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
+                text.push_str(t);
+            }
+        }
+    }
+    assert_eq!(total_parts, 4);
+    assert_eq!(text, format!("{}{}{}", "a".repeat(4000), "b".repeat(3000), "c".repeat(100)));
+}
+
+#[test]
+fn split_message_keeps_role_and_tool_fields_on_every_piece() {
+    let pieces = split_message(
+        json!({"role": "tool", "tool_call_id": "t1", "content": "y".repeat(10_000)}),
+        1000,
+    );
+
+    assert!(pieces.len() >= 3);
+    let joined: String = pieces.iter().map(|p| p["content"].as_str().unwrap()).collect();
+    assert_eq!(joined, "y".repeat(10_000));
+    for piece in &pieces {
+        assert_eq!(piece["role"], "tool");
+        assert_eq!(piece["tool_call_id"], "t1");
+        assert!(tokens_of_message(piece) <= 1000);
+    }
 }
 
 #[test]

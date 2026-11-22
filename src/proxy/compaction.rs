@@ -220,15 +220,125 @@ fn sanitize_chunk_messages(chunk: &[Value], placeholder: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Maximum content bytes per chunk piece for a token budget (the token
+/// estimate is one token per four bytes).
+fn max_bytes_for_budget(budget: u64) -> usize { (budget * 4) as usize }
+
+/// Split `s` into pieces, each at most `cap` bytes, cutting at word
+/// boundaries when possible. Pieces tile `s` exactly, so joining them
+/// reproduces the original text.
+fn split_text(s: &str, cap: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    while start < s.len() {
+        let end = split_at_word_boundary(s, start.saturating_add(cap).min(s.len()));
+        out.push(s[start..end].to_string());
+        start = end;
+    }
+    out
+}
+
+/// Cut index near `cut`, preferring the last whitespace strictly before it;
+/// falls back to `cut` (rounded down to a char boundary) so progress always
+/// happens.
+fn split_at_word_boundary(s: &str, cut: usize) -> usize {
+    if cut >= s.len() {
+        return s.len();
+    }
+    let cut = s.floor_char_boundary(cut);
+    match s[..cut].rfind(char::is_whitespace) {
+        Some(idx) if idx > 0 => idx,
+        _ => cut,
+    }
+}
+
+/// Append `part` to the last piece, starting a new piece when it would push
+/// the running text over `cap`.
+fn push_part(pieces: &mut Vec<Vec<Value>>, used: &mut usize, part: Value, cap: usize) {
+    let text_len = part
+        .get("text")
+        .and_then(|t| t.as_str())
+        .map_or(0, str::len);
+    let fits = *used + text_len <= cap || pieces.last().unwrap().is_empty();
+    if !fits {
+        pieces.push(Vec::new());
+        *used = 0;
+    }
+    *used += text_len;
+    pieces.last_mut().unwrap().push(part);
+}
+
+/// Pack content parts into pieces, each with at most `cap` bytes of text. A
+/// text part larger than `cap` is split into its own sequence of parts.
+/// Non-text parts ride along with the current piece; every part survives
+/// exactly once.
+fn pack_parts(parts: &[Value], cap: usize) -> Vec<Value> {
+    let mut pieces: Vec<Vec<Value>> = vec![Vec::new()];
+    let mut used = 0usize;
+    for part in parts {
+        let text_len = part
+            .get("text")
+            .and_then(|t| t.as_str())
+            .map_or(0, str::len);
+        if text_len > cap {
+            let text = part["text"].as_str().unwrap();
+            for seg in split_text(text, cap) {
+                let mut text_part = part.clone();
+                text_part["text"] = Value::String(seg);
+                push_part(&mut pieces, &mut used, text_part, cap);
+            }
+            continue;
+        }
+        push_part(&mut pieces, &mut used, part.clone(), cap);
+    }
+    pieces.into_iter().map(Value::Array).collect()
+}
+
+/// Split one message into pieces whose content fits `chunk_budget` tokens.
+/// Every piece keeps the original message's role and other fields, and the
+/// text is conserved verbatim across pieces. Messages without splittable
+/// text content are returned whole.
+fn split_message(msg: Value, chunk_budget: u64) -> Vec<Value> {
+    let cap = max_bytes_for_budget(chunk_budget);
+    let contents: Option<Vec<Value>> = match msg.get("content").cloned() {
+        Some(Value::String(s)) if s.len() > cap => {
+            Some(split_text(&s, cap).into_iter().map(Value::String).collect())
+        },
+        Some(Value::Array(parts)) => Some(pack_parts(&parts, cap)),
+        _ => None,
+    };
+    let Some(contents) = contents else {
+        return vec![msg];
+    };
+    contents
+        .into_iter()
+        .map(|content| {
+            let mut m = msg.clone();
+            m["content"] = content;
+            m
+        })
+        .collect()
+}
+
 /// Remove the first chunk from `history`, sized to fit `chunk_budget`
-/// (message boundaries preserved; an over-budget single message is kept
-/// alone).
+/// (message boundaries preserved; an over-budget single message is split into
+/// budget-sized pieces that become successive chunks).
 fn cut_first_chunk(history: &mut Vec<Value>, chunk_budget: u64) -> Option<Vec<Value>> {
     let mut chunk: Vec<Value> = Vec::new();
     let mut cost: u64 = 0;
     while let Some(first) = history.first() {
         let m = tokens_of_message(first);
         if !chunk.is_empty() && cost.saturating_add(m) > chunk_budget {
+            break;
+        }
+        if chunk.is_empty() && m > chunk_budget {
+            let msg = history.remove(0);
+            let mut pieces = split_message(msg, chunk_budget);
+            let first_piece = pieces.remove(0);
+            for tail_piece in pieces.into_iter().rev() {
+                history.insert(0, tail_piece);
+            }
+            chunk.push(first_piece);
             break;
         }
         chunk.push(history.remove(0));

@@ -903,6 +903,19 @@ preserved tail` with `head_tokens`/`history_tokens`/`tail_tokens`/
 - [x] config-test.json sets `compaction_threshold_tokens: 16000`; config.example.json + README document the field.
 - [x] Verified: `cargo fmt`, clippy `-D warnings`, `cargo test`
       (119 lib + 46 integration tests), release build.
+- [x] **Oversized single messages are now split, not kept whole.** A message
+      whose token estimate exceeds the compactor's chunk budget is divided
+      into budget-sized pieces (string content sliced at word boundaries;
+      array content packed per part, with over-large text parts split), each
+      becoming its own chunk/summary. Fixes small-window compactors (e.g.
+      groq 2000) 413-failing on one pasted file dump; text is conserved
+      verbatim across pieces (concat equals original). Regression tests:
+      `cut_first_chunk_splits_oversized_message_into_budgeted_pieces`,
+      `split_message_splits_array_content_across_budgeted_pieces`,
+      `split_message_keeps_role_and_tool_fields_on_every_piece`; integration
+      `compaction_flow_mix_large_cap_still_summarizes` updated for merged
+      multi-summary. Verified: fmt, clippy `-D warnings`, 403 lib + 65 UI +
+      69 integration tests.
 
 ## Phase 41 — Compactor cascade (rotate through models smallest-first)
 
@@ -2026,7 +2039,7 @@ UI is as easy to work with as the rest of the repo.
       no helper duplicated across modules after extraction.
 - [ ] 72.5 — Verification: automated gates pass (fmt clean after the
       2026-11-22 `cargo fmt` commit, clippy `-D warnings` clean, `cargo test
-    --all-targets` green: 401 lib + 65 UI + 69 integration, including every
+  --all-targets` green: 401 lib + 65 UI + 69 integration, including every
       `tests/unit/ui*` smoke test). Manual spot-check of the conversation view
       (render, scroll, tool calls, chat input) still open.
 

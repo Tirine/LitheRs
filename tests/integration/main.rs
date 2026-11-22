@@ -1792,12 +1792,14 @@ async fn compaction_flow_mix_large_cap_still_summarizes() {
     assert!(!compactors.is_empty(), "compactor was never called");
 
     // The response model must receive the rebuilt body (summary first), not
-    // the original conversation.
+    // the original conversation. The oversized single message is chunked, so
+    // one compactor call per piece contributes a summary; they arrive merged.
     let up = up_bodies.lock().await;
     assert_eq!(up.len(), 1);
     let messages = up[0]["messages"].as_array().unwrap();
     assert_eq!(messages[0]["role"], "user");
-    assert_eq!(messages[0]["content"], "hi");
+    let expected = vec!["hi"; compactors.len()].join("\n\n");
+    assert_eq!(messages[0]["content"], expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]
