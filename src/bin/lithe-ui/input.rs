@@ -112,6 +112,7 @@ impl LitheApp {
                     ))
                     .show_ui(ui, |ui| {
                         for unit in [
+                            lithe_rs::proxy::delay::DelayUnit::Seconds,
                             lithe_rs::proxy::delay::DelayUnit::Minutes,
                             lithe_rs::proxy::delay::DelayUnit::Hours,
                             lithe_rs::proxy::delay::DelayUnit::Days,

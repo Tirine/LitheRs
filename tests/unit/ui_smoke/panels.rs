@@ -68,6 +68,7 @@ fn smoke_automation_editor_rows_stay_in_window_at_panel_width() {
         last_fired_at:     None,
         target_session_id: None,
         target_new:        false,
+        target_oldest:    false,
         prompt:            "hi".to_string(),
         mode:              lithe_rs::proxy::automation::AutomationMode::Chat,
     }];

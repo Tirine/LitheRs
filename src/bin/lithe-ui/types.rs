@@ -174,6 +174,7 @@ pub(crate) struct AutomationDraft {
     pub(crate) use_datetime:      bool,
     pub(crate) datetime:          String,
     pub(crate) target_new:        bool,
+    pub(crate) target_oldest:     bool,
     pub(crate) target_session_id: Option<String>,
     pub(crate) mode:              lithe_rs::proxy::automation::AutomationMode,
 }
@@ -190,6 +191,7 @@ impl AutomationDraft {
             use_datetime:      false,
             datetime:          String::new(),
             target_new:        false,
+            target_oldest:     false,
             target_session_id: None,
             mode:              lithe_rs::proxy::automation::AutomationMode::Chat,
         }

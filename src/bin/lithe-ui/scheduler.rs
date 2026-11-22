@@ -184,6 +184,7 @@ impl LitheApp {
                 last_fired_at: None,
                 target_session_id: draft.target_session_id.clone(),
                 target_new: draft.target_new,
+                target_oldest: draft.target_oldest,
                 prompt: draft.prompt.trim().to_string(),
                 mode: draft.mode,
             });
@@ -200,6 +201,7 @@ impl LitheApp {
             &existing_ids,
             &run.target_session_id,
             run.target_new,
+            run.target_oldest,
         ) {
             lithe_rs::proxy::automation::TargetResolution::Existing(id) => {
                 self.switch_session(&id);

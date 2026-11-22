@@ -9,6 +9,7 @@ pub const MAX_DELAY_VALUE: u64 = 365 * 24 * 60;
 /// A time unit selectable by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DelayUnit {
+    Seconds,
     Minutes,
     Hours,
     Days,
@@ -17,6 +18,7 @@ pub enum DelayUnit {
 /// Seconds represented by `value` in `unit` (saturating).
 pub fn delay_secs(value: u64, unit: DelayUnit) -> u64 {
     match unit {
+        DelayUnit::Seconds => value,
         DelayUnit::Minutes => value.saturating_mul(60),
         DelayUnit::Hours => value.saturating_mul(3600),
         DelayUnit::Days => value.saturating_mul(86_400),
@@ -26,6 +28,7 @@ pub fn delay_secs(value: u64, unit: DelayUnit) -> u64 {
 /// Lower-case label for `unit`.
 pub fn delay_unit_label(unit: DelayUnit) -> &'static str {
     match unit {
+        DelayUnit::Seconds => "seconds",
         DelayUnit::Minutes => "minutes",
         DelayUnit::Hours => "hours",
         DelayUnit::Days => "days",
@@ -53,6 +56,7 @@ mod tests {
 
     #[test]
     fn delay_secs_maps_each_unit() {
+        assert_eq!(delay_secs(1, DelayUnit::Seconds), 1);
         assert_eq!(delay_secs(1, DelayUnit::Minutes), 60);
         assert_eq!(delay_secs(2, DelayUnit::Hours), 7200);
         assert_eq!(delay_secs(3, DelayUnit::Days), 259_200);
@@ -65,6 +69,7 @@ mod tests {
 
     #[test]
     fn labels_are_lowercase_and_stable() {
+        assert_eq!(delay_unit_label(DelayUnit::Seconds), "seconds");
         assert_eq!(delay_unit_label(DelayUnit::Minutes), "minutes");
         assert_eq!(delay_unit_label(DelayUnit::Hours), "hours");
         assert_eq!(delay_unit_label(DelayUnit::Days), "days");

@@ -32,6 +32,10 @@ pub struct Automation {
     pub target_session_id: Option<String>,
     /// Create a new conversation per run when no fixed target is set.
     pub target_new:        bool,
+    /// Prefer the least-recently-used conversation when no fixed target is
+    /// set (`false` = most recent). Ignored when `target_new` is true.
+    #[serde(default)]
+    pub target_oldest:     bool,
     /// The prompt to send when the automation fires.
     pub prompt:            String,
     /// Chat vs agent mode for the run.
@@ -46,6 +50,8 @@ pub struct AutomationRun {
     pub mode:              AutomationMode,
     pub target_session_id: Option<String>,
     pub target_new:        bool,
+    #[serde(default)]
+    pub target_oldest:     bool,
 }
 
 /// Full path of the automation store inside `session_dir`.
@@ -106,6 +112,7 @@ pub fn advance(automations: &mut [Automation], now_secs: u64) -> Vec<AutomationR
                 mode:              automation.mode,
                 target_session_id: automation.target_session_id.clone(),
                 target_new:        automation.target_new,
+                target_oldest:     automation.target_oldest,
             });
         }
     }
@@ -121,18 +128,27 @@ pub enum TargetResolution {
     New,
 }
 
-/// Resolve which conversation an automation run should target.
+/// Resolve which conversation an automation run should target. When no fixed
+/// session is set and no new conversation is requested, the target is the
+/// most recent (`target_oldest = false`) or least recent (`true`) session in
+/// MRU order.
 pub fn resolve_target(
     existing_ids: &[String],
     target_session_id: &Option<String>,
     target_new: bool,
+    target_oldest: bool,
 ) -> TargetResolution {
     match target_session_id {
         Some(id) if existing_ids.iter().any(|e| e == id) => TargetResolution::Existing(id.clone()),
         Some(_) => TargetResolution::New,
         None if target_new => TargetResolution::New,
         None => {
-            match existing_ids.first() {
+            let pick = if target_oldest {
+                existing_ids.last()
+            } else {
+                existing_ids.first()
+            };
+            match pick {
                 Some(first) => TargetResolution::Existing(first.clone()),
                 None => TargetResolution::New,
             }
@@ -163,6 +179,7 @@ mod tests {
             last_fired_at:     None,
             target_session_id: None,
             target_new:        false,
+            target_oldest:     false,
             prompt:            "hello".to_string(),
             mode:              AutomationMode::Chat,
         }
@@ -239,27 +256,36 @@ mod tests {
 
     #[test]
     fn resolve_target_prefers_existing_and_falls_back_to_new() {
+        // `existing` is in MRU order: newest first, oldest last.
         let existing = vec!["s1".to_string(), "s2".to_string()];
         assert_eq!(
-            resolve_target(&existing, &Some("s1".to_string()), false),
+            resolve_target(&existing, &Some("s1".to_string()), false, false),
             TargetResolution::Existing("s1".to_string())
         );
         // Named target no longer exists → new.
         assert_eq!(
-            resolve_target(&existing, &Some("gone".to_string()), false),
+            resolve_target(&existing, &Some("gone".to_string()), false, false),
             TargetResolution::New
         );
         // No target + create-new → new.
         assert_eq!(
-            resolve_target(&existing, &None, true),
+            resolve_target(&existing, &None, true, false),
             TargetResolution::New
         );
-        // No target + no create-new → oldest existing.
+        // No target + no create-new → most recent.
         assert_eq!(
-            resolve_target(&existing, &None, false),
+            resolve_target(&existing, &None, false, false),
             TargetResolution::Existing("s1".to_string())
         );
+        // No target + no create-new + oldest → least recent.
+        assert_eq!(
+            resolve_target(&existing, &None, false, true),
+            TargetResolution::Existing("s2".to_string())
+        );
         // No target, no create-new, no sessions → new.
-        assert_eq!(resolve_target(&[], &None, false), TargetResolution::New);
+        assert_eq!(
+            resolve_target(&[], &None, false, false),
+            TargetResolution::New
+        );
     }
 }
