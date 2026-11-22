@@ -59,12 +59,12 @@ fn now_millis() -> u64 {
 }
 
 /// The next strictly-monotonic MRU index: one past the newest existing
-/// value. Every write (save, rename, touch, create) gets a unique, increasing
-/// index, so the list's recency ordering is deterministic even for rapid
-/// same-millisecond activity.
-fn next_updated(metas: &[SessionMeta]) -> u64 {
-    metas.iter().map(|m| m.updated).max().unwrap_or(0) + 1
-}
+/// value. `metas` must be sorted by `updated` descending (as `list()`
+/// returns), so the newest value is simply the first element. Every write
+/// (save, rename, touch, create) gets a unique, increasing index, so the
+/// list's recency ordering is deterministic even for rapid same-millisecond
+/// activity.
+fn next_updated(metas: &[SessionMeta]) -> u64 { metas.first().map_or(0, |m| m.updated) + 1 }
 
 impl SessionStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
@@ -375,6 +375,34 @@ mod tests {
         let metas = store.list();
         assert_eq!(metas[0].id, a);
         assert_eq!(metas[1].id, b);
+    }
+
+    #[test]
+    fn next_updated_is_strictly_monotonic_on_sorted_input() {
+        // Input is sorted by `updated` descending (as `list()` returns); the
+        // next index must be one past the first (newest) element.
+        let metas = vec![
+            SessionMeta {
+                id:      "c".into(),
+                title:   String::new(),
+                created: 0,
+                updated: 7,
+            },
+            SessionMeta {
+                id:      "b".into(),
+                title:   String::new(),
+                created: 0,
+                updated: 3,
+            },
+            SessionMeta {
+                id:      "a".into(),
+                title:   String::new(),
+                created: 0,
+                updated: 1,
+            },
+        ];
+        assert_eq!(next_updated(&metas), 8);
+        assert_eq!(next_updated(&[]), 1);
     }
 
     #[test]
