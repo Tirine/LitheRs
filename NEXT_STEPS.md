@@ -2,12 +2,12 @@
 
 Status as of the current session. Check boxes as they are cleared.
 
-**Status:** Phases 1–71 complete (some manual-smoke sub-items in 45–61 still
-open). Last full-gate verification: 401 lib + 63 UI bin + 69 integration tests
-pass; `cargo fmt` and clippy `-D warnings` clean; release build OK.
+**Status:** Phases 1–73.2 complete (73.3 backlog below; some manual-smoke
+sub-items in 45–61 still open). Last full-gate verification: 403 lib + 66 UI
+bin + 69 integration tests pass; `cargo fmt` and clippy `-D warnings` clean.
 
-**Next up:** Phase 72 (split `lithe-ui.rs` into modules) → Phase 73 (full
-clean-code review); then remaining manual-smoke items and the backlog below.
+**Next up:** remaining manual-smoke items, then the 73.3 backlog (future
+phases start at 74).
 
 ## Phase 1 — Scaffolding & config
 
@@ -2039,7 +2039,7 @@ UI is as easy to work with as the rest of the repo.
       no helper duplicated across modules after extraction.
 - [ ] 72.5 — Verification: automated gates pass (fmt clean after the
       2026-11-22 `cargo fmt` commit, clippy `-D warnings` clean, `cargo test
-  --all-targets` green: 401 lib + 65 UI + 69 integration, including every
+--all-targets` green: 401 lib + 65 UI + 69 integration, including every
       `tests/unit/ui*` smoke test). Manual spot-check of the conversation view
       (render, scroll, tool calls, chat input) still open.
 
@@ -2050,14 +2050,25 @@ method, DRY, explicitness/YAGNI, determinism, embedded-minded allocation) across
 the split UI modules and the proxy paths touched this session. Produce a written
 finding list, fix the high-value items in atomic commits, and log what stays.
 
-- [ ] 73.1 — Walk each post-split module; record findings: long/uncomposed
+- [x] 73.1 — Walk each post-split module; record findings: long/uncomposed
       functions, data clumps, duplication (incl. parallel patterns), speculative
       flexibility, magic numbers, non-deterministic iteration, needless
-      allocation in hot render paths.
-- [ ] 73.2 — Fix high-value findings in small behavior-preserving commits; gate
-      each (fmt/clippy/test).
-- [ ] 73.3 — Log unresolved findings with suggested fixes in NEXT_STEPS as a
+      allocation in hot render paths. Findings recorded in
+      `docs/review-ui-phase73-1.md`.
+- [x] 73.2 — Fix high-value findings in small behavior-preserving commits; gate
+      each (fmt/clippy/test). Landed as three commits: HIGH (H1–H3),
+      MEDIUM (M1–M20), LOW (L-items, constants, map/search fixes).
+- [x] 73.3 — Log unresolved findings with suggested fixes in NEXT_STEPS as a
       backlog section (future phases start at 74).
+
+### 73.3 backlog — deferred findings
+
+- **L7 — hardcoded font paths.** `FONT_CANDIDATES` in
+  `src/bin/lithe-ui/main.rs` lists absolute Noto font paths; only
+  `extra_fonts` is configurable. Suggested fix: derive candidates from a
+  configured font dir (e.g. `font_dir` in config), falling back to the
+  built-in list. Low priority; the current list works on standard Linux
+  installs.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
