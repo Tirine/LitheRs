@@ -2394,3 +2394,12 @@ Gate verdicts from the data:
   user's final turn (e.g. "Active skill communication-instructions apply to
   this reply") may improve adherence. Implement only if skill style/compliance
   drift becomes a measurable problem.
+
+
+## Session-scoped settings — improvement idea (2026-11-22)
+
+- Make all settings per-session instead of global: mode (chat vs agent), model
+  selection, reasoning effort, active skills, automations, and similar UI
+  state. Sessions would carry their own configuration snapshot and restore it
+  on switch. Not MVP-critical and large in scope; defer until after the current
+  backlog. (Current behavior: settings are global across sessions.)
