@@ -94,6 +94,7 @@ impl LitheApp {
     /// channel, cancellation token, and active-abort tracking (M1).
     fn spawn_agent_run(&mut self, messages: Vec<Value>) {
         let model = self.effective_model();
+        self.active_run_session = self.current_session_id.clone();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.timeline.events.clear();
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -118,6 +119,7 @@ impl LitheApp {
         if let Some(cancel) = &self.active_cancel {
             cancel.cancel();
         }
+        self.active_run_session = None;
         if let Some(abort) = self.active_abort.take() {
             abort.abort();
         }
@@ -136,6 +138,7 @@ impl LitheApp {
 
     pub(crate) fn finish_turn(&mut self) {
         self.loading = false;
+        self.active_run_session = None;
         self.active_abort = None;
         self.active_cancel = None;
         // Surface which deployment served this turn (routing visibility).

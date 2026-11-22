@@ -197,6 +197,19 @@ impl SessionStore {
         true
     }
 
+    /// Bump a session's `updated` timestamp so the list reorders to
+    /// most-recently-used first (e.g. when the user switches to it).
+    pub fn touch(&self, id: &str) {
+        let Some(mut meta) = self.list().into_iter().find(|m| m.id == id) else {
+            return;
+        };
+        meta.updated = now_millis();
+        let _ = std::fs::write(
+            self.meta_path(id),
+            serde_json::to_string_pretty(&meta).unwrap(),
+        );
+    }
+
     /// Delete a session; returns true if either file was removed.
     pub fn delete(&self, id: &str) -> bool {
         let mut removed = false;
@@ -332,5 +345,21 @@ mod tests {
         let metas = store.list();
         assert_eq!(metas[0].id, b);
         assert_eq!(metas[1].id, a);
+    }
+
+    #[test]
+    fn touch_bumps_updated_and_reorders() {
+        let (store, _tmp) = store();
+        let a = store.create("a");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let b = store.create("b");
+        // b is newest -> first.
+        assert_eq!(store.list()[0].id, b);
+        // Touching a moves it to the top.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        store.touch(&a);
+        let metas = store.list();
+        assert_eq!(metas[0].id, a);
+        assert_eq!(metas[1].id, b);
     }
 }

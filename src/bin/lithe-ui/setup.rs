@@ -71,6 +71,7 @@ impl LitheApp {
             model: DEFAULT_MODEL.to_string(),
             input: String::new(),
             loading: false,
+            active_run_session: None,
             queue: lithe_rs::utils::deque::HybridDeque::new(),
             visible,
             active_abort: None,

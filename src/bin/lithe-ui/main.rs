@@ -396,6 +396,9 @@ struct LitheApp {
     model:                         String,
     input:                         String,
     loading:                       bool,
+    /// Session owning the current run's loading indicator; `None` when no
+    /// run is active. The spinner shows only while viewing this session.
+    active_run_session:            Option<String>,
     queue: lithe_rs::utils::deque::HybridDeque<
         String,
         { lithe_rs::utils::budgets::ui::PENDING_QUEUE },

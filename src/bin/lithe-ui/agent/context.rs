@@ -18,6 +18,7 @@ impl LitheApp {
         match self.mode {
             Mode::Chat => {
                 let body = self.build_chat_body(&prompt);
+                self.active_run_session = self.current_session_id.clone();
                 let abort = self.session.send_on(&self.runtime.handle().clone(), body);
                 self.active_abort = Some(abort);
             },

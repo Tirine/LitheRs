@@ -133,6 +133,7 @@ impl LitheApp {
         self.mark_messages_changed();
         self.visible = self.messages.len().min(self.visible_messages);
         self.current_session_id = Some(id.to_string());
+        self.store.touch(id);
         self.scratchpad = self.store.load_scratchpad(id);
         self.scratchpad_dirty = false;
         self.clear_search();
@@ -331,7 +332,9 @@ impl LitheApp {
                         self.expanded_thinking.remove(&index);
                     }
                 }
-                if self.loading {
+                if self.loading
+                    && self.active_run_session.as_deref() == self.current_session_id.as_deref()
+                {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label("Thinking / streaming...");
