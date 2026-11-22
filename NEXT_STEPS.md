@@ -1268,6 +1268,7 @@ Phase 52's automations/send-later target.
   - [ ] 49.5.2 Manual smoke: create/switch/rename/delete sessions; expand lists lazily; page sizes take effect
     - [x] 49.5.2.1 Spinner shows only in the session owning a run (user-confirmed 2026-11-22)
     - [x] 49.5.2.2 Session list reorders to most-recently-used first; same-millisecond saves no longer misorder (fixed by monotonic `updated` bump)
+    - [x] 49.5.2.3 Harness tests cover New/Delete/rename render/MRU reorder (automated, 2026-11-22)
 
 ## Phase 50 — Proxy Status Snapshot, Footer & Routing Visibility
 
@@ -2375,7 +2376,6 @@ Gate verdicts from the data:
 - The data does not justify changing the spill growth factor; keep
   `SPILL_GROWTH_PERCENT = 200`.
 
-
 ## UI improvement suggestions (2026-11-22)
 
 - Message-list horizontal overflow: the conversation scroll area now enables
@@ -2387,7 +2387,6 @@ Gate verdicts from the data:
   to identify the offending widget, then either wrap it at the pane width or
   scope a per-item horizontal ScrollArea to it.
 
-
 ## Agent improvement suggestions (2026-11-22)
 
 - Per-turn skill reminder: skill instructions are injected once as a
@@ -2396,7 +2395,6 @@ Gate verdicts from the data:
   user's final turn (e.g. "Active skill communication-instructions apply to
   this reply") may improve adherence. Implement only if skill style/compliance
   drift becomes a measurable problem.
-
 
 ## Session-scoped settings — improvement idea (2026-11-22)
 

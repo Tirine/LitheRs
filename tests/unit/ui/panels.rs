@@ -355,3 +355,106 @@ fn harness_scratchpad_panel_renders() {
         "expected the Scratchpad panel to render"
     );
 }
+
+#[test]
+fn harness_session_new_button_creates_and_switches() {
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.sessions = true;
+    let before_id = app.current_session_id.clone().unwrap();
+    let before_count = app.store.list().len();
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("New")
+        .expect("new session button")
+        .click_accesskit();
+    harness.run();
+    assert_ne!(
+        harness.state().current_session_id.as_deref(),
+        Some(before_id.as_str()),
+        "New must switch to the created session"
+    );
+    assert_eq!(
+        harness.state().store.list().len(),
+        before_count + 1,
+        "New must create a session"
+    );
+}
+
+#[test]
+fn harness_session_delete_removes_and_switches() {
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.sessions = true;
+    let before_id = app.current_session_id.clone().unwrap();
+    let deleted_title = app
+        .store
+        .list()
+        .into_iter()
+        .find(|m| m.id == before_id)
+        .map(|m| m.title)
+        .unwrap();
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(harness.query_by_label(&deleted_title).is_some());
+    harness
+        .query_by_label("Delete")
+        .expect("delete button")
+        .click_accesskit();
+    harness.run();
+    assert!(
+        !harness.state().store.list().iter().any(|m| m.id == before_id),
+        "deleted session must leave the store"
+    );
+    assert!(
+        harness.query_by_label(&deleted_title).is_none(),
+        "deleted session must disappear from the rendered list"
+    );
+    assert!(
+        harness.state().current_session_id.is_some(),
+        "delete must leave a current session"
+    );
+}
+
+#[test]
+fn harness_session_switch_reorders_list_to_mru() {
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.sessions = true;
+    let alpha = app.store.create("Alpha");
+    let beta = app.store.create("Beta");
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("Beta")
+        .expect("beta session row")
+        .click_accesskit();
+    harness.run();
+    assert_eq!(
+        harness.state().current_session_id.as_deref(),
+        Some(beta.as_str())
+    );
+    let metas = harness.state().store.list();
+    assert_eq!(metas[0].id, beta, "clicked session must sort first");
+    let ids: Vec<String> = metas.iter().map(|m| m.id.clone()).collect();
+    let pos_beta = ids.iter().position(|i| *i == beta).unwrap();
+    let pos_alpha = ids.iter().position(|i| *i == alpha).unwrap();
+    assert!(pos_beta < pos_alpha, "Beta must stay above Alpha");
+}
+
+#[test]
+fn harness_session_rename_is_rendered() {
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.sessions = true;
+    let id = app.current_session_id.clone().unwrap();
+    let old_title = app.store.list()[0].title.clone();
+    app.store.rename(&id, "Renamed");
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness.query_by_label("Renamed").is_some(),
+        "renamed title must render in the session list"
+    );
+    assert!(
+        harness.query_by_label(&old_title).is_none(),
+        "old title must be gone"
+    );
+}
