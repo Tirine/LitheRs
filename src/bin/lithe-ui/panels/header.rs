@@ -69,6 +69,7 @@ impl LitheApp {
                     .selected_text(selected)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut effort, "off".to_string(), "Off");
+                        ui.selectable_value(&mut effort, "none".to_string(), "None");
                         ui.selectable_value(&mut effort, "minimal".to_string(), "Minimal");
                         ui.selectable_value(&mut effort, "low".to_string(), "Low");
                         ui.selectable_value(&mut effort, "medium".to_string(), "Medium");

@@ -330,10 +330,11 @@ pub struct UpstreamModel {
     /// Per-model reasoning effort injected into the upstream body when the
     /// client request does not set one. Sent as the OpenAI-standard
     /// `reasoning_effort` field (Gemini's OpenAI-compat endpoint maps it to
-    /// its `thinking_level`). Values: `minimal` | `low` | `medium` | `high`
-    /// | `xhigh` (`xhigh` only on gemini-4-hydrogen). If the upstream rejects
-    /// a request carrying the injected value (400/422), the proxy retries
-    /// once without it.
+    /// its `thinking_level`). Values: `none` | `minimal` | `low` | `medium`
+    /// | `high` | `xhigh` (`xhigh` only on gemini-4-hydrogen). `none`
+    /// explicitly disables thinking. If the upstream rejects a request
+    /// carrying the injected value (400/422), the proxy retries once without
+    /// it.
     #[serde(default)]
     pub reasoning_effort:           Option<String>,
     /// Fallback `thought_signature` injected into echoed function calls that
@@ -595,12 +596,12 @@ impl Config {
                 if let Some(effort) = &model.reasoning_effort
                     && !matches!(
                         effort.as_str(),
-                        "minimal" | "low" | "medium" | "high" | "xhigh"
+                        "none" | "minimal" | "low" | "medium" | "high" | "xhigh"
                     )
                 {
                     anyhow::bail!(
-                        "model '{}' (endpoint '{}') reasoning_effort must be 'minimal', 'low', \
-                         'medium', 'high', or 'xhigh'",
+                        "model '{}' (endpoint '{}') reasoning_effort must be 'none', 'minimal', \
+                         'low', 'medium', 'high', or 'xhigh'",
                         model.id,
                         endpoint.id
                     );

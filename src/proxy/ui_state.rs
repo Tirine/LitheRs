@@ -22,8 +22,9 @@ pub struct UiState {
     pub show_tool_calls:               Option<bool>,
     /// Whether reasoning/thinking blocks are rendered inside the conversation.
     pub show_reasoning:                Option<bool>,
-    /// Per-run reasoning effort override (`minimal`/`low`/`medium`/`high`/
-    /// `xhigh`); `None` means off (let the proxy's per-model config apply).
+    /// Per-run reasoning effort override (`none`/`minimal`/`low`/`medium`/
+    /// `high`/`xhigh`); `None` means off (let the proxy's per-model config
+    /// apply). `none` explicitly disables thinking.
     pub reasoning_effort:              Option<String>,
     /// Whether the session's scratchpad notes are fed to the agent as system
     /// context on each run (69.3).
@@ -58,7 +59,7 @@ pub fn save_ui_state(path: &Path, state: &UiState) -> std::io::Result<()> {
 /// yield the default (all `None`); individual fields may still be absent.
 /// Reasoning effort values the proxy and upstream models agree on; anything
 /// else in persisted state is stale/foreign and must not be forwarded.
-const VALID_REASONING_EFFORTS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
+const VALID_REASONING_EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
 
 /// Load persisted UI state from `path`. A missing/corrupt file and per-field
 /// parse failures yield the default (all `None`); individual fields may still
@@ -124,6 +125,16 @@ mod tests {
                 reasoning_effort:              Some("high".to_string()),
                 include_scratchpad_in_context: Some(true),
             }
+        );
+    }
+
+    #[test]
+    fn load_keeps_none_reasoning_effort() {
+        let path = temp_path("none-effort");
+        std::fs::write(&path, r#"{"reasoning_effort":"none"}"#).unwrap();
+        assert_eq!(
+            load_ui_state(&path).reasoning_effort.as_deref(),
+            Some("none")
         );
     }
 

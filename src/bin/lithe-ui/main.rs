@@ -457,9 +457,10 @@ struct LitheApp {
     /// When true, completed messages open with their Thinking block collapsed
     /// to a summary line; while streaming the block stays open (config).
     auto_fold_reasoning:           bool,
-    /// Per-run reasoning effort override for the active deployment (`minimal`/
-    /// `low`/`medium`/`high`/`xhigh`); `None` = off (let the proxy's config
-    /// apply). Persisted across restarts.
+    /// Per-run reasoning effort override for the active deployment (`none`/
+    /// `minimal`/`low`/`medium`/`high`/`xhigh`); `None` = off (let the
+    /// proxy's config apply). `none` explicitly disables thinking. Persisted
+    /// across restarts.
     reasoning_effort:              Option<String>,
     /// Message indices whose Thinking block the user has expanded (completed
     /// messages); streaming messages are always expanded regardless.

@@ -240,6 +240,23 @@ fn validate_rejects_unknown_reasoning_efforts() {
             }"#,
     );
     valid.validate().unwrap();
+
+    // "none" (explicitly disable thinking) is also accepted.
+    let none = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "reasoning_effort": "none" },
+                        ],
+                    },
+                ],
+            }"#,
+    );
+    none.validate().unwrap();
 }
 
 #[test]

@@ -134,8 +134,8 @@ impl AgentLoop {
     }
 
     /// Set a per-run reasoning-effort override injected into every request body
-    /// (`minimal`/`low`/`medium`/`high`/`xhigh`); `None` lets the proxy's
-    /// per-model config apply.
+    /// (`none`/`minimal`/`low`/`medium`/`high`/`xhigh`); `None` lets the
+    /// proxy's per-model config apply. `none` explicitly disables thinking.
     pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Self {
         self.reasoning_effort = effort;
         self

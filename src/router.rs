@@ -57,9 +57,9 @@ pub struct Deployment {
     /// lack a stored signature. `None` disables the fallback for this
     /// deployment.
     pub fallback_thought_signature: Option<String>,
-    /// Per-model reasoning effort (`minimal`/`low`/`medium`/`high`/`xhigh`)
-    /// injected upstream as `reasoning_effort` when the client request does
-    /// not set one. See `config::UpstreamModel`.
+    /// Per-model reasoning effort (`none`/`minimal`/`low`/`medium`/`high`/
+    /// `xhigh`) injected upstream as `reasoning_effort` when the client
+    /// request does not set one. See `config::UpstreamModel`.
     pub reasoning_effort:           Option<String>,
     /// Whether to request thinking/CoT tokens from the upstream. When true and
     /// no `reasoning_effort` is configured, a default `medium` effort is
