@@ -2384,3 +2384,13 @@ Gate verdicts from the data:
   `message_list scroll geometry` trace (content_width / inner_width / overflow)
   to identify the offending widget, then either wrap it at the pane width or
   scope a per-item horizontal ScrollArea to it.
+
+
+## Agent improvement suggestions (2026-11-22)
+
+- Per-turn skill reminder: skill instructions are injected once as a
+  `[Skills]` system message at the start of an agent run. The model can treat
+  that distant block as advisory, so a short reminder immediately before the
+  user's final turn (e.g. "Active skill communication-instructions apply to
+  this reply") may improve adherence. Implement only if skill style/compliance
+  drift becomes a measurable problem.
