@@ -59,6 +59,14 @@
         "security": [{ "AdminToken": [] }],
         "responses": { "200": { "description": "Thought signature cache" } }
       }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Prometheus metrics",
+        "description": "Process-wide counters plus per-deployment usage in Prometheus text format 0.0.4.",
+        "security": [{ "AdminToken": [] }],
+        "responses": { "200": { "description": "Prometheus text metrics" } }
+      }
     }
   },
   "components": {

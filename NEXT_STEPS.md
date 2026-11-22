@@ -1101,8 +1101,23 @@ per-key auth.
 - [x] Move the Python adapter files out of this repo — done: no adapter `.py`
       remains under the repo root; README reference removed
 - [ ] Per-API-key rate limiting or auth layer
-- [ ] Prometheus metrics endpoint (`/metrics`): counters for requests, tokens,
-      upstream errors, 429s, per-deployment latency histograms — backlog
+- [x] Prometheus metrics endpoint (`/metrics`): counters for requests, tokens,
+      upstream errors, 429s, per-deployment latency histograms — backlog. Implemented
+      as an always-on atomic registry in `src/proxy/metrics.rs` (independent of the
+      OTel instruments; recorded at the same call sites) plus a `GET /metrics`
+      handler (`src/proxy/prometheus.rs`) reusing the `admin_token` bearer check.
+      Families: `lithe_chat_requests_total`, `lithe_chat_requests_in_flight`,
+      `lithe_upstream_responses_total{status="2xx".."5xx"}`,
+      `lithe_upstream_429_total`, `lithe_rate_limit_blocks_total`,
+      `lithe_compaction_triggers_total`, `lithe_tokens_served_total`,
+      `lithe_upstream_ttfb_milliseconds` (cumulative histogram, ms buckets 10..10_000),
+      `lithe_deployment_requests_total`/`lithe_deployment_tokens_total` per deployment.
+      Tests: unit `ttfb_bucket_index_assigns_to_first_upper_bound`,
+      `scrape_prometheus_lists_all_families_and_reports_deltas`,
+      `label_value_escaping_handles_prometheus_specials`; boot-level integration
+      asserts 401 without token, 200 with, family presence, and >=2 2xx upstream
+      responses after the chat round-trips. Gates 2026-11-23: fmt/clippy clean;
+      `cargo test --lib --bins --tests` = 435 lib + 93 UI + 72 integration.
 
 ### Guidelines review additions (2026-11-13)
 

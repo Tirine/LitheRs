@@ -1088,6 +1088,7 @@ impl Router {
             group.limiter.lock().unwrap().record_tokens(now, tokens);
         }
         d.tokens_served.fetch_add(tokens, Ordering::Relaxed);
+        crate::proxy::metrics::tokens_served(tokens);
     }
 
     pub fn quota_groups(&self) -> Vec<Arc<QuotaGroup>> {

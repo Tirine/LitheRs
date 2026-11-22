@@ -57,15 +57,16 @@ backend has headroom, and wait cleanly when everything is throttled.
 
 ## Endpoints
 
-| Method | Path                   | Purpose                                                                    |
-| ------ | ---------------------- | -------------------------------------------------------------------------- |
-| GET    | `/healthz`             | liveness                                                                   |
-| GET    | `/openapi.json`        | OpenAPI 3.1 spec of this API surface                                       |
-| GET    | `/v1/models`           | list configured model ids                                                  |
-| GET    | `/v1/admin/status`     | per-deployment limit/cooldown/usage report (requires `admin_token`)        |
-| GET    | `/v1/admin/signatures` | thought-signature cache size + masked recent keys (requires `admin_token`) |
-| GET    | `/v1/admin/`           | built-in status dashboard (enabled when `admin_token` is set)              |
-| POST   | `/v1/chat/completions` | chat completions, streaming or not                                         |
+| Method | Path                   | Purpose                                                                                   |
+| ------ | ---------------------- | ----------------------------------------------------------------------------------------- |
+| GET    | `/healthz`             | liveness                                                                                  |
+| GET    | `/openapi.json`        | OpenAPI 3.1 spec of this API surface                                                      |
+| GET    | `/v1/models`           | list configured model ids                                                                 |
+| GET    | `/v1/admin/status`     | per-deployment limit/cooldown/usage report (requires `admin_token`)                       |
+| GET    | `/v1/admin/signatures` | thought-signature cache size + masked recent keys (requires `admin_token`)                |
+| GET    | `/v1/admin/`           | built-in status dashboard (enabled when `admin_token` is set)                             |
+| GET    | `/metrics`             | Prometheus text metrics (process counters + per-deployment usage; requires `admin_token`) |
+| POST   | `/v1/chat/completions` | chat completions, streaming or not                                                        |
 
 ## Configuration
 
@@ -334,6 +335,8 @@ Top-level settings:
   `http://localhost:4318`) that enables OpenTelemetry tracing of request flows
   (chat-completion handling, model selection, upstream calls, SSE lifecycle).
   Unset disables OTel export. Startup-only. Uses the OTLP/HTTP binary protocol.
+  Independent of OTel, `GET /metrics` (Prometheus text) is always available,
+  gated by `admin_token`.
 - `compaction_summarize_instruction`: custom instruction prompt used by
   compactors when summarizing oversized histories.
 - `tool_elision_placeholder`: placeholder text replacing elided tool results
@@ -346,14 +349,18 @@ Top-level settings:
   instructions as a `[Skills]` system message in agent mode. Sampling is deterministic (hash of the request
   counter), not random, so it reproduces for the same counter and needs no
   entropy source.
-- `admin_token`: optional bearer token protecting `GET /v1/admin/status` and
-  `GET /v1/admin/signatures` (`Authorization: Bearer <token>`). When unset,
-  the admin endpoints are disabled (404). The status endpoint reports per
-  deployment: current window usage (used/max per limit, seconds until clear),
-  cooldown-until, relay-failed status, spacing, and cumulative requests/tokens
-  served since start. The signatures endpoint reports cache size, capacity,
-  and up to five most-recent keys masked (`****…abcd`), never signature
-  contents.
+- `admin_token`: optional bearer token protecting `GET /v1/admin/status`,
+  `GET /v1/admin/signatures`, and `GET /metrics` (`Authorization: Bearer
+<token>`). When unset, the admin and metrics endpoints are disabled (404).
+  The status endpoint reports per deployment: current window usage (used/max
+  per limit, seconds until clear), cooldown-until, relay-failed status,
+  spacing, and cumulative requests/tokens served since start. The signatures
+  endpoint reports cache size, capacity, and up to five most-recent keys
+  masked (`****…abcd`), never signature contents. `/metrics` serves
+  always-on Prometheus text: process counters (chat requests, in-flight
+  gauge, upstream responses by status class, 429s, rate-limit blocks,
+  compaction triggers, tokens served, upstream TTFB histogram) plus
+  per-deployment request/token totals.
 - `extra_fonts` (default empty): extra font files (absolute or relative paths)
   loaded by the `lithe-ui` chat window as fallback fonts after the built-in
   system Noto fonts, so non-Latin scripts (CJK, Arabic, Cyrillic, …) render

@@ -242,6 +242,37 @@ async fn boot_gate_routes_and_hot_reload() {
         "SSE stream passes through, got: {stream_text}"
     );
 
+    // /metrics: Prometheus text format, gated by the admin token.
+    let unauth_metrics = client.get(format!("{base}/metrics")).send().await.unwrap();
+    assert_eq!(unauth_metrics.status(), StatusCode::UNAUTHORIZED);
+    let metrics = client
+        .get(format!("{base}/metrics"))
+        .header("Authorization", "Bearer boot-secret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(metrics.status(), StatusCode::OK);
+    let metrics_text = metrics.text().await.unwrap();
+    for family in [
+        "# TYPE lithe_chat_requests_total counter",
+        "# TYPE lithe_upstream_responses_total counter",
+        "# TYPE lithe_deployment_requests_total counter",
+        "# TYPE lithe_deployment_tokens_total counter",
+    ] {
+        assert!(
+            metrics_text.contains(family),
+            "missing {family} in /metrics:\n{metrics_text}"
+        );
+    }
+    // The non-stream and stream chats both round-tripped to the mock, so at
+    // least two 2xx upstream responses were recorded.
+    let twoxx = metrics_text
+        .lines()
+        .find(|l| l.starts_with("lithe_upstream_responses_total{status=\"2xx\"}"))
+        .expect("2xx upstream response line");
+    let n: u64 = twoxx.split(' ').next_back().unwrap().parse().unwrap();
+    assert!(n >= 2, "expected >=2 2xx upstream responses, got {twoxx}");
+
     // Hot-reload: extend the config with a second model; it must appear
     // without a restart. Rewriting the config file is exactly what the UI's
     // reload button does.

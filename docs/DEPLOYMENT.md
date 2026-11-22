@@ -22,8 +22,10 @@ curl http://127.0.0.1:31592/v1/models
 ```
 
 The admin dashboard/status endpoints (`/v1/admin/`, `/v1/admin/status`,
-`/v1/admin/signatures`) require the `Authorization: Bearer <admin_token>`
-header; they are disabled when `admin_token` is unset.
+`/v1/admin/signatures`) and the Prometheus scrape endpoint (`/metrics`)
+require the `Authorization: Bearer <admin_token>` header; they are disabled
+when `admin_token` is unset. Point a Prometheus scraper at `/metrics` with
+that bearer token; the text format is 0.0.4.
 
 ## Config-first behavior
 

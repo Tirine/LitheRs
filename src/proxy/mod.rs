@@ -14,6 +14,7 @@ pub mod metrics;
 pub mod openapi;
 pub mod paging;
 pub mod panels;
+pub mod prometheus;
 pub mod reserve;
 pub mod retry;
 pub mod sample;
@@ -70,6 +71,7 @@ use {
 pub use {
     admin::{admin_dashboard, admin_signatures, admin_status, healthz, list_models},
     openapi::openapi_json,
+    prometheus::metrics_scrape,
 };
 
 static REQ_COUNTER: AtomicU64 = AtomicU64::new(0);

@@ -241,6 +241,7 @@ async fn send_once_inner(
     tracing::Span::current().record("status", status.as_u16());
     tracing::Span::current().record("ttfb_ms", ttfb_ms);
     crate::proxy::metrics::upstream_response(status.as_u16());
+    crate::proxy::metrics::upstream_ttfb(ttfb_ms);
     let is_stream = body
         .get("stream")
         .and_then(|s| s.as_bool())

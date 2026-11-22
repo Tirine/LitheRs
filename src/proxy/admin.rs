@@ -40,7 +40,7 @@ pub async fn admin_dashboard(State(state): State<SharedState>) -> Response {
 /// Check the `Authorization: Bearer <token>` header against the config's
 /// `admin_token`. When no token is configured the admin endpoints are
 /// disabled (404).
-fn authorize_admin(state: &AppState, headers: &HeaderMap) -> Result<(), Box<Response>> {
+pub(crate) fn authorize_admin(state: &AppState, headers: &HeaderMap) -> Result<(), Box<Response>> {
     let Some(token) = &state.cfg().admin_token else {
         return Err(Box::new(error_response(
             StatusCode::NOT_FOUND,

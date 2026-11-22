@@ -15,6 +15,7 @@ use {
             chat_completions,
             healthz,
             list_models,
+            metrics_scrape,
             openapi_json,
         },
     },
@@ -114,6 +115,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/admin/", get(admin_dashboard))
         .route("/v1/admin/status", get(admin_status))
         .route("/v1/admin/signatures", get(admin_signatures))
+        .route("/metrics", get(metrics_scrape))
         .route("/v1/chat/completions", post(chat_completions))
         .with_state(state);
 
