@@ -4,38 +4,44 @@ impl LitheApp {
     pub(crate) fn sessions_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Sessions");
         ui.separator();
+        // The whole body scrolls as one unit so the rename controls, global
+        // search, and config view stay reachable on short panels.
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .max_height(ui.available_height())
+            .show(ui, |ui| {
+                // New + delete buttons. Rename is inline below when active.
+                ui.horizontal(|ui| {
+                    if ui.button("New").clicked() {
+                        let id = self.store.create("Untitled");
+                        self.switch_session(&id);
+                    }
+                    if ui.button("Delete").clicked()
+                        && let Some(id) = self.current_session_id.clone()
+                    {
+                        self.store.delete(&id);
+                        self.current_session_id = None;
+                        if let Some(next) = self.store.list().first().map(|m| m.id.clone()) {
+                            self.switch_session(&next);
+                        } else {
+                            let id = self.store.create("Untitled");
+                            self.messages.clear();
+                            self.mark_messages_changed();
+                            self.current_session_id = Some(id);
+                            self.scratchpad.clear();
+                            self.scratchpad_dirty = false;
+                        }
+                    }
+                });
 
-        // New + delete buttons. Rename is inline below when active.
-        ui.horizontal(|ui| {
-            if ui.button("New").clicked() {
-                let id = self.store.create("Untitled");
-                self.switch_session(&id);
-            }
-            if ui.button("Delete").clicked()
-                && let Some(id) = self.current_session_id.clone()
-            {
-                self.store.delete(&id);
-                self.current_session_id = None;
-                if let Some(next) = self.store.list().first().map(|m| m.id.clone()) {
-                    self.switch_session(&next);
-                } else {
-                    let id = self.store.create("Untitled");
-                    self.messages.clear();
-                    self.mark_messages_changed();
-                    self.current_session_id = Some(id);
-                    self.scratchpad.clear();
-                    self.scratchpad_dirty = false;
-                }
-            }
-        });
-
-        self.render_session_controls(ui);
-        ui.separator();
-        self.render_session_list(ui);
-        ui.separator();
-        self.render_global_search(ui);
-        ui.separator();
-        self.render_config_view(ui);
+                self.render_session_controls(ui);
+                ui.separator();
+                self.render_session_list(ui);
+                ui.separator();
+                self.render_global_search(ui);
+                ui.separator();
+                self.render_config_view(ui);
+            });
     }
 
     /// Inline session rename editor plus the Rename toggle (L25).
@@ -75,23 +81,21 @@ impl LitheApp {
     /// `session_list_visible_count` newest sessions; "Show
     /// more" reveals `session_list_page_size` more (L25).
     fn render_session_list(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let metas = self.store.list();
-            let visible_count = metas.len().min(self.session_list_visible_count);
-            for meta in metas.iter().take(visible_count) {
-                let is_current = self.current_session_id.as_deref() == Some(&meta.id);
-                if ui.selectable_label(is_current, &meta.title).clicked() {
-                    self.switch_session(&meta.id);
-                }
+        let metas = self.store.list();
+        let visible_count = metas.len().min(self.session_list_visible_count);
+        for meta in metas.iter().take(visible_count) {
+            let is_current = self.current_session_id.as_deref() == Some(&meta.id);
+            if ui.selectable_label(is_current, &meta.title).clicked() {
+                self.switch_session(&meta.id);
             }
-            if metas.len() > visible_count
-                && ui
-                    .button(format!("Show more… ({} more)", metas.len() - visible_count))
-                    .clicked()
-            {
-                self.session_list_visible_count += self.session_list_page_size;
-            }
-        });
+        }
+        if metas.len() > visible_count
+            && ui
+                .button(format!("Show more… ({} more)", metas.len() - visible_count))
+                .clicked()
+        {
+            self.session_list_visible_count += self.session_list_page_size;
+        }
     }
 
     /// Global search across all conversations (on-demand, no preload).
