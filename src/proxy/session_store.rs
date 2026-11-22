@@ -56,6 +56,15 @@ fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
+/// The next strictly-monotonic `updated` value: the larger of the wall clock
+/// and one past the newest existing timestamp. Guarantees each write sorts
+/// uniquely, so rapid same-millisecond activity still reorders by recency
+/// instead of falling back to the id tiebreak.
+fn next_updated(metas: &[SessionMeta]) -> u64 {
+    let max = metas.iter().map(|m| m.updated).max().unwrap_or(0);
+    now_millis().max(max + 1)
+}
+
 impl SessionStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         let dir = dir.into();
@@ -137,10 +146,11 @@ impl SessionStore {
             self.data_path(id),
             serde_json::to_string_pretty(data).unwrap(),
         );
-        let mut meta = self
-            .list()
-            .into_iter()
+        let metas = self.list();
+        let mut meta = metas
+            .iter()
             .find(|m| m.id == id)
+            .cloned()
             .unwrap_or_else(|| {
                 SessionMeta {
                     id:      id.to_string(),
@@ -149,7 +159,7 @@ impl SessionStore {
                     updated: now_millis(),
                 }
             });
-        meta.updated = now_millis();
+        meta.updated = next_updated(&metas);
         let _ = std::fs::write(
             self.meta_path(id),
             serde_json::to_string_pretty(&meta).unwrap(),
@@ -185,11 +195,12 @@ impl SessionStore {
 
     /// Rename a session; returns false if the session doesn't exist.
     pub fn rename(&self, id: &str, new_title: &str) -> bool {
-        let Some(mut meta) = self.list().into_iter().find(|m| m.id == id) else {
+        let metas = self.list();
+        let Some(mut meta) = metas.iter().find(|m| m.id == id).cloned() else {
             return false;
         };
         meta.title = new_title.to_string();
-        meta.updated = now_millis();
+        meta.updated = next_updated(&metas);
         let _ = std::fs::write(
             self.meta_path(id),
             serde_json::to_string_pretty(&meta).unwrap(),
@@ -200,10 +211,11 @@ impl SessionStore {
     /// Bump a session's `updated` timestamp so the list reorders to
     /// most-recently-used first (e.g. when the user switches to it).
     pub fn touch(&self, id: &str) {
-        let Some(mut meta) = self.list().into_iter().find(|m| m.id == id) else {
+        let metas = self.list();
+        let Some(mut meta) = metas.iter().find(|m| m.id == id).cloned() else {
             return;
         };
-        meta.updated = now_millis();
+        meta.updated = next_updated(&metas);
         let _ = std::fs::write(
             self.meta_path(id),
             serde_json::to_string_pretty(&meta).unwrap(),
@@ -361,5 +373,35 @@ mod tests {
         let metas = store.list();
         assert_eq!(metas[0].id, a);
         assert_eq!(metas[1].id, b);
+    }
+
+    #[test]
+    fn repro_repeated_last_click_ordering() {
+        // Regression: with all writes landing in the same millisecond, the
+        // clicked session must still sort first. Previously the id tiebreak
+        // could place it second (or lower), matching the reported UI flicker.
+        let (store, _tmp) = store();
+        for _ in 0..8 {
+            store.create("s");
+        }
+        let mut current = store.list()[0].id.clone();
+        for _ in 0..12 {
+            let metas = store.list();
+            let last = metas.last().unwrap().id.clone();
+            if last != current {
+                // UI switch_session: save previous (bumps it), then touch
+                // target.
+                store.save(&current, &[]);
+                store.touch(&last);
+                current = last;
+            }
+            let metas = store.list();
+            assert_eq!(
+                metas[0].id,
+                current,
+                "clicked session must sort first, got {:?}",
+                metas.iter().map(|m| &m.id).collect::<Vec<_>>()
+            );
+        }
     }
 }
