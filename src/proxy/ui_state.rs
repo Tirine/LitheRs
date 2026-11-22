@@ -56,6 +56,13 @@ pub fn save_ui_state(path: &Path, state: &UiState) -> std::io::Result<()> {
 
 /// Read the persisted state from `path`. Missing, unreadable, or invalid files
 /// yield the default (all `None`); individual fields may still be absent.
+/// Reasoning effort values the proxy and upstream models agree on; anything
+/// else in persisted state is stale/foreign and must not be forwarded.
+const VALID_REASONING_EFFORTS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
+
+/// Load persisted UI state from `path`. A missing/corrupt file and per-field
+/// parse failures yield the default (all `None`); individual fields may still
+/// be absent.
 pub fn load_ui_state(path: &Path) -> UiState {
     let Ok(bytes) = std::fs::read(path) else {
         return UiState::default();
@@ -73,6 +80,7 @@ pub fn load_ui_state(path: &Path) -> UiState {
         reasoning_effort:              value
             .get("reasoning_effort")
             .and_then(|e| e.as_str())
+            .filter(|e| VALID_REASONING_EFFORTS.contains(e))
             .map(str::to_string),
         include_scratchpad_in_context: value
             .get("include_scratchpad_in_context")
@@ -116,6 +124,28 @@ mod tests {
                 reasoning_effort:              Some("high".to_string()),
                 include_scratchpad_in_context: Some(true),
             }
+        );
+    }
+
+    #[test]
+    fn load_discards_invalid_reasoning_effort() {
+        let path = temp_path("bad-effort");
+
+        // A stale/foreign value (e.g. "Off" written by an older build) must
+        // not be forwarded upstream: every backend rejects it with a 400.
+        std::fs::write(&path, r#"{"reasoning_effort":"Off"}"#).unwrap();
+        assert_eq!(load_ui_state(&path).reasoning_effort, None);
+
+        // The toolbar's own "off" selection is stored as `None`, never as a
+        // string; tolerate it anyway.
+        std::fs::write(&path, r#"{"reasoning_effort":"off"}"#).unwrap();
+        assert_eq!(load_ui_state(&path).reasoning_effort, None);
+
+        // Valid values survive.
+        std::fs::write(&path, r#"{"reasoning_effort":"high"}"#).unwrap();
+        assert_eq!(
+            load_ui_state(&path).reasoning_effort.as_deref(),
+            Some("high")
         );
     }
 
