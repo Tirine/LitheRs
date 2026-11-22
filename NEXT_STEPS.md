@@ -1728,6 +1728,37 @@ assert the message-list scroll content stays within a 32px viewport tolerance
 Gate at commit (2026-11-21): fmt clean, clippy `-D warnings` clean, `cargo test
 --all-targets` 401 lib + 63 UI bin + 69 integration pass.
 
+### Resolved — git staging visible in workspace panel; auto-scan on panel open (2026-11-22)
+
+User report: after `git add`, the tree marker shows `+` but nothing appears in
+"Pending changes", and the panel only updates after discarding a change rather
+than on its own.
+
+Root cause: the "Pending changes" list is agent-produced edits (Phase 66.3
+review-before-apply), not git index state; git-staged files were only visible
+in Diffs. The auto-scan also only ran on the 30s poll interval while the panel
+was open, so opening the panel could show stale state.
+
+Fix (`src/bin/lithe-ui/panels/workspace.rs`, `agent/events.rs`,
+`src/proxy/agent/git_status.rs`):
+
+- New "Staged (git) (N)" collapsible lists index-staged paths (sorted via new
+  `git_status::staged_paths`) with per-file "Unstage" and "Unstage all"
+  actions (`git restore --staged`), re-running the scan in the same background
+  task so markers/diffs update after the index change.
+- The agent-edit list is renamed "Pending changes" → "Agent edits" so the two
+  concepts no longer collide.
+- The workspace scan starts immediately when the panel becomes visible
+  (`sync_workspace_scan` tracks visibility), doing exactly the work of the
+  "Refresh git status" button; the 30s poll interval is unchanged.
+
+Regression: `harness_workspace_shows_git_staged_section` renders the panel with
+an injected staged entry and asserts the section + row appear; `staged_paths`
+unit tests cover sort/filter behavior.
+
+Gate at commit (2026-11-22): fmt clean, clippy `-D warnings` clean, `cargo test
+--all-targets` 420 lib + 70 UI bin + 69 integration pass.
+
 - [ ] 61.8 — Manual verification
   - [x] 61.8.1 Paging to the top then hiding older messages (user, 2026-11-22)
   - [x] 61.8.1 Queue visibility/cancel while running (user, 2026-11-22)
