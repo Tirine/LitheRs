@@ -115,7 +115,10 @@ fn autofill_datetime_inserts_separator_after_complete_segments() {
     // "2026-01" completes month: '-' again.
     assert_eq!(super::autofill_datetime_separators("2026-01"), "2026-01-");
     // "2026-12-31" completes day: 'T'.
-    assert_eq!(super::autofill_datetime_separators("2026-12-31"), "2026-12-31T");
+    assert_eq!(
+        super::autofill_datetime_separators("2026-12-31"),
+        "2026-12-31T"
+    );
     // Hour and minute segments: ':' after each.
     assert_eq!(
         super::autofill_datetime_separators("2026-12-31T10"),
@@ -135,18 +138,30 @@ fn autofill_datetime_leaves_complete_or_partial_input_unchanged() {
         "2026-12-31T10:30:45Z"
     );
     // Mid-segment lengths are not boundaries.
-    assert_eq!(super::autofill_datetime_separators("2026-12-31T10:30:"), "2026-12-31T10:30:");
+    assert_eq!(
+        super::autofill_datetime_separators("2026-12-31T10:30:"),
+        "2026-12-31T10:30:"
+    );
     assert_eq!(super::autofill_datetime_separators("2026-1"), "2026-1");
     // Deleting a separator never forces it back.
-    assert_eq!(super::autofill_datetime_separators("2026-12-31T10:"), "2026-12-31T10:");
+    assert_eq!(
+        super::autofill_datetime_separators("2026-12-31T10:"),
+        "2026-12-31T10:"
+    );
 }
 
 #[test]
 fn panel_max_width_reserves_a_floor_per_other_window() {
     // 900px window, 5 reserved slots (central + 4 sibling panels): 5 floors.
-    assert_eq!(super::panel_max_width(900.0, 5), 900.0 - 5.0 * super::MIN_PANEL_SIZE);
+    assert_eq!(
+        super::panel_max_width(900.0, 5),
+        900.0 - 5.0 * super::MIN_PANEL_SIZE
+    );
     // One panel + central: one floor.
-    assert_eq!(super::panel_max_width(900.0, 1), 900.0 - super::MIN_PANEL_SIZE);
+    assert_eq!(
+        super::panel_max_width(900.0, 1),
+        900.0 - super::MIN_PANEL_SIZE
+    );
 }
 
 #[test]
@@ -160,12 +175,15 @@ fn panel_max_width_never_drops_below_the_floor() {
 fn chat_input_hint_omits_queue_when_none_queued() {
     assert_eq!(
         chat_input_hint(0),
-        "Type a message… (Enter send, Shift+Enter newline)"
+        "Type a message… (Enter send, Alt+Enter steer, Shift+Enter newline)"
     );
 }
 
 #[test]
 fn chat_input_hint_includes_queue_count_when_waiting() {
     let hint = chat_input_hint(3);
-    assert!(hint.contains("3 queued"), "hint should mention the queue, got {hint:?}");
+    assert!(
+        hint.contains("3 queued"),
+        "hint should mention the queue, got {hint:?}"
+    );
 }

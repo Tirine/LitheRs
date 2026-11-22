@@ -17,10 +17,13 @@ pub struct ChatSession {
 }
 
 /// Optional knobs for spawning an agent run.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct AgentRunOptions {
     /// Channel for structured events (tool calls, finish, cap, error).
     pub events:           Option<tokio::sync::mpsc::UnboundedSender<super::agent::AgentEvent>>,
+    /// Channel for steering messages: user prompts injected mid-run are
+    /// appended to the conversation before the next iteration's request.
+    pub steer:            Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
     /// Per-run reasoning-effort override; `None` lets the proxy's per-model
     /// config injection apply.
     pub reasoning_effort: Option<String>,
@@ -118,6 +121,9 @@ impl ChatSession {
             agent = agent.with_reasoning_effort(options.reasoning_effort);
             if let Some(events) = options.events {
                 agent = agent.with_events(events);
+            }
+            if let Some(steer) = options.steer {
+                agent = agent.with_steer(steer);
             }
             let outcome = match agent.run(&mut messages, Some(cancel)).await {
                 Ok(answer) => {

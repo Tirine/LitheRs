@@ -67,6 +67,34 @@ async fn mock_handler(
             .expect("sse body");
     }
 
+    // Steering marker (Alt+Enter smoke test): a user message carrying
+    // `STEER_NOW` tells the mock to finish. Without it the loop keeps getting
+    // tool calls, so the mid-run steering injection can be observed.
+    let wants_steer = body["messages"]
+        .as_array()
+        .map(|msgs| {
+            msgs.iter().any(|m| {
+                m.get("role").and_then(|r| r.as_str()) == Some("user")
+                    && m.get("content")
+                        .and_then(|c| c.as_str())
+                        .is_some_and(|c| c.contains("STEER_NOW"))
+            })
+        })
+        .unwrap_or(false);
+    if wants_steer {
+        return axum::Json(json!({
+            "id": "c",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "m",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "Steered ok"}
+            }]
+        }))
+        .into_response();
+    }
+
     let has_tool_result = body["messages"]
         .as_array()
         .map(|msgs| {

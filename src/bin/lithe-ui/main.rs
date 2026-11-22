@@ -410,6 +410,9 @@ struct LitheApp {
     visible:                       usize,
     active_abort:                  Option<tokio::task::AbortHandle>,
     active_cancel:                 Option<tokio_util::sync::CancellationToken>,
+    /// Sender for steering messages into the running agent loop (Alt+Enter);
+    /// `None` when no agent run is active.
+    active_steer_tx:               Option<tokio::sync::mpsc::UnboundedSender<String>>,
     run_stopped:                   bool,
     mode:                          Mode,
     agent_state:                   Arc<Mutex<AgentState>>,

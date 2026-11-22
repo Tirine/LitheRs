@@ -164,3 +164,80 @@ fn smoke_selection_button_appends_real_editor_selection() {
         app.input
     );
 }
+
+#[test]
+fn smoke_alt_enter_steers_running_agent() {
+    // 2026-11-22 (user): Alt+Enter steers a running agent — the draft is
+    // injected into the active run and shows up in the conversation
+    // immediately, instead of being queued behind it. The mock upstream only
+    // finishes once it sees the steering marker, proving the message reached
+    // the loop mid-run.
+    let (_rt, addr) = start_mock();
+    let (_dir, mut app) = test_app_with_config(&format!(
+        r#"{{
+            "listen_addr": "127.0.0.1:0",
+            "models": [
+                {{ "id": "ep", "base_url": "http://{addr}/v1",
+                   "upstream_models": [ {{ "id": "m", "tool_calling": true }} ] }}
+            ]
+        }}"#
+    ));
+    app.mode = Mode::Agent;
+    app.model = "m".to_string();
+    app.input = "USE_RUN_COMMAND work hard".to_string();
+
+    let mut harness = create_harness(app);
+    harness.run();
+    harness
+        .query_by_label("Send")
+        .expect("Send button")
+        .click_accesskit();
+
+    // Wait until the loop is inside the blocking `sleep 5` tool call, so the
+    // run is still live when we steer.
+    pump_until(&mut harness, |st| !st.pending_tool_calls.is_empty());
+    assert!(harness.state().loading, "the run must be active");
+
+    harness.state_mut().input = "STEER_NOW".to_string();
+    harness.run_steps(2);
+    let editor = harness
+        .query_all_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .next()
+        .expect("chat input");
+    editor.click();
+    harness.run_steps(2);
+    harness.key_press_modifiers(eframe::egui::Modifiers::ALT, eframe::egui::Key::Enter);
+    harness.run_steps(4);
+
+    assert!(
+        harness.state().input.is_empty(),
+        "draft clears after steering"
+    );
+    assert_eq!(harness.state().queue.len(), 0, "steering must not queue");
+    assert!(harness.state().loading, "the run keeps going, no restart");
+    assert!(
+        harness
+            .state()
+            .messages
+            .iter()
+            .any(|m| { m.role == "user" && m.content.contains("STEER_NOW") }),
+        "steering message appears in the conversation immediately"
+    );
+
+    // The mock only finishes once it saw the steering message, so completion
+    // proves the loop consumed it mid-run.
+    pump_until(&mut harness, |st| {
+        !st.loading
+            && st
+                .messages
+                .last()
+                .is_some_and(|m| m.role == "assistant" && !m.content.is_empty())
+    });
+    let app = harness.into_state();
+    let last = app.messages.last().expect("assistant message");
+    assert!(
+        last.content.contains("Steered ok"),
+        "expected the steering message to reach the loop, got {:?}",
+        last.content
+    );
+}

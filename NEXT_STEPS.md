@@ -1814,10 +1814,17 @@ Gate at commit (2026-11-22): fmt clean, clippy `-D warnings` clean, `cargo test
   output (48.4.2). Covered by `smoke_tool_result_expand_collapse_toggles_full_text`.
 - Chat input hint: always visible and includes the queued-message count when
   sends are waiting (57.7.2). Covered by the `chat_input_hint` unit tests.
+- Steering (2026-11-22): Alt+Enter injects the draft into a running agent
+  turn — it appears in the conversation immediately, is pushed to the live
+  loop via a steer channel, and is consumed before the next iteration's
+  request; it never queues and does not restart the run. When no agent run is
+  active, Alt+Enter behaves like Enter. Covered by
+  `smoke_alt_enter_steers_running_agent` (mock upstream only finishes after it
+  sees the steering marker) and `drain_steer_messages_*` unit tests.
 
-Gate at commits `c563546`/`b354d2f` (2026-11-22): fmt clean, clippy
-`-D warnings` clean, `cargo test --all-targets` 427 lib + 84 UI bin + 69
-integration pass.
+Gate at commit `3ea4dd7` + steering change (2026-11-22): fmt clean, clippy
+`-D warnings` clean, `cargo test --lib --bins --tests` 429 lib + 85 UI bin +
+69 integration pass.
 
 ## Phase 62 — Centralize customization flags: messages, injections, conversions
 

@@ -3287,7 +3287,7 @@ async fn agent_loop_executes_tools_and_returns_final_answer() {
         tmp.path().to_path_buf(),
     )));
 
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3329,7 +3329,7 @@ async fn agent_loop_emits_structured_events() {
     )));
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3435,7 +3435,7 @@ async fn agent_loop_stops_at_max_iterations() {
     let mut agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
     agent_state.register(Arc::new(EchoTool));
 
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3472,7 +3472,7 @@ async fn agent_loop_resumes_from_preserved_history_after_cap() {
     agent_state.register(Arc::new(EchoTool));
 
     // First run caps at 2 iterations.
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state.clone()),
         "m".to_string(),
@@ -3490,7 +3490,7 @@ async fn agent_loop_resumes_from_preserved_history_after_cap() {
     // Resume the SAME history with a fresh budget; the mock still never
     // finishes, so it caps again — proving the resume begins from preserved
     // history rather than a fresh conversation.
-    let resumed = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut resumed = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3567,7 +3567,7 @@ async fn agent_loop_reports_genuine_error_and_recovers_on_rerun() {
     let tmp = tempfile::TempDir::new().unwrap();
     let agent_state = lithe_rs::proxy::agent::AgentState::new(tmp.path().to_path_buf());
 
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state.clone()),
         "m".to_string(),
@@ -3584,7 +3584,7 @@ async fn agent_loop_reports_genuine_error_and_recovers_on_rerun() {
 
     // Try again: re-run with a distinct prompt so dedup doesn't hit the cache;
     // upstream has recovered, so it succeeds.
-    let retry = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut retry = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3697,7 +3697,7 @@ async fn agent_loop_reads_modifies_writes_file() {
         tmp.path().to_path_buf(),
     )));
 
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3890,7 +3890,7 @@ async fn agent_loop_applies_active_skill_overrides_to_request_body() {
     agent_state.register_skill(Arc::new(TestSkill("skill-x")));
     agent_state.activate_skill("skill-x");
 
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "default-model".to_string(),
@@ -3921,7 +3921,7 @@ async fn agent_loop_no_override_without_active_skill() {
     let state = make_state(cfg);
     let agent_state = lithe_rs::proxy::agent::AgentState::new(PathBuf::from("/ws"));
 
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),
@@ -3975,7 +3975,7 @@ async fn agent_loop_uses_native_tools() {
         tmp.path().to_path_buf(),
     )));
 
-    let agent = lithe_rs::proxy::agent::AgentLoop::new(
+    let mut agent = lithe_rs::proxy::agent::AgentLoop::new(
         state.0.clone(),
         Arc::new(agent_state),
         "m".to_string(),

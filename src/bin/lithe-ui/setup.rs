@@ -76,6 +76,7 @@ impl LitheApp {
             visible,
             active_abort: None,
             active_cancel: None,
+            active_steer_tx: None,
             run_stopped: false,
             mode,
             agent_state: Arc::new(Mutex::new(agent_state)),

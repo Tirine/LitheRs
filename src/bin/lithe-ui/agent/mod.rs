@@ -14,6 +14,41 @@ impl LitheApp {
         self.drain_queue();
     }
 
+    /// Inject the draft into the running turn (Alt+Enter). In agent mode the
+    /// message is pushed to the live loop and shown in the conversation
+    /// immediately; otherwise it behaves like a normal send.
+    pub(crate) fn steer(&mut self) {
+        let prompt = self.input.clone();
+        if prompt.trim().is_empty() {
+            return;
+        }
+        self.input.clear();
+        let Some(tx) = self.active_steer_tx.clone() else {
+            self.queue.push_back(prompt);
+            self.drain_queue();
+            return;
+        };
+        // Insert before the trailing assistant placeholder so the transcript
+        // reads user → steer → answer, in chronological order.
+        let idx = self
+            .messages
+            .iter()
+            .rposition(|m| m.role == "assistant" && m.content.is_empty())
+            .unwrap_or(self.messages.len());
+        self.messages.insert(
+            idx,
+            Message {
+                role:       "user".to_string(),
+                content:    prompt.clone(),
+                reasoning:  None,
+                tool_calls: Vec::new(),
+            },
+        );
+        self.mark_messages_changed();
+        self.save_history();
+        let _ = tx.send(prompt);
+    }
+
     /// Re-run the last user turn: drop the trailing assistant response (and
     /// any system messages after the last user prompt), then resend that
     /// prompt through the normal submit path.
@@ -100,6 +135,8 @@ impl LitheApp {
         let cancel = tokio_util::sync::CancellationToken::new();
         self.active_cancel = Some(cancel.clone());
         self.timeline.rx = Some(rx);
+        let (steer_tx, steer_rx) = tokio::sync::mpsc::unbounded_channel();
+        self.active_steer_tx = Some(steer_tx);
         let abort = self.session.run_agent_on_with_events(
             &self.runtime.handle().clone(),
             Arc::new(self.agent_state.lock().unwrap().clone()),
@@ -110,6 +147,7 @@ impl LitheApp {
                 events:           Some(tx),
                 reasoning_effort: self.reasoning_effort.clone(),
                 cancel:           Some(cancel),
+                steer:            Some(steer_rx),
             },
         );
         self.active_abort = Some(abort);
@@ -123,6 +161,7 @@ impl LitheApp {
         if let Some(abort) = self.active_abort.take() {
             abort.abort();
         }
+        self.active_steer_tx = None;
         self.run_stopped = true;
         // Keep started-but-unfinished tool calls visible, marked interrupted,
         // so the user sees what Stop cut off instead of it silently
@@ -141,6 +180,7 @@ impl LitheApp {
         self.active_run_session = None;
         self.active_abort = None;
         self.active_cancel = None;
+        self.active_steer_tx = None;
         // Surface which deployment served this turn (routing visibility).
         let route_model = if self.model == DEFAULT_MODEL {
             "any"

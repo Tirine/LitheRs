@@ -7,9 +7,18 @@ impl LitheApp {
         let input_id = ui.scope_id().with("chat_input");
         let input_focused = ui.memory(|m| m.focused() == Some(input_id));
 
-        // Intercept plain Enter before the MultiEdit sees it. Shift+Enter
-        // passes through to the editor, which inserts a newline.
+        // Intercept Alt+Enter (steer) and plain Enter (submit) before the
+        // MultiEdit sees them. Shift+Enter passes through to the editor,
+        // which inserts a newline.
         let mut submit_after = false;
+        let mut steer_after = false;
+        if input_focused
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            && ui.input(|i| i.modifiers.alt)
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Enter))
+        {
+            steer_after = true;
+        }
         if input_focused
             && ui.input(|i| i.key_pressed(egui::Key::Enter))
             && !ui.input(|i| i.modifiers.shift)
@@ -79,6 +88,9 @@ impl LitheApp {
             });
         if submit_after {
             self.submit();
+        }
+        if steer_after {
+            self.steer();
         }
         ui.horizontal(|ui| {
             if ui.button("Send").clicked() {

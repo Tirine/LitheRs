@@ -10,7 +10,7 @@ use {
     },
     serde_json::{Value, json},
     std::sync::Arc,
-    tokio::sync::mpsc::UnboundedSender,
+    tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender},
     tokio_util::sync::CancellationToken,
 };
 
@@ -56,6 +56,9 @@ pub struct AgentLoop {
     max_iterations:   usize,
     /// Optional channel for structured events (tool calls, finish, cap, error).
     events:           Option<UnboundedSender<AgentEvent>>,
+    /// Optional channel for steering messages: user prompts injected mid-run
+    /// are appended to the conversation before the next iteration's request.
+    steer:            Option<UnboundedReceiver<String>>,
     /// Per-run reasoning-effort override; `None` lets the proxy's per-model
     /// config injection apply.
     reasoning_effort: Option<String>,
@@ -112,6 +115,17 @@ fn should_prepend_skill_instructions(
         })
 }
 
+/// Append any pending steering messages as user messages before the next
+/// iteration's request. Messages arrive through `steer` (Alt+Enter in the UI)
+/// and are consumed in arrival order.
+fn drain_steer_messages(steer: &mut Option<UnboundedReceiver<String>>, messages: &mut Vec<Value>) {
+    if let Some(rx) = steer {
+        while let Ok(msg) = rx.try_recv() {
+            messages.push(json!({"role": "user", "content": msg}));
+        }
+    }
+}
+
 impl AgentLoop {
     pub fn new(
         state: Arc<AppState>,
@@ -129,6 +143,7 @@ impl AgentLoop {
                 max_iterations
             },
             events: None,
+            steer: None,
             reasoning_effort: None,
         }
     }
@@ -147,6 +162,13 @@ impl AgentLoop {
         self
     }
 
+    /// Attach a steering channel; each pending message is appended as a user
+    /// message before the next iteration's request (mid-run intervention).
+    pub fn with_steer(mut self, steer: UnboundedReceiver<String>) -> Self {
+        self.steer = Some(steer);
+        self
+    }
+
     fn emit(&self, event: AgentEvent) {
         if let Some(tx) = &self.events {
             let _ = tx.send(event);
@@ -159,7 +181,7 @@ impl AgentLoop {
     /// during the run stays in the array, so callers can resume from it after
     /// [`AgentRunError::CapReached`].
     pub async fn run(
-        &self,
+        &mut self,
         messages: &mut Vec<Value>,
         cancel: Option<CancellationToken>,
     ) -> Result<String, AgentRunError> {
@@ -208,6 +230,7 @@ impl AgentLoop {
             if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
                 return Err(AgentRunError::Other("Agent cancelled by user".to_string()));
             }
+            drain_steer_messages(&mut self.steer, messages);
 
             // Construct request body for complete_chat, applying any active
             // skill overrides and the per-run reasoning-effort override.
@@ -316,7 +339,7 @@ impl AgentLoop {
 #[cfg(test)]
 mod tests {
     use {
-        super::{build_agent_body, should_prepend_skill_instructions},
+        super::{build_agent_body, drain_steer_messages, should_prepend_skill_instructions},
         crate::config::SkillOverride,
         serde_json::json,
     };
@@ -369,6 +392,26 @@ mod tests {
             &None,
         );
         assert_eq!(body["tools"][0]["function"]["name"], "f");
+    }
+
+    #[test]
+    fn drain_steer_messages_appends_in_arrival_order() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send("first".to_string()).unwrap();
+        tx.send("second".to_string()).unwrap();
+        let mut messages = vec![json!({"role": "user", "content": "original"})];
+        drain_steer_messages(&mut Some(rx), &mut messages);
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[1]["content"], "first");
+        assert_eq!(messages[2]["content"], "second");
+    }
+
+    #[test]
+    fn drain_steer_messages_noop_when_none_pending() {
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut messages = vec![json!({"role": "user", "content": "original"})];
+        drain_steer_messages(&mut Some(rx), &mut messages);
+        assert_eq!(messages.len(), 1);
     }
 
     #[test]
