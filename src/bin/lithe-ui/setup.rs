@@ -1,5 +1,14 @@
 use crate::*;
 
+/// Result of bootstrapping the session store: the store, the active session
+/// id, its messages, and the initial visible-message count (L27).
+pub(crate) struct SessionBootstrap {
+    pub(crate) store:              SessionStore,
+    pub(crate) current_session_id: Option<String>,
+    pub(crate) messages:           Vec<Message>,
+    pub(crate) visible:            usize,
+}
+
 impl LitheApp {
     pub(crate) fn new(
         boot: bootstrap::Bootstrapped,
@@ -11,7 +20,12 @@ impl LitheApp {
         let mut models = shared.router().chat_model_ids();
         models.insert(0, DEFAULT_MODEL.to_string());
 
-        let (store, current_session_id, messages, visible) = Self::bootstrap_session_store(
+        let SessionBootstrap {
+            store,
+            current_session_id,
+            messages,
+            visible,
+        } = Self::bootstrap_session_store(
             &PathBuf::from(&config.history_file),
             &config.session_dir,
             config.visible_messages,
@@ -102,7 +116,7 @@ impl LitheApp {
             search: SearchState::default(),
             tool_test: ToolTestState::default(),
             pending: PendingState {
-                send_later_delay: 1,
+                send_later_delay: DEFAULT_SEND_LATER_DELAY,
                 send_later_unit: lithe_rs::proxy::delay::DelayUnit::Minutes,
                 last_refresh: std::time::Instant::now(),
                 ..Default::default()
@@ -111,7 +125,7 @@ impl LitheApp {
             timeline: TimelineState::default(),
             workspace: WorkspaceState {
                 root: workspace_root,
-                last_refresh: std::time::Instant::now(),
+                next_scan_at: std::time::Instant::now(),
                 ..Default::default()
             },
         };
@@ -150,7 +164,7 @@ impl LitheApp {
         history_path: &PathBuf,
         session_dir: &str,
         visible_messages: usize,
-    ) -> (SessionStore, Option<String>, Vec<Message>, usize) {
+    ) -> SessionBootstrap {
         let store = SessionStore::new(session_dir);
         let metas = store.list();
         let current_session_id = if metas.is_empty() {
@@ -172,7 +186,12 @@ impl LitheApp {
             Vec::new()
         };
         let visible = messages.len().min(visible_messages);
-        (store, current_session_id, messages, visible)
+        SessionBootstrap {
+            store,
+            current_session_id,
+            messages,
+            visible,
+        }
     }
 
     /// Register the built-in tools and load skills from `.agents/skills/`.
@@ -229,36 +248,58 @@ impl LitheApp {
         let session_dir = PathBuf::from(self.session_dir.clone());
         let runtime_handle = self.runtime.handle().clone();
         runtime_handle.spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(1));
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(
+                BACKGROUND_TICKER_INTERVAL_SECS,
+            ));
+            // Disk-backed state is loaded once and refreshed only when the file
+            // mtime changes, so the tick does not hit the disk every second
+            // (L6). Due evaluation still runs every tick against the cached
+            // state.
+            let mut pending_cache: Option<(
+                std::time::SystemTime,
+                Vec<lithe_rs::proxy::scheduler::PendingSend>,
+            )> = None;
+            let mut automations_cache: Option<(
+                std::time::SystemTime,
+                Vec<lithe_rs::proxy::automation::Automation>,
+            )> = None;
             loop {
                 ticker.tick().await;
-                let path = lithe_rs::proxy::scheduler::pending_path(&session_dir);
-                let pending = lithe_rs::proxy::scheduler::load_pending(&path);
                 let now = lithe_rs::proxy::scheduler::now_secs();
-                let (due, rest) = lithe_rs::proxy::scheduler::partition_due(&pending, now);
-                if !due.is_empty() {
-                    for item in due {
-                        let _ = tx.send(item);
+
+                let pending_path = lithe_rs::proxy::scheduler::pending_path(&session_dir);
+                reload_if_mtime_changed(&pending_path, &mut pending_cache, |p| {
+                    lithe_rs::proxy::scheduler::load_pending(p)
+                });
+                if let Some((_, pending)) = &mut pending_cache {
+                    let (due, rest) = lithe_rs::proxy::scheduler::partition_due(pending, now);
+                    if !due.is_empty() {
+                        for item in due {
+                            let _ = tx.send(item);
+                        }
+                        log_io_error(
+                            "save_pending",
+                            lithe_rs::proxy::scheduler::save_pending(&pending_path, &rest),
+                        );
+                        *pending = rest;
                     }
-                    log_io_error(
-                        "save_pending",
-                        lithe_rs::proxy::scheduler::save_pending(&path, &rest),
-                    );
                 }
 
-                // Automations: advance, persist the mutated state, and ship due
-                // runs to the UI.
                 let auto_path = lithe_rs::proxy::automation::automations_path(&session_dir);
-                let mut automations = lithe_rs::proxy::automation::load_automations(&auto_path);
-                let due_runs = lithe_rs::proxy::automation::advance(&mut automations, now);
-                if !due_runs.is_empty() {
-                    for run in due_runs {
-                        let _ = auto_tx.send(run);
+                reload_if_mtime_changed(&auto_path, &mut automations_cache, |p| {
+                    lithe_rs::proxy::automation::load_automations(p)
+                });
+                if let Some((_, automations)) = &mut automations_cache {
+                    let due_runs = lithe_rs::proxy::automation::advance(automations, now);
+                    if !due_runs.is_empty() {
+                        for run in due_runs {
+                            let _ = auto_tx.send(run);
+                        }
+                        log_io_error(
+                            "save_automations",
+                            lithe_rs::proxy::automation::save_automations(&auto_path, automations),
+                        );
                     }
-                    log_io_error(
-                        "save_automations",
-                        lithe_rs::proxy::automation::save_automations(&auto_path, &automations),
-                    );
                 }
             }
         });
@@ -281,5 +322,26 @@ impl LitheApp {
         };
         let path = ui_state::ui_state_path(std::path::Path::new(&self.session_dir));
         log_io_error("save_ui_state", ui_state::save_ui_state(&path, &state));
+    }
+}
+
+/// Reload `cache` from `path` when the file's mtime changed since the cached
+/// load (or when nothing is cached yet). Keeps the background ticker off the
+/// disk while the files are untouched (L6).
+fn reload_if_mtime_changed<T>(
+    path: &std::path::Path,
+    cache: &mut Option<(std::time::SystemTime, T)>,
+    load: impl Fn(&std::path::Path) -> T,
+) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        // File gone (e.g. cleared externally): drop the cached state so no
+        // stale due items are served from a deleted file.
+        *cache = None;
+        return;
+    };
+    let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+    let stale = cache.as_ref().map(|(t, _)| *t != mtime).unwrap_or(true);
+    if stale {
+        *cache = Some((mtime, load(path)));
     }
 }

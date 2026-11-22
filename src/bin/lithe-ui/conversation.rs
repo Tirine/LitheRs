@@ -28,7 +28,10 @@ impl LitheApp {
     pub(crate) fn conversation_messages(&self) -> Vec<serde_json::Value> {
         self.messages
             .iter()
-            .map(|m| serde_json::to_value(SessionMessage::from(m)).unwrap())
+            .map(|m| {
+                serde_json::to_value(SessionMessage::from(m))
+                    .expect("SessionMessage serialization cannot fail")
+            })
             .collect()
     }
 
@@ -96,23 +99,22 @@ impl LitheApp {
             ui.label(text);
             return;
         }
-        let mut cursor = 0usize;
-        for r in refs.iter() {
-            if r.start > cursor {
-                ui.label(&text[cursor..r.start]);
-            }
-            if ui
-                .link(&text[r.start..r.end])
-                .on_hover_text("Open in editor")
-                .clicked()
-            {
-                *open_requested = Some(r.clone());
-            }
-            cursor = r.end;
-        }
-        if cursor < text.len() {
-            ui.label(&text[cursor..]);
-        }
+        let ranges: Vec<(usize, usize)> = refs.iter().map(|r| (r.start, r.end)).collect();
+        let mut hit_index = 0usize;
+        for_each_segment(
+            ui,
+            text,
+            &ranges,
+            |ui, plain| {
+                ui.label(plain);
+            },
+            |ui, hit| {
+                if ui.link(hit).on_hover_text("Open in editor").clicked() {
+                    *open_requested = Some(refs[hit_index].clone());
+                }
+                hit_index += 1;
+            },
+        );
     }
 
     /// Persist current session and load another one (lazily: only the selected
@@ -194,7 +196,7 @@ impl LitheApp {
             return;
         }
         let metas = self.store.list();
-        let mut sessions: Vec<(String, String, Vec<String>)> = Vec::new();
+        let mut sessions: Vec<lithe_rs::proxy::search::SessionSearchInput> = Vec::new();
         for meta in metas {
             let messages: Vec<String> = self
                 .store
@@ -202,7 +204,11 @@ impl LitheApp {
                 .into_iter()
                 .map(|m| m.content)
                 .collect();
-            sessions.push((meta.id, meta.title, messages));
+            sessions.push(lithe_rs::proxy::search::SessionSearchInput {
+                id: meta.id,
+                title: meta.title,
+                messages,
+            });
         }
         self.search.global_hits = lithe_rs::proxy::search::find_global_hits(
             &sessions,
@@ -227,7 +233,7 @@ impl LitheApp {
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.search.query)
                     .hint_text("find in this conversation")
-                    .desired_width(180.0),
+                    .desired_width(SEARCH_BAR_WIDTH),
             );
             if resp.changed() {
                 self.recompute_search();
@@ -466,28 +472,25 @@ impl LitheApp {
                             // instead of the layout collapsing toward
                             // content. `with_layout` only claims the
                             // height the text actually uses.
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
-                                |ui| {
-                                    for span in spans {
-                                        match span {
-                                            markdown::Span::Text(t) => {
-                                                self.render_text_with_references(
-                                                    ui,
-                                                    t,
-                                                    &mut actions.open_requested,
-                                                );
-                                            },
-                                            markdown::Span::InlineCode(c) => {
-                                                ui.code(c);
-                                            },
-                                            markdown::Span::Bold(b) => {
-                                                ui.strong(b);
-                                            },
-                                        }
+                            wrapped_pane(ui, |ui| {
+                                for span in spans {
+                                    match span {
+                                        markdown::Span::Text(t) => {
+                                            self.render_text_with_references(
+                                                ui,
+                                                t,
+                                                &mut actions.open_requested,
+                                            );
+                                        },
+                                        markdown::Span::InlineCode(c) => {
+                                            ui.code(c);
+                                        },
+                                        markdown::Span::Bold(b) => {
+                                            ui.strong(b);
+                                        },
                                     }
-                                },
-                            );
+                                }
+                            });
                         },
                         markdown::Block::CodeBlock { lang, code } => {
                             ui.add_space(4.0);
@@ -511,17 +514,14 @@ impl LitheApp {
                             // Wrap at the pane width like a paragraph; a flat
                             // `ui.label` keeps its natural width and widens
                             // the scroll content.
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
-                                |ui| {
-                                    ui.label("•");
-                                    self.render_text_with_references(
-                                        ui,
-                                        item,
-                                        &mut actions.open_requested,
-                                    );
-                                },
-                            );
+                            wrapped_pane(ui, |ui| {
+                                ui.label("•");
+                                self.render_text_with_references(
+                                    ui,
+                                    item,
+                                    &mut actions.open_requested,
+                                );
+                            });
                         },
                     }
                 }
@@ -634,9 +634,9 @@ impl LitheApp {
             let mut calls: Vec<_> = self.pending_tool_calls.iter().collect();
             calls.sort_by(|a, b| a.0.cmp(b.0));
             for (_call_id, call) in calls {
-                let (badge, badge_color) = tool_badge(&call.name);
+                let badge = tool_badge(&call.name);
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(badge_color, badge);
+                    ui.colored_label(badge.color, badge.label);
                     ui.monospace(format!("{}({})", call.name, call.arguments));
                     if call.interrupted {
                         ui.weak("(stopped)");
@@ -693,6 +693,41 @@ impl LitheApp {
     }
 }
 
+/// Render `content` split at the given byte ranges: plain text before/between/
+/// after ranges goes through `plain`, each range through `hit`. Both segment
+/// walks in this file (reference links, search highlights) share this shape
+/// (L2).
+fn for_each_segment(
+    ui: &mut egui::Ui,
+    content: &str,
+    ranges: &[(usize, usize)],
+    mut plain: impl FnMut(&mut egui::Ui, &str),
+    mut hit: impl FnMut(&mut egui::Ui, &str),
+) {
+    let mut cursor = 0usize;
+    for &(s, e) in ranges {
+        if s > cursor {
+            plain(ui, &content[cursor..s]);
+        }
+        if e > s {
+            hit(ui, &content[s..e]);
+        }
+        cursor = e;
+    }
+    if cursor < content.len() {
+        plain(ui, &content[cursor..]);
+    }
+}
+
+/// Run `f` inside a left-to-right wrap layout, so paragraphs and list items
+/// track the real pane width instead of collapsing to content width (L3).
+fn wrapped_pane(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
+    ui.with_layout(
+        egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+        f,
+    );
+}
+
 /// Render `content` with matched ranges highlighted. `is_current` uses a
 /// stronger background for the active match.
 fn render_search_highlighted(
@@ -707,19 +742,17 @@ fn render_search_highlighted(
         SEARCH_MATCH_BACKGROUND
     };
     ui.horizontal_wrapped(|ui| {
-        let mut cursor = 0;
-        for &(s, e) in ranges {
-            if s > cursor {
-                ui.label(&content[cursor..s]);
-            }
-            if e > s {
-                ui.label(egui::RichText::new(&content[s..e]).background_color(bg));
-            }
-            cursor = e;
-        }
-        if cursor < content.len() {
-            ui.label(&content[cursor..]);
-        }
+        for_each_segment(
+            ui,
+            content,
+            ranges,
+            |ui, plain| {
+                ui.label(plain);
+            },
+            |ui, hit| {
+                ui.label(egui::RichText::new(hit).background_color(bg));
+            },
+        );
     });
 }
 

@@ -48,6 +48,15 @@ pub struct GlobalHit {
     pub snippet:       String,
 }
 
+/// One session's id, title, and message texts, as consumed by global search.
+/// Keeps the session triple in a named type instead of an ad-hoc tuple
+/// (review L28).
+pub struct SessionSearchInput {
+    pub id:       String,
+    pub title:    String,
+    pub messages: Vec<String>,
+}
+
 /// Build a human-readable snippet around the first match in `content`.
 fn snippet_around(content: &str, query: &str, use_regex: bool, radius: usize) -> String {
     let Some(&(start, end)) = match_ranges(content, query, use_regex).first() else {
@@ -87,7 +96,7 @@ fn trim_ellipsis(orig: &str, cut: String) -> String {
 /// `limit` hits in session order. Sessions are scanned lazily one at a time;
 /// no global index is built or preloaded.
 pub fn find_global_hits(
-    sessions: &[(String, String, Vec<String>)],
+    sessions: &[SessionSearchInput],
     query: &str,
     use_regex: bool,
     limit: usize,
@@ -96,12 +105,12 @@ pub fn find_global_hits(
         return Vec::new();
     }
     let mut hits = Vec::new();
-    'outer: for (session_id, session_title, messages) in sessions {
-        for message_index in find_matching_indices(messages, query, use_regex) {
-            let content = &messages[message_index];
+    'outer: for session in sessions {
+        for message_index in find_matching_indices(&session.messages, query, use_regex) {
+            let content = &session.messages[message_index];
             hits.push(GlobalHit {
-                session_id: session_id.clone(),
-                session_title: session_title.clone(),
+                session_id: session.id.clone(),
+                session_title: session.title.clone(),
                 message_index,
                 snippet: snippet_around(content, query, use_regex, 60),
             });
@@ -115,7 +124,13 @@ pub fn find_global_hits(
 
 #[cfg(test)]
 mod tests {
-    use super::{find_global_hits, find_matching_indices, match_ranges, snippet_around};
+    use super::{
+        SessionSearchInput,
+        find_global_hits,
+        find_matching_indices,
+        match_ranges,
+        snippet_around,
+    };
 
     #[test]
     fn literal_match_is_case_insensitive() {
@@ -159,21 +174,21 @@ mod tests {
     #[test]
     fn global_search_scans_sessions_on_demand_and_orders_hits() {
         let sessions = vec![
-            (
-                "s1".to_string(),
-                "First".to_string(),
-                vec!["no".to_string(), "has needle".to_string()],
-            ),
-            (
-                "s2".to_string(),
-                "Second".to_string(),
-                vec!["needle here".to_string()],
-            ),
-            (
-                "s3".to_string(),
-                "Third".to_string(),
-                vec!["irrelevant".to_string()],
-            ),
+            SessionSearchInput {
+                id:       "s1".to_string(),
+                title:    "First".to_string(),
+                messages: vec!["no".to_string(), "has needle".to_string()],
+            },
+            SessionSearchInput {
+                id:       "s2".to_string(),
+                title:    "Second".to_string(),
+                messages: vec!["needle here".to_string()],
+            },
+            SessionSearchInput {
+                id:       "s3".to_string(),
+                title:    "Third".to_string(),
+                messages: vec!["irrelevant".to_string()],
+            },
         ];
         let hits = find_global_hits(&sessions, "needle", false, 10);
         assert_eq!(hits.len(), 2);
@@ -187,16 +202,16 @@ mod tests {
     #[test]
     fn global_search_respects_limit_and_empty_query() {
         let sessions = vec![
-            (
-                "s1".to_string(),
-                "First".to_string(),
-                vec!["hit one".to_string(), "hit two".to_string()],
-            ),
-            (
-                "s2".to_string(),
-                "Second".to_string(),
-                vec!["hit three".to_string()],
-            ),
+            SessionSearchInput {
+                id:       "s1".to_string(),
+                title:    "First".to_string(),
+                messages: vec!["hit one".to_string(), "hit two".to_string()],
+            },
+            SessionSearchInput {
+                id:       "s2".to_string(),
+                title:    "Second".to_string(),
+                messages: vec!["hit three".to_string()],
+            },
         ];
         assert_eq!(find_global_hits(&sessions, "hit", false, 2).len(), 2);
         assert!(find_global_hits(&sessions, "hit", false, 0).is_empty());

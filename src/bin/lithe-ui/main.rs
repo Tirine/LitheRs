@@ -51,7 +51,71 @@ mod setup;
 mod types;
 mod util;
 
-pub(crate) use {types::*, util::*};
+pub(crate) use {
+    types::{
+        AgentOutcome,
+        AutomationDraft,
+        Message,
+        MessageRenderCache,
+        Mode,
+        PendingToolCall,
+        SkillOverrideDraft,
+        SummarizeOutcome,
+    },
+    util::{
+        AGENT_TIMELINE_DEFAULT_WIDTH,
+        AUTOMATION_NAME_WIDTH,
+        AUTOMATION_PROMPT_WIDTH,
+        BACKGROUND_TICKER_INTERVAL_SECS,
+        CHAT_INPUT_MAX_ROWS,
+        CONTEXT_USAGE_BAR_WIDTH,
+        CONTEXT_USAGE_WARN_FRAC,
+        DATETIME_FORMAT_HINT,
+        DEFAULT_AUTOMATION_INTERVAL_VALUE,
+        DEFAULT_MODEL,
+        DEFAULT_SEND_LATER_DELAY,
+        DEFAULT_SIDE_PANEL_WIDTH,
+        DEFAULT_VIEWPORT_SIZE,
+        FILE_EDITOR_BOTTOM_RESERVE,
+        FILE_EDITOR_HEIGHT,
+        FileReference,
+        GIT_MODIFIED_COLOR,
+        GIT_STAGED_COLOR,
+        GIT_UNTRACKED_COLOR,
+        GLOBAL_SEARCH_WIDTH,
+        MAX_EVENT_LOG_LEN,
+        MAX_GLOBAL_SEARCH_HITS,
+        MESSAGE_LIST_BOTTOM_RESERVE,
+        MIN_CENTRAL_WIDTH,
+        REFERENCE_CACHE_MAX,
+        SEARCH_BAR_WIDTH,
+        SEARCH_CURRENT_BACKGROUND,
+        SEARCH_MATCH_BACKGROUND,
+        SELECTION_CONTEXT_MAX_LEN,
+        SESSION_RENAME_WIDTH,
+        SIDE_PANEL_MAX_WIDTH,
+        SKILL_OVERRIDE_MAX_TOKENS_WIDTH,
+        SKILL_OVERRIDE_MODEL_WIDTH,
+        SKILL_OVERRIDE_TEMP_WIDTH,
+        TIMELINE_RESULT_SNIPPET_LEN,
+        TOOL_RESULT_SNIPPET_LEN,
+        TOOL_TEST_NUMBER_WIDTH,
+        TOOL_TEST_TEXT_WIDTH,
+        TREE_DIR_CACHE_MAX,
+        UI_LISTS_REFRESH_INTERVAL_SECS,
+        build_tool_step,
+        draft_visual_rows,
+        find_file_references,
+        line_start_byte_index,
+        load_history,
+        log_io_error,
+        reasoning_summary,
+        tool_badge,
+        tool_kind_badge,
+        truncate_chars,
+        truncated_history_for_retry,
+    },
+};
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -75,7 +139,7 @@ fn main() -> eframe::Result<()> {
     bootstrap::spawn_reload(boot.state.0.clone(), config_path.clone());
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 700.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size(DEFAULT_VIEWPORT_SIZE),
         ..Default::default()
     };
     eframe::run_native(
@@ -122,40 +186,51 @@ fn install_fonts(ctx: &egui::Context, extra: &[String]) {
 
     // Configured fonts go first in the fallback chain, so a user's preferred
     // font wins over the built-in candidates for the glyphs it covers.
-    for (i, path) in extra.iter().enumerate() {
-        let Ok(bytes) = std::fs::read(path) else {
-            tracing::warn!(path, "extra font missing; skipping");
-            continue;
-        };
-        let name = format!("extra-font-{i}");
-        fonts
-            .font_data
-            .insert(name.clone(), egui::FontData::from_owned(bytes).into());
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            if let Some(list) = fonts.families.get_mut(&family) {
-                list.push(name.clone());
-            }
-        }
-        installed += 1;
-    }
-
-    for (i, path) in FONT_CANDIDATES.iter().enumerate() {
-        let Ok(bytes) = std::fs::read(path) else {
-            continue;
-        };
-        let name = format!("noto-fallback-{i}");
-        fonts
-            .font_data
-            .insert(name.clone(), egui::FontData::from_owned(bytes).into());
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            if let Some(list) = fonts.families.get_mut(&family) {
-                list.push(name.clone());
-            }
-        }
-        installed += 1;
-    }
+    installed += install_fonts_from(
+        &mut fonts,
+        extra.iter().map(std::path::Path::new),
+        "extra-font",
+        true,
+    );
+    installed += install_fonts_from(
+        &mut fonts,
+        FONT_CANDIDATES.iter().map(|&s| std::path::Path::new(s)),
+        "noto-fallback",
+        false,
+    );
     tracing::info!(installed, "installed fallback fonts for non-Latin scripts");
     ctx.set_fonts(fonts);
+}
+
+/// Register `paths` as fallback fonts under `prefix`-named entries, returning
+/// how many loaded. Missing files are skipped; when `warn_missing` is set a
+/// warning is logged (L4).
+fn install_fonts_from<'a>(
+    fonts: &mut egui::FontDefinitions,
+    paths: impl Iterator<Item = &'a std::path::Path>,
+    prefix: &str,
+    warn_missing: bool,
+) -> usize {
+    let mut installed = 0usize;
+    for (i, path) in paths.enumerate() {
+        let Ok(bytes) = std::fs::read(path) else {
+            if warn_missing {
+                tracing::warn!(?path, "extra font missing; skipping");
+            }
+            continue;
+        };
+        let name = format!("{prefix}-{i}");
+        fonts
+            .font_data
+            .insert(name.clone(), egui::FontData::from_owned(bytes).into());
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push(name.clone());
+            }
+        }
+        installed += 1;
+    }
+    installed
 }
 
 /// Open-file editor state: the open file, its content and target line, the
@@ -206,12 +281,12 @@ struct SearchState {
 /// input buffers (M19).
 #[derive(Default)]
 struct ToolTestState {
-    tool:      Option<String>,
-    model:     Option<FormModel>,
-    model_for: Option<String>,
-    texts:     HashMap<String, String>,
-    bools:     HashMap<String, bool>,
-    result:    String,
+    tool:             Option<String>,
+    model:            Option<FormModel>,
+    model_loaded_for: Option<String>,
+    texts:            HashMap<String, String>,
+    bools:            HashMap<String, bool>,
+    result:           String,
 }
 
 /// Send-later scheduling and the cached pending-send list (M19).
@@ -268,7 +343,8 @@ struct WorkspaceState {
     /// Arc bump instead of a deep clone (M11).
     git_entries:  Arc<HashMap<PathBuf, FileStatus>>,
     diffs:        Vec<lithe_rs::proxy::agent::git_status::FileDiff>,
-    last_refresh: std::time::Instant,
+    /// Earliest time the next workspace scan may start (L18).
+    next_scan_at: std::time::Instant,
     rx:           Option<tokio::sync::mpsc::UnboundedReceiver<(GitStatus, Vec<FileDiff>)>>,
 }
 
@@ -277,7 +353,7 @@ impl Default for PendingState {
         Self {
             due:                 VecDeque::new(),
             rx:                  None,
-            send_later_delay:    1,
+            send_later_delay:    DEFAULT_SEND_LATER_DELAY,
             send_later_unit:     lithe_rs::proxy::delay::DelayUnit::Minutes,
             send_later_datetime: String::new(),
             show_schedule_form:  false,
@@ -294,7 +370,7 @@ impl Default for WorkspaceState {
             git_status:   lithe_rs::proxy::agent::git_status::GitStatus::default(),
             git_entries:  Arc::new(HashMap::new()),
             diffs:        Vec::new(),
-            last_refresh: std::time::Instant::now(),
+            next_scan_at: std::time::Instant::now(),
             rx:           None,
         }
     }

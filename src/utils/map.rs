@@ -62,6 +62,14 @@ impl<K, V, const N: usize> FixedMap<K, V, N> {
             index: 0,
         }
     }
+
+    /// Returns a mutable iterator over the map's values.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
+        self.buf[..self.len].iter_mut().map(|slot| {
+            // Safety: index < len, so the entry is initialized.
+            unsafe { &mut (*slot.as_mut_ptr()).1 }
+        })
+    }
 }
 
 impl<K: Eq, V, const N: usize> FixedMap<K, V, N> {
@@ -310,6 +318,14 @@ impl<K: Eq + Hash, V, const N: usize> HybridMap<K, V, N> {
         let old = hm.insert(k, v);
         self.state = HybridMapState::Spill(hm);
         old
+    }
+
+    /// Returns a mutable iterator over the map's values.
+    pub fn values_mut(&mut self) -> Box<dyn Iterator<Item = &mut V> + '_> {
+        match &mut self.state {
+            HybridMapState::Inline(map) => Box::new(map.values_mut()),
+            HybridMapState::Spill(map) => Box::new(map.values_mut()),
+        }
     }
 
     /// Returns an iterator over the map's entries.

@@ -96,17 +96,11 @@ impl LitheApp {
         match read.execute(&json!({"path": path})) {
             Ok(text) => {
                 tracing::debug!(path, len = text.len(), "open file in editor");
-                self.editor.open_file = Some(path.to_string());
-                self.editor.edited_content = text;
-                self.editor.open_file_line = None;
-                self.editor.pending_scroll_line = None;
+                self.set_open_file(path, text);
             },
             Err(e) => {
                 tracing::warn!(path, error = %e, "failed to open file in editor");
-                self.editor.open_file = Some(path.to_string());
-                self.editor.edited_content = format!("# Error reading file\n{e}");
-                self.editor.open_file_line = None;
-                self.editor.pending_scroll_line = None;
+                self.set_open_file(path, format!("# Error reading file\n{e}"));
             },
         }
         let components: Vec<&str> = path.split('/').collect();
@@ -122,6 +116,15 @@ impl LitheApp {
             self.editor.expanded_dirs.insert(prefix.clone());
         }
         self.editor.highlight_path = Some(path.to_string());
+    }
+
+    /// Set the open-file editor state: path, content, and a reset cursor jump
+    /// (L1).
+    fn set_open_file(&mut self, path: &str, content: String) {
+        self.editor.open_file = Some(path.to_string());
+        self.editor.edited_content = content;
+        self.editor.open_file_line = None;
+        self.editor.pending_scroll_line = None;
     }
 
     /// Render the git status marker for a file-tree entry.

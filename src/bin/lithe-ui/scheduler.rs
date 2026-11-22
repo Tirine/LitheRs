@@ -39,7 +39,7 @@ impl LitheApp {
                 Some(secs) => secs,
                 None => {
                     return format!(
-                        "invalid datetime {:?} — expected YYYY-MM-DDTHH:MM[:SS]Z",
+                        "invalid datetime {:?} — expected {DATETIME_FORMAT_HINT}",
                         self.pending.send_later_datetime.trim()
                     );
                 },
@@ -140,6 +140,9 @@ impl LitheApp {
         }
         if draft.prompt.trim().is_empty() {
             return Err("prompt required".to_string());
+        }
+        if draft.use_interval && draft.use_datetime {
+            return Err("choose either an interval or an absolute datetime, not both".to_string());
         }
 
         let interval_secs = if draft.use_interval {

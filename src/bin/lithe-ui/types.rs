@@ -185,7 +185,7 @@ impl AutomationDraft {
             prompt:            String::new(),
             enabled:           true,
             use_interval:      true,
-            interval_value:    1,
+            interval_value:    DEFAULT_AUTOMATION_INTERVAL_VALUE,
             interval_unit:     lithe_rs::proxy::delay::DelayUnit::Hours,
             use_datetime:      false,
             datetime:          String::new(),

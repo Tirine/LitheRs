@@ -24,9 +24,9 @@ impl LitheApp {
             ui.weak("no files touched yet");
         } else {
             for file in working.iter() {
-                let (badge, color) = tool_kind_badge(file.kind);
+                let badge = tool_kind_badge(file.kind);
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(color, badge);
+                    ui.colored_label(badge.color, badge.label);
                     if ui.small_button(&file.path).clicked() {
                         self.open_file_by_path(&file.path);
                     }

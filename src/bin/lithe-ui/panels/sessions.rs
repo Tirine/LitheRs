@@ -29,17 +29,26 @@ impl LitheApp {
             }
         });
 
-        // Inline rename editor.
+        self.render_session_controls(ui);
+        ui.separator();
+        self.render_session_list(ui);
+        ui.separator();
+        self.render_global_search(ui);
+        ui.separator();
+        self.render_config_view(ui);
+    }
+
+    /// Inline session rename editor plus the Rename toggle (L25).
+    fn render_session_controls(&mut self, ui: &mut egui::Ui) {
         if self.renaming_session {
-            let mut new_title = self.rename_buffer.clone();
             let resp = ui.add(
-                egui::TextEdit::singleline(&mut new_title)
+                egui::TextEdit::singleline(&mut self.rename_buffer)
                     .hint_text("New session name")
-                    .desired_width(120.0),
+                    .desired_width(SESSION_RENAME_WIDTH),
             );
             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 if let Some(id) = self.current_session_id.clone() {
-                    self.store.rename(&id, new_title.trim());
+                    self.store.rename(&id, self.rename_buffer.trim());
                 }
                 self.renaming_session = false;
             }
@@ -60,11 +69,12 @@ impl LitheApp {
                     .unwrap_or_default();
             }
         }
-        ui.separator();
+    }
 
-        // Lazy conversation list: metadata only. Show
-        // `session_list_visible_count` newest sessions; "Show
-        // more" reveals `session_list_page_size` more.
+    /// Lazy conversation list: metadata only. Show
+    /// `session_list_visible_count` newest sessions; "Show
+    /// more" reveals `session_list_page_size` more (L25).
+    fn render_session_list(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let metas = self.store.list();
             let visible_count = metas.len().min(self.session_list_visible_count);
@@ -82,16 +92,17 @@ impl LitheApp {
                 self.session_list_visible_count += self.session_list_page_size;
             }
         });
-        ui.separator();
+    }
 
-        // Global search across all conversations (on-demand, no
-        // preload). Results open the owning session at the hit.
+    /// Global search across all conversations (on-demand, no preload).
+    /// Results open the owning session at the hit (L25).
+    fn render_global_search(&mut self, ui: &mut egui::Ui) {
         ui.collapsing("Search all sessions", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.search.global_query)
                         .hint_text("search all conversations")
-                        .desired_width(140.0),
+                        .desired_width(GLOBAL_SEARCH_WIDTH),
                 );
                 if resp.changed() {
                     self.recompute_global_search();
@@ -125,12 +136,12 @@ impl LitheApp {
                 }
             }
         });
-        ui.separator();
+    }
 
-        // Read-only effective-config view with a hot-reload trigger.
-        // The snapshot is rendered from the live
-        // `Config` behind the state lock, so it
-        // reflects the last applied reload.
+    /// Read-only effective-config view with a hot-reload trigger. The snapshot
+    /// is rendered from the live `Config` behind the state lock, so it
+    /// reflects the last applied reload (L25).
+    fn render_config_view(&mut self, ui: &mut egui::Ui) {
         ui.collapsing("Config", |ui| {
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 let lines = {

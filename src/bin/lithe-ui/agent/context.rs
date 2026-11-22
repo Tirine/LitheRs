@@ -10,12 +10,7 @@ impl LitheApp {
             reasoning:  None,
             tool_calls: Vec::new(),
         });
-        self.messages.push(Message {
-            role:       "assistant".to_string(),
-            content:    String::new(),
-            reasoning:  None,
-            tool_calls: Vec::new(),
-        });
+        self.push_assistant_placeholder();
         self.mark_messages_changed();
         self.loading = true;
         self.run_stopped = false;
@@ -52,7 +47,7 @@ impl LitheApp {
         let mut messages: Vec<Value> = self
             .messages
             .iter()
-            .take(self.messages.len().saturating_sub(1))
+            .take(self.conversation_len_before_placeholder())
             .filter(|m| !m.content.is_empty())
             .map(|m| json!({"role": m.role, "content": m.content}))
             .collect();
@@ -62,6 +57,21 @@ impl LitheApp {
         }
         messages
     }
+
+    /// Append the empty trailing assistant message the stream/agent fills in.
+    /// The request builders exclude it via
+    /// `conversation_len_before_placeholder` (L23).
+    pub(crate) fn push_assistant_placeholder(&mut self) {
+        self.messages.push(Message {
+            role:       "assistant".to_string(),
+            content:    String::new(),
+            reasoning:  None,
+            tool_calls: Vec::new(),
+        });
+    }
+
+    /// Number of messages before the trailing assistant placeholder (L20).
+    fn conversation_len_before_placeholder(&self) -> usize { self.messages.len().saturating_sub(1) }
 
     /// Snippet for the "+ File" context button: the open file's path.
     pub(crate) fn file_context_snippet(&self) -> Option<String> {

@@ -16,17 +16,16 @@ impl LitheApp {
                 }
                 ui.selectable_value(&mut self.tool_test.tool, None, "none");
             });
-        if self.tool_test.tool != self.tool_test.model_for {
+        if self.tool_test.tool != self.tool_test.model_loaded_for {
             match self.tool_test.tool.clone() {
                 Some(name) => self.load_tool_test(&name),
                 None => {
                     self.tool_test.model = None;
-                    self.tool_test.model_for = None;
+                    self.tool_test.model_loaded_for = None;
                 },
             }
         }
         if let Some(model) = &self.tool_test.model {
-            let model = model.clone();
             for field in &model.fields {
                 ui.horizontal_wrapped(|ui| {
                     let label = if field.required {
@@ -38,14 +37,16 @@ impl LitheApp {
                     match field.kind {
                         FieldKind::Text => {
                             let buf = self.tool_test.texts.entry(field.name.clone()).or_default();
-                            ui.add(egui::TextEdit::singleline(buf).desired_width(180.0));
+                            ui.add(
+                                egui::TextEdit::singleline(buf).desired_width(TOOL_TEST_TEXT_WIDTH),
+                            );
                         },
                         FieldKind::Number => {
                             let buf = self.tool_test.texts.entry(field.name.clone()).or_default();
                             ui.add(
                                 egui::TextEdit::singleline(buf)
                                     .hint_text("number")
-                                    .desired_width(80.0),
+                                    .desired_width(TOOL_TEST_NUMBER_WIDTH),
                             );
                         },
                         FieldKind::Boolean => {
@@ -96,7 +97,7 @@ impl LitheApp {
         };
         let Some(schema) = schema else {
             self.tool_test.result = format!("unknown tool: {name}");
-            self.tool_test.model_for = self.tool_test.tool.clone();
+            self.tool_test.model_loaded_for = self.tool_test.tool.clone();
             return;
         };
         match FormModel::from_schema(&schema) {
@@ -121,7 +122,7 @@ impl LitheApp {
             },
             Err(e) => self.tool_test.result = format!("form error: {e}"),
         }
-        self.tool_test.model_for = self.tool_test.tool.clone();
+        self.tool_test.model_loaded_for = self.tool_test.tool.clone();
     }
 
     /// Collect the form values and run the selected tool.

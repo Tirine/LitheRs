@@ -73,20 +73,20 @@ impl LitheApp {
                 .iter()
                 .map(|event| {
                     let (kind, detail) = event.timeline_row();
-                    let (badge, color) = tool_kind_badge(kind);
+                    let badge = tool_kind_badge(kind);
                     (
-                        badge,
-                        color,
-                        truncate_chars(&detail, TIMELINE_RESULT_SNIPPET_LEN),
+                        badge.label,
+                        badge.color,
+                        truncate_chars(&detail, TIMELINE_RESULT_SNIPPET_LEN).into_owned(),
                     )
                 })
                 .collect();
             self.timeline.event_rows_cache = Some(Arc::new(rows));
         }
         let rows = self.timeline.event_rows_cache.clone().unwrap();
-        for (badge, color, detail) in rows.iter() {
+        for (label, color, detail) in rows.iter() {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(*color, *badge);
+                ui.colored_label(*color, *label);
                 ui.label(detail);
             });
         }

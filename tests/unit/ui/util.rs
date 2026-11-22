@@ -99,8 +99,11 @@ fn reasoning_summary_keeps_short_text_unchanged() {
 
 #[test]
 fn reasoning_summary_truncates_long_text_with_ellipsis() {
-    let long = "x".repeat(super::REASONING_SUMMARY_LEN + 10);
+    let long = "x".repeat(crate::util::REASONING_SUMMARY_LEN + 10);
     let summary = super::reasoning_summary(&long);
     assert!(summary.ends_with('…'), "expected ellipsis suffix");
-    assert_eq!(summary.chars().count(), super::REASONING_SUMMARY_LEN + 1);
+    assert_eq!(
+        summary.chars().count(),
+        crate::util::REASONING_SUMMARY_LEN + 1
+    );
 }

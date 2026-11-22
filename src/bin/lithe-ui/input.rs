@@ -126,7 +126,7 @@ impl LitheApp {
                 ui.label("or absolute UTC:");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.pending.send_later_datetime)
-                        .hint_text("YYYY-MM-DDTHH:MM[:SS]Z"),
+                        .hint_text(DATETIME_FORMAT_HINT),
                 );
                 if ui.button("Schedule").clicked() {
                     let status = self.schedule_send_later();
@@ -139,7 +139,7 @@ impl LitheApp {
                 && lithe_rs::proxy::scheduler::parse_utc_datetime(&self.pending.send_later_datetime)
                     .is_none()
             {
-                ui.weak("datetime ignored: expected YYYY-MM-DDTHH:MM[:SS]Z");
+                ui.weak(format!("datetime ignored: expected {DATETIME_FORMAT_HINT}"));
             }
         }
     }
@@ -192,14 +192,14 @@ impl LitheApp {
         };
         if let Some(max_tokens) = window {
             let frac = (tokens as f32) / (max_tokens as f32);
-            let color = if frac > 0.8 {
+            let color = if frac > CONTEXT_USAGE_WARN_FRAC {
                 egui::Color32::LIGHT_RED
             } else {
                 egui::Color32::LIGHT_GREEN
             };
             ui.add(
                 egui::ProgressBar::new(frac.min(1.0))
-                    .desired_width(100.0)
+                    .desired_width(CONTEXT_USAGE_BAR_WIDTH)
                     .fill(color)
                     .text(format!("{}/{} ({:.0}%)", tokens, max_tokens, frac * 100.0)),
             );

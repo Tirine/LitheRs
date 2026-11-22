@@ -29,7 +29,7 @@ impl LitheApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.model)
                                 .hint_text("default")
-                                .desired_width(160.0),
+                                .desired_width(SKILL_OVERRIDE_MODEL_WIDTH),
                         );
                     });
                     ui.horizontal_wrapped(|ui| {
@@ -37,13 +37,13 @@ impl LitheApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.temperature)
                                 .hint_text("unset")
-                                .desired_width(60.0),
+                                .desired_width(SKILL_OVERRIDE_TEMP_WIDTH),
                         );
                         ui.label("Max tokens:");
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.max_tokens)
                                 .hint_text("unset")
-                                .desired_width(80.0),
+                                .desired_width(SKILL_OVERRIDE_MAX_TOKENS_WIDTH),
                         );
                     });
                 });

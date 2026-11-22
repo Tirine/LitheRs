@@ -3,13 +3,8 @@
 // `super::` refers to the binary's crate root and helpers are module-scoped.
 
 use {
-    super::{
-        MAX_STORED_TOOL_RESULT_LEN,
-        Message,
-        TOOL_RESULT_SNIPPET_LEN,
-        build_tool_step,
-        truncate_chars,
-    },
+    super::{Message, TOOL_RESULT_SNIPPET_LEN, build_tool_step, truncate_chars},
+    crate::util::MAX_STORED_TOOL_RESULT_LEN,
     eframe::egui::MissingGlyphPolicy,
     egui_kittest::kittest::Queryable,
     lithe_rs::proxy::agent::AgentEvent,

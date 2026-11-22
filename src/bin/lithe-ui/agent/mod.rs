@@ -71,12 +71,7 @@ impl LitheApp {
         if let Some(system) = self.scratchpad_system_message() {
             history.insert(0, system);
         }
-        self.messages.push(Message {
-            role:       "assistant".to_string(),
-            content:    String::new(),
-            reasoning:  None,
-            tool_calls: Vec::new(),
-        });
+        self.push_assistant_placeholder();
         self.mark_messages_changed();
         self.loading = true;
         self.run_stopped = false;
@@ -132,15 +127,8 @@ impl LitheApp {
         // disappearing. Late Finished events are dropped by
         // `record_agent_tool_step` while `run_stopped` is set, so these
         // rows stay interrupted.
-        let ids: Vec<String> = self
-            .pending_tool_calls
-            .iter()
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            if let Some(call) = self.pending_tool_calls.get_mut(&id) {
-                call.interrupted = true;
-            }
+        for call in self.pending_tool_calls.values_mut() {
+            call.interrupted = true;
         }
         self.loading = false;
         self.drain_queue();

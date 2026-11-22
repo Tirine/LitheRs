@@ -63,14 +63,8 @@ impl LitheApp {
             if self.state.0.router().model_supports_reasoning(model_arg) {
                 ui.separator();
                 ui.label("Effort");
-                let mut effort = self
-                    .reasoning_effort
-                    .clone()
-                    .unwrap_or_else(|| "off".to_string());
-                let selected = match self.reasoning_effort.as_deref() {
-                    None => "Off",
-                    Some(e) => e,
-                };
+                let selected = self.reasoning_effort.as_deref().unwrap_or("Off");
+                let mut effort = selected.to_string();
                 egui::ComboBox::from_id_salt("effort_picker")
                     .selected_text(selected)
                     .show_ui(ui, |ui| {

@@ -45,6 +45,38 @@ pub(crate) const MIN_CENTRAL_WIDTH: f32 = 460.0;
 pub(crate) const DEFAULT_SIDE_PANEL_WIDTH: f32 = 220.0;
 /// Default width of the agent timeline (right) panel.
 pub(crate) const AGENT_TIMELINE_DEFAULT_WIDTH: f32 = 320.0;
+/// Default inner viewport size for the window (L8).
+pub(crate) const DEFAULT_VIEWPORT_SIZE: [f32; 2] = [900.0, 700.0];
+/// Delay value used when the send-later form opens (L8).
+pub(crate) const DEFAULT_SEND_LATER_DELAY: u64 = 1;
+/// Interval value used by a new automation draft (L8).
+pub(crate) const DEFAULT_AUTOMATION_INTERVAL_VALUE: u64 = 1;
+/// Seconds between background scheduler/automation ticks (L8).
+pub(crate) const BACKGROUND_TICKER_INTERVAL_SECS: u64 = 1;
+/// Seconds between pending/automation list refreshes while the UI is open (L9).
+pub(crate) const UI_LISTS_REFRESH_INTERVAL_SECS: u64 = 1;
+/// Fraction of the context window at which the usage bar turns red (L9).
+pub(crate) const CONTEXT_USAGE_WARN_FRAC: f32 = 0.8;
+/// Width of the context-window usage progress bar (L9).
+pub(crate) const CONTEXT_USAGE_BAR_WIDTH: f32 = 100.0;
+/// Width of the in-conversation search input (L9).
+pub(crate) const SEARCH_BAR_WIDTH: f32 = 180.0;
+/// Width of the inline rename editor in the sessions panel (L9).
+pub(crate) const SESSION_RENAME_WIDTH: f32 = 120.0;
+/// Width of the global search input (L9).
+pub(crate) const GLOBAL_SEARCH_WIDTH: f32 = 140.0;
+/// Widths of the skill-override model/temperature/max-tokens inputs (L9).
+pub(crate) const SKILL_OVERRIDE_MODEL_WIDTH: f32 = 160.0;
+pub(crate) const SKILL_OVERRIDE_TEMP_WIDTH: f32 = 60.0;
+pub(crate) const SKILL_OVERRIDE_MAX_TOKENS_WIDTH: f32 = 80.0;
+/// Widths of the manual tool-test form inputs (L9).
+pub(crate) const TOOL_TEST_TEXT_WIDTH: f32 = 180.0;
+pub(crate) const TOOL_TEST_NUMBER_WIDTH: f32 = 80.0;
+/// Widths of the automation editor name/prompt inputs (L9).
+pub(crate) const AUTOMATION_NAME_WIDTH: f32 = 160.0;
+pub(crate) const AUTOMATION_PROMPT_WIDTH: f32 = 220.0;
+/// Expected UTC datetime format for send-later and automations (L10).
+pub(crate) const DATETIME_FORMAT_HINT: &str = "YYYY-MM-DDTHH:MM[:SS]Z";
 
 /// Background for non-current search matches.
 pub(crate) const SEARCH_MATCH_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(110, 95, 60);
@@ -56,7 +88,14 @@ pub(crate) const GIT_STAGED_COLOR: egui::Color32 = egui::Color32::from_rgb(100, 
 pub(crate) const GIT_UNTRACKED_COLOR: egui::Color32 = egui::Color32::from_rgb(150, 150, 160);
 
 /// Truncate `s` to at most `max` characters without splitting a UTF-8 scalar.
-pub(crate) fn truncate_chars(s: &str, max: usize) -> String { s.chars().take(max).collect() }
+/// Borrows when no truncation is needed (L5).
+pub(crate) fn truncate_chars(s: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    if s.chars().count() <= max {
+        std::borrow::Cow::Borrowed(s)
+    } else {
+        std::borrow::Cow::Owned(s.chars().take(max).collect())
+    }
+}
 
 /// Max characters shown in a folded Thinking-block summary line.
 pub(crate) const REASONING_SUMMARY_LEN: usize = 80;
@@ -64,12 +103,9 @@ pub(crate) const REASONING_SUMMARY_LEN: usize = 80;
 /// Compact one-line summary for a folded thinking block: the head of the
 /// reasoning text, with an ellipsis when it was truncated.
 pub(crate) fn reasoning_summary(reasoning: &str) -> String {
-    let total_chars = reasoning.chars().count();
-    let head = truncate_chars(reasoning, REASONING_SUMMARY_LEN);
-    if head.chars().count() < total_chars {
-        format!("{head}…")
-    } else {
-        head
+    match truncate_chars(reasoning, REASONING_SUMMARY_LEN) {
+        std::borrow::Cow::Borrowed(_) => reasoning.to_string(),
+        std::borrow::Cow::Owned(head) => format!("{head}…"),
     }
 }
 
@@ -186,22 +222,28 @@ pub(crate) fn truncated_history_for_retry(history: &[Value], call_id: &str) -> O
     None
 }
 
-/// Deterministic badge label and color for a tool kind in the event timeline.
-pub(crate) fn tool_kind_badge(kind: ToolKind) -> (&'static str, egui::Color32) {
-    match kind {
+/// Label/color pair for a tool-kind badge in timeline views (L13).
+#[derive(Clone, Copy)]
+pub(crate) struct Badge {
+    pub(crate) label: &'static str,
+    pub(crate) color: egui::Color32,
+}
+
+/// Deterministic badge for a tool kind in the event timeline.
+pub(crate) fn tool_kind_badge(kind: ToolKind) -> Badge {
+    let (label, color) = match kind {
         ToolKind::Read => ("READ", egui::Color32::GREEN),
         ToolKind::Write => ("WRITE", egui::Color32::ORANGE),
         ToolKind::Search => ("SEARCH", egui::Color32::PURPLE),
         ToolKind::Command => ("CMD", egui::Color32::RED),
         ToolKind::List => ("LIST", egui::Color32::BLUE),
         ToolKind::Generic => ("TOOL", egui::Color32::LIGHT_BLUE),
-    }
+    };
+    Badge { label, color }
 }
 
-/// Deterministic badge label and color for a tool name in the event timeline.
-pub(crate) fn tool_badge(name: &str) -> (&'static str, egui::Color32) {
-    tool_kind_badge(ToolKind::of(name))
-}
+/// Deterministic badge for a tool name in the event timeline.
+pub(crate) fn tool_badge(name: &str) -> Badge { tool_kind_badge(ToolKind::of(name)) }
 
 /// Log a failed persistence write instead of silently ignoring it.
 pub(crate) fn log_io_error(action: &str, result: std::io::Result<()>) {
