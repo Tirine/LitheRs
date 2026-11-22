@@ -1176,7 +1176,7 @@ Sub-tasks are engine-first (egui-free modules with unit tests), then view layers
   - [x] 45.4.3 Unit tests: save-path validation reuse
 - [x] 45.5 — Verification
   - [x] 45.5.1 Full gates: fmt, clippy `-D warnings`, `cargo test` (unit + integration)
-  - [ ] 45.5.2 Manual smoke: browse tree, open/edit/save file, toggle skills in `lithe-ui`
+  - [x] 45.5.2 Manual smoke: browse tree, open/edit/save file, toggle skills in `lithe-ui` (skill-toggle visibility follow-up tracked as R20)
 
 ## Phase 46 — Native Tool Expansion
 
@@ -1406,7 +1406,7 @@ config-driven interval instead of only on manual "Refresh git status".
 
 - [x] 55.1 — Config field `workspace_refresh_interval_secs` (default 1; was 30, lowered 2026-11-22)
 - [x] 55.2 — Update poll: while Workspace panel visible, refresh `git_status` when the interval has elapsed
-- [ ] 55.3 — Verification: full gates + manual smoke (open Workspace, touch a file, marker appears within interval)
+- [x] 55.3 — Verification: full gates + manual smoke (open Workspace, touch a file, marker appears within interval)
 
 ## Phase 56 — Conversation view: tool calls in chat, toggleable & hidable
 
@@ -2197,6 +2197,13 @@ correctness bug was found; these are robustness/perf/docs gaps.
       the Phase 72 test split; real queries replaced it
       (`query_by_label("Send"/"Stop")` + rect assertions in
       `tests/unit/ui_smoke/panels.rs`, e.g. `smoke_toolbar_stop_reachable_at_narrow_width`).
+- [ ] R20 — Skill-toggle observability: the `[Skills]` system message is injected
+      into the agent request only (never rendered in the conversation view), and
+      chat mode (`Mode::Chat`) never injects skills at all — so toggling a skill
+      has no visible effect unless an agent-mode run starts and the model honors
+      the system prompt. Injection now logs a debug decision line
+      (`agent_loop.rs` run, `RUST_LOG=lithe_rs=debug`); consider surfacing
+      active-skill instructions in the conversation view for visibility.
 
 ## U-series — Embedded-friendly utils library (worktree `feat/lithe-utils`)
 
