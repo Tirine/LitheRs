@@ -1,3 +1,4 @@
+mod boot;
 mod mcp;
 
 use {
