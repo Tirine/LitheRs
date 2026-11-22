@@ -575,6 +575,7 @@ fn deployment_with_options(effort: Option<&str>, request_thinking: bool) -> Depl
         spacing_ratio:              None,
         sleep_between_calls_secs:   None,
         reasoning_effort:           effort.map(str::to_string),
+        reasoning_efforts:          None,
         fallback_thought_signature: None,
         context_window_tokens:      None,
         compaction_only:            false,
@@ -584,6 +585,7 @@ fn deployment_with_options(effort: Option<&str>, request_thinking: bool) -> Depl
         id:              "e".to_string(),
         base_url:        "http://127.0.0.1:9/v1".to_string(),
         api_key:         None,
+        reasoning_efforts: None,
         upstream_models: vec![model.clone()],
         extra:           HashMap::new(),
     };

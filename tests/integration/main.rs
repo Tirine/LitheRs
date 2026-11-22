@@ -318,10 +318,11 @@ async fn list_model_ids(proxy: &RunningProxy) -> Vec<String> {
 
 fn model(id: &str, base_url: &str, rpm: Option<u32>, tpm: Option<u64>) -> ModelConfig {
     ModelConfig {
-        id:              format!("endpoint-{id}"),
-        base_url:        base_url.to_string(),
-        api_key:         None,
-        upstream_models: vec![UpstreamModel {
+        id:                format!("endpoint-{id}"),
+        base_url:          base_url.to_string(),
+        api_key:           None,
+        reasoning_efforts: None,
+        upstream_models:   vec![UpstreamModel {
             quota_group:                None,
             id:                         id.to_string(),
             upstream_model:             None,
@@ -336,21 +337,23 @@ fn model(id: &str, base_url: &str, rpm: Option<u32>, tpm: Option<u64>) -> ModelC
             spacing_ratio:              None,
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,
+            reasoning_efforts:          None,
             fallback_thought_signature: None,
             context_window_tokens:      None,
             compaction_only:            false,
             extra:                      HashMap::new(),
         }],
-        extra:           HashMap::new(),
+        extra:             HashMap::new(),
     }
 }
 
 fn model_ctx(id: &str, base_url: &str, ctx: Option<u64>, compaction: bool) -> ModelConfig {
     ModelConfig {
-        id:              format!("endpoint-{id}"),
-        base_url:        base_url.to_string(),
-        api_key:         None,
-        upstream_models: vec![UpstreamModel {
+        id:                format!("endpoint-{id}"),
+        base_url:          base_url.to_string(),
+        api_key:           None,
+        reasoning_efforts: None,
+        upstream_models:   vec![UpstreamModel {
             quota_group:                None,
             id:                         id.to_string(),
             upstream_model:             None,
@@ -365,22 +368,24 @@ fn model_ctx(id: &str, base_url: &str, ctx: Option<u64>, compaction: bool) -> Mo
             spacing_ratio:              None,
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,
+            reasoning_efforts:          None,
             fallback_thought_signature: None,
             context_window_tokens:      ctx,
             compaction_only:            compaction,
             extra:                      HashMap::new(),
         }],
-        extra:           HashMap::new(),
+        extra:             HashMap::new(),
     }
 }
 
 /// Like [`model`] but with a configured per-model reasoning effort.
 fn model_with_effort(id: &str, base_url: &str, effort: &str) -> ModelConfig {
     ModelConfig {
-        id:              format!("endpoint-{id}"),
-        base_url:        base_url.to_string(),
-        api_key:         None,
-        upstream_models: vec![UpstreamModel {
+        id:                format!("endpoint-{id}"),
+        base_url:          base_url.to_string(),
+        api_key:           None,
+        reasoning_efforts: None,
+        upstream_models:   vec![UpstreamModel {
             quota_group:                None,
             id:                         id.to_string(),
             upstream_model:             None,
@@ -395,12 +400,13 @@ fn model_with_effort(id: &str, base_url: &str, effort: &str) -> ModelConfig {
             spacing_ratio:              None,
             sleep_between_calls_secs:   None,
             reasoning_effort:           Some(effort.to_string()),
+            reasoning_efforts:          None,
             fallback_thought_signature: None,
             context_window_tokens:      None,
             compaction_only:            false,
             extra:                      HashMap::new(),
         }],
-        extra:           HashMap::new(),
+        extra:             HashMap::new(),
     }
 }
 
@@ -628,10 +634,11 @@ fn spaced_model(
     spacing_ratio: f64,
 ) -> ModelConfig {
     ModelConfig {
-        id:              format!("endpoint-{id}"),
-        base_url:        base_url.to_string(),
-        api_key:         None,
-        upstream_models: vec![UpstreamModel {
+        id:                format!("endpoint-{id}"),
+        base_url:          base_url.to_string(),
+        api_key:           None,
+        reasoning_efforts: None,
+        upstream_models:   vec![UpstreamModel {
             quota_group:                None,
             id:                         id.to_string(),
             upstream_model:             None,
@@ -646,12 +653,13 @@ fn spaced_model(
             spacing_ratio:              Some(spacing_ratio),
             sleep_between_calls_secs:   None,
             reasoning_effort:           None,
+            reasoning_efforts:          None,
             fallback_thought_signature: None,
             context_window_tokens:      None,
             compaction_only:            false,
             extra:                      HashMap::new(),
         }],
-        extra:           HashMap::new(),
+        extra:             HashMap::new(),
     }
 }
 

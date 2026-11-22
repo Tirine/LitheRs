@@ -246,6 +246,11 @@ Other fields:
   value wins and nothing is injected. If the upstream rejects a request
   carrying the injected value (400/422), the proxy retries the same deployment
   once without it.
+- `reasoning_efforts`: optional list of effort levels the UI's per-run effort
+  selector offers for a model. A model-level list overrides the provider-level
+  list; if neither is set, all levels are offered (`none`, `minimal`, `low`,
+  `medium`, `high`, `xhigh`). Entries must be known levels, unique, and
+  non-empty.
 - `request_thinking`: when true, request thinking/CoT tokens from the upstream
   model. If no `reasoning_effort` is configured, a default `medium` effort is
   injected so the backend includes its thinking tokens; the client's own

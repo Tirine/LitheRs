@@ -6,6 +6,7 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
             id:              format!("endpoint-{id}"),
             base_url:        "http://127.0.0.1:9/v1".to_string(),
             api_key:         None,
+            reasoning_efforts: None,
             upstream_models: vec![UpstreamModel {
                 id:                         id.to_string(),
                 quota_group:                None,
@@ -21,6 +22,7 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
                 spacing_ratio:              None,
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,
+                reasoning_efforts:          None,
                 fallback_thought_signature: None,
                 context_window_tokens:      None,
                 compaction_only:            false,
@@ -36,6 +38,7 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
             id:              format!("endpoint-{id}"),
             base_url:        "http://127.0.0.1:9/v1".to_string(),
             api_key:         None,
+            reasoning_efforts: None,
             upstream_models: vec![UpstreamModel {
                 id:                         id.to_string(),
                 quota_group:                None,
@@ -51,6 +54,7 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
                 spacing_ratio:              None,
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,
+                reasoning_efforts:          None,
                 fallback_thought_signature: None,
                 context_window_tokens:      None,
                 compaction_only:            false,
@@ -74,6 +78,7 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
             id:              format!("endpoint-{id}"),
             base_url:        "http://127.0.0.1:9/v1".to_string(),
             api_key:         None,
+            reasoning_efforts: None,
             upstream_models: vec![UpstreamModel {
                 id:                         id.to_string(),
                 quota_group:                None,
@@ -89,6 +94,7 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
                 spacing_ratio:              None,
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,
+                reasoning_efforts:          None,
                 fallback_thought_signature: None,
                 context_window_tokens,
                 compaction_only,
@@ -1071,4 +1077,76 @@ use {super::*, crate::limiter::RateLimit, std::collections::HashMap};
     fn model_supports_reasoning_unknown_model_false() {
         let router = Router::new(&[test_model_with_reasoning("m", Some("low"), None)]);
         assert!(!router.model_supports_reasoning(Some("missing")));
+    }
+
+    #[test]
+    fn model_reasoning_efforts_model_overrides_provider() {
+        let router = Router::new(&[test_model_with_effort_lists(
+            "m",
+            Some(vec!["low".into(), "medium".into()]),
+            Some(vec!["high".into()]),
+        )]);
+        assert_eq!(router.model_reasoning_efforts(Some("m")), vec!["high"]);
+    }
+
+    #[test]
+    fn model_reasoning_efforts_falls_back_to_provider_list() {
+        let router = Router::new(&[test_model_with_effort_lists(
+            "m",
+            Some(vec!["low".into(), "medium".into()]),
+            None,
+        )]);
+        assert_eq!(
+            router.model_reasoning_efforts(Some("m")),
+            vec!["low", "medium"]
+        );
+    }
+
+    #[test]
+    fn model_reasoning_efforts_defaults_when_unset() {
+        let router = Router::new(&[test_model_with_effort_lists("m", None, None)]);
+        assert_eq!(
+            router.model_reasoning_efforts(Some("m")),
+            vec!["none", "minimal", "low", "medium", "high", "xhigh"]
+        );
+    }
+
+    #[test]
+    fn model_reasoning_efforts_mix_returns_deterministic_union() {
+        let router = Router::new(&[
+            test_model_with_effort_lists(
+                "m",
+                None,
+                Some(vec!["low".into(), "medium".into()]),
+            ),
+            test_model_with_effort_lists(
+                "n",
+                None,
+                Some(vec!["high".into(), "low".into()]),
+            ),
+        ]);
+        // Canonical order, deduped across pools.
+        assert_eq!(
+            router.model_reasoning_efforts(None),
+            vec!["low", "medium", "high"]
+        );
+    }
+
+    #[test]
+    fn model_reasoning_efforts_unknown_model_is_empty() {
+        let router = Router::new(&[test_model_with_effort_lists("m", None, None)]);
+        assert!(router.model_reasoning_efforts(Some("missing")).is_empty());
+    }
+
+    /// Like [`test_model`] but with `reasoning_efforts` lists set per the
+    /// arguments (provider-level and model-level).
+    fn test_model_with_effort_lists(
+        id: &str,
+        provider_list: Option<Vec<String>>,
+        model_list: Option<Vec<String>>,
+    ) -> ModelConfig {
+        let mut m = test_model(id, id, None, None);
+        m.reasoning_efforts = provider_list;
+        m.upstream_models[0].reasoning_efforts = model_list;
+        m
     }

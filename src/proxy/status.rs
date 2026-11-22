@@ -85,10 +85,11 @@ mod tests {
 
     fn model_with_limits(limits: Vec<RateLimit>) -> ModelConfig {
         ModelConfig {
-            id:              "endpoint-m".to_string(),
-            base_url:        "http://127.0.0.1:9/v1".to_string(),
-            api_key:         None,
-            upstream_models: vec![UpstreamModel {
+            id:                "endpoint-m".to_string(),
+            base_url:          "http://127.0.0.1:9/v1".to_string(),
+            api_key:           None,
+            reasoning_efforts: None,
+            upstream_models:   vec![UpstreamModel {
                 id:                         "m".to_string(),
                 quota_group:                None,
                 upstream_model:             Some("m".to_string()),
@@ -103,12 +104,13 @@ mod tests {
                 spacing_ratio:              None,
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,
+                reasoning_efforts:          None,
                 fallback_thought_signature: None,
                 context_window_tokens:      None,
                 compaction_only:            false,
                 extra:                      HashMap::new(),
             }],
-            extra:           HashMap::new(),
+            extra:             HashMap::new(),
         }
     }
 

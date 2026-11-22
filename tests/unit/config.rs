@@ -96,6 +96,7 @@ fn zero_value_limits_are_disabled() {
         spacing_ratio:              None,
         sleep_between_calls_secs:   None,
         reasoning_effort:           None,
+        reasoning_efforts:          None,
         fallback_thought_signature: None,
         context_window_tokens:      None,
         compaction_only:            false,
@@ -257,6 +258,119 @@ fn validate_rejects_unknown_reasoning_efforts() {
             }"#,
     );
     none.validate().unwrap();
+}
+
+#[test]
+fn validate_accepts_reasoning_effort_lists() {
+    // Provider-level list accepted.
+    let provider = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "reasoning_efforts": ["low", "medium"],
+                        "upstream_models": [
+                            { "id": "m" },
+                        ],
+                    },
+                ],
+            }"#,
+    );
+    provider.validate().unwrap();
+
+    // Model-level list wins over provider.
+    let model = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "reasoning_efforts": ["low", "medium"],
+                        "upstream_models": [
+                            { "id": "m", "reasoning_efforts": ["none", "high"] },
+                        ],
+                    },
+                ],
+            }"#,
+    );
+    model.validate().unwrap();
+}
+
+#[test]
+fn validate_rejects_unknown_reasoning_effort_list_entries() {
+    for (label, list) in [
+        ("model", "\"reasoning_efforts\": [\"turbo\"]"),
+        ("provider", "\"reasoning_efforts\": [\"turbo\"],"),
+    ] {
+        let config = parse(&format!(
+            r#"{{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {{
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        {provider_list}
+                        "upstream_models": [
+                            {{ "id": "m", {model_list} }},
+                        ],
+                    }},
+                ],
+            }}"#,
+            provider_list = if label == "provider" { list } else { "" },
+            model_list = if label == "model" { list } else { "" },
+        ));
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("reasoning_efforts"), "{label}: got {err}");
+        assert!(err.contains("turbo"), "{label}: got {err}");
+    }
+}
+
+#[test]
+fn validate_rejects_empty_or_duplicate_reasoning_effort_lists() {
+    // Empty list is ambiguous (absent means fall back), so reject it.
+    let empty = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "reasoning_efforts": [] },
+                        ],
+                    },
+                ],
+            }"#,
+    );
+    let err = empty.validate().unwrap_err().to_string();
+    assert!(
+        err.contains("reasoning_efforts") && err.contains("empty"),
+        "got {err}"
+    );
+
+    // Duplicate entries are ambiguous too.
+    let dup = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [
+                    {
+                        "id": "ep",
+                        "base_url": "https://example.com/v1",
+                        "upstream_models": [
+                            { "id": "m", "reasoning_efforts": ["low", "low"] },
+                        ],
+                    },
+                ],
+            }"#,
+    );
+    let err = dup.validate().unwrap_err().to_string();
+    assert!(
+        err.contains("reasoning_efforts") && err.contains("low"),
+        "got {err}"
+    );
 }
 
 #[test]

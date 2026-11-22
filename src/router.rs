@@ -1,6 +1,6 @@
 use {
     crate::{
-        config::{Config, ModelConfig, UpstreamModel},
+        config::{Config, DEFAULT_REASONING_EFFORTS, ModelConfig, UpstreamModel},
         limiter::{Availability, Limiter, LimiterSnapshot, Limits, QuotaGroup},
     },
     std::{
@@ -61,6 +61,10 @@ pub struct Deployment {
     /// `xhigh`) injected upstream as `reasoning_effort` when the client
     /// request does not set one. See `config::UpstreamModel`.
     pub reasoning_effort:           Option<String>,
+    /// Reasoning effort levels offered to the UI for this deployment: the
+    /// model's `reasoning_efforts` list, else the provider's, else the
+    /// built-in default.
+    pub reasoning_efforts:          Vec<String>,
     /// Whether to request thinking/CoT tokens from the upstream. When true and
     /// no `reasoning_effort` is configured, a default `medium` effort is
     /// injected; the client's own thinking parameter always wins.
@@ -112,6 +116,21 @@ fn effective_spacing(limits: &Limits, ratio: Option<f64>, fixed_secs: Option<f64
     ratio_spacing.max(fixed)
 }
 
+/// Resolve the reasoning-effort levels offered for a deployment: the model's
+/// own list, else the provider's list, else the built-in default.
+fn resolve_reasoning_efforts(endpoint: &ModelConfig, model: &UpstreamModel) -> Vec<String> {
+    if let Some(list) = &model.reasoning_efforts {
+        return list.clone();
+    }
+    if let Some(list) = &endpoint.reasoning_efforts {
+        return list.clone();
+    }
+    DEFAULT_REASONING_EFFORTS
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
 impl Deployment {
     pub fn new(endpoint: &ModelConfig, model: &UpstreamModel) -> Self {
         let limits = model.limits();
@@ -138,6 +157,7 @@ impl Deployment {
                 .effective_fallback_thought_signature()
                 .map(str::to_string),
             reasoning_effort:           model.reasoning_effort.clone(),
+            reasoning_efforts:          resolve_reasoning_efforts(endpoint, model),
             requests_served:            AtomicU64::new(0),
             tokens_served:              AtomicU64::new(0),
             limiter:                    Mutex::new(Limiter::new(limits)),
@@ -567,6 +587,33 @@ impl Router {
             None => Box::new(self.pools.values().flatten()),
         };
         deployments.any(|d| d.reasoning_effort.is_some() || d.request_thinking)
+    }
+
+    /// Reasoning-effort levels available for `model`'s pool: the union across
+    /// its deployments, deduped in canonical order. When `model` is `None`
+    /// (mix mode), the union across all pools. Empty for an unknown model id.
+    pub fn model_reasoning_efforts(&self, model: Option<&str>) -> Vec<&str> {
+        let mut deployments: Box<dyn Iterator<Item = &Arc<Deployment>>> = match model {
+            Some(m) => {
+                match self.pools.get(m) {
+                    Some(pool) => Box::new(pool.iter()),
+                    None => return Vec::new(),
+                }
+            },
+            None => Box::new(self.pools.values().flatten()),
+        };
+        let mut entries: Vec<(usize, &str)> = Vec::new();
+        for d in &mut deployments {
+            for effort in &d.reasoning_efforts {
+                if let Some(rank) = DEFAULT_REASONING_EFFORTS.iter().position(|e| e == effort)
+                    && !entries.iter().any(|(existing, _)| *existing == rank)
+                {
+                    entries.push((rank, effort));
+                }
+            }
+        }
+        entries.sort_by_key(|(rank, _)| *rank);
+        entries.into_iter().map(|(_, effort)| effort).collect()
     }
 
     /// Model ids that can serve normal chat completions: those with at least

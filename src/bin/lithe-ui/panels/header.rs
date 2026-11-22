@@ -1,5 +1,14 @@
 use crate::*;
 
+/// Display label for an effort level ("none" → "None", "xhigh" → "Xhigh").
+fn effort_label(level: &str) -> String {
+    let mut chars = level.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 impl LitheApp {
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui) {
         // Top toolbar. Items wrap onto additional rows when the window is too
@@ -60,7 +69,20 @@ impl LitheApp {
             } else {
                 Some(self.model.as_str())
             };
-            if self.state.0.router().model_supports_reasoning(model_arg) {
+            let router = self.state.0.router();
+            if router.model_supports_reasoning(model_arg) {
+                let efforts = router.model_reasoning_efforts(model_arg);
+                // A persisted selection the active model does not offer is
+                // stale; drop it back to off instead of sending an effort the
+                // model rejects.
+                if self
+                    .reasoning_effort
+                    .as_deref()
+                    .is_some_and(|e| !efforts.contains(&e))
+                {
+                    self.reasoning_effort = None;
+                    self.persist_ui_state();
+                }
                 ui.separator();
                 ui.label("Effort");
                 let selected = self.reasoning_effort.as_deref().unwrap_or("Off");
@@ -69,12 +91,13 @@ impl LitheApp {
                     .selected_text(selected)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut effort, "off".to_string(), "Off");
-                        ui.selectable_value(&mut effort, "none".to_string(), "None");
-                        ui.selectable_value(&mut effort, "minimal".to_string(), "Minimal");
-                        ui.selectable_value(&mut effort, "low".to_string(), "Low");
-                        ui.selectable_value(&mut effort, "medium".to_string(), "Medium");
-                        ui.selectable_value(&mut effort, "high".to_string(), "High");
-                        ui.selectable_value(&mut effort, "xhigh".to_string(), "Xhigh");
+                        for level in efforts {
+                            ui.selectable_value(
+                                &mut effort,
+                                level.to_string(),
+                                effort_label(level),
+                            );
+                        }
                     });
                 let new_effort = (effort != "off").then_some(effort);
                 if new_effort != self.reasoning_effort {

@@ -254,16 +254,21 @@ pub struct SkillOverride {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ModelConfig {
     /// Endpoint label, e.g. the provider name. Used for identification only.
-    pub id:              String,
+    pub id:                String,
     /// OpenAI-compatible upstream base URL, e.g. http://127.0.0.1:18081/v1.
-    pub base_url:        String,
+    pub base_url:          String,
     #[serde(default)]
-    pub api_key:         Option<String>,
+    pub api_key:           Option<String>,
+    /// Reasoning effort levels this provider's models accept, offered by the
+    /// UI's per-run effort selector. A model's own `reasoning_efforts` list
+    /// overrides this; unset uses the built-in default.
+    #[serde(default)]
+    pub reasoning_efforts: Option<Vec<String>>,
     /// Models served by this endpoint.
-    pub upstream_models: Vec<UpstreamModel>,
+    pub upstream_models:   Vec<UpstreamModel>,
     /// Keys not recognized by serde, captured so we can log them (never fatal).
     #[serde(flatten)]
-    pub extra:           HashMap<String, serde_json::Value>,
+    pub extra:             HashMap<String, serde_json::Value>,
 }
 
 /// A single model served by an endpoint. Entries sharing an `id` across
@@ -337,6 +342,11 @@ pub struct UpstreamModel {
     /// it.
     #[serde(default)]
     pub reasoning_effort:           Option<String>,
+    /// Reasoning effort levels this model accepts, offered by the UI's
+    /// per-run effort selector. Overrides the provider-level
+    /// `reasoning_efforts` list; unset falls back to provider, then default.
+    #[serde(default)]
+    pub reasoning_efforts:          Option<Vec<String>>,
     /// Fallback `thought_signature` injected into echoed function calls that
     /// have no stored signature, so Gemini never rejects them with a 400.
     /// Unset uses a built-in skip-validation signature; "" disables the
@@ -352,6 +362,31 @@ pub struct UpstreamModel {
 /// skip thought-signature validation for calls that carry no real signature
 /// (e.g. client-mangled ids or transferred traces).
 pub const BUILTIN_FALLBACK_SIGNATURE: &str = "skip_thought_signature_validator";
+
+/// Reasoning effort levels offered by default when neither the provider nor
+/// the model configures `reasoning_efforts`.
+pub const DEFAULT_REASONING_EFFORTS: [&str; 6] =
+    ["none", "minimal", "low", "medium", "high", "xhigh"];
+
+/// Validate one `reasoning_efforts` list: every entry must be a known effort
+/// level, unique, and the list non-empty (absent means "fall back"; empty is
+/// ambiguous). `subject` names the owning provider/model for error messages.
+fn validate_reasoning_effort_list(list: &[String], subject: &str) -> anyhow::Result<()> {
+    if list.is_empty() {
+        anyhow::bail!("{subject} reasoning_efforts must not be empty");
+    }
+    for (i, effort) in list.iter().enumerate() {
+        if !DEFAULT_REASONING_EFFORTS.contains(&effort.as_str()) {
+            anyhow::bail!(
+                "{subject} reasoning_efforts entry '{effort}' is not a known effort level"
+            );
+        }
+        if list[..i].contains(effort) {
+            anyhow::bail!("{subject} reasoning_efforts lists '{effort}' more than once");
+        }
+    }
+    Ok(())
+}
 
 /// Instruction prepended to each summarization request.
 pub const SUMMARIZE_INSTRUCTION: &str = "Summarize the conversation above concisely, retaining \
@@ -606,6 +641,15 @@ impl Config {
                         endpoint.id
                     );
                 }
+                if let Some(list) = &model.reasoning_efforts {
+                    validate_reasoning_effort_list(
+                        list,
+                        &format!("model '{}' (endpoint '{}')", model.id, endpoint.id),
+                    )?;
+                }
+            }
+            if let Some(list) = &endpoint.reasoning_efforts {
+                validate_reasoning_effort_list(list, &format!("provider '{}'", endpoint.id))?;
             }
         }
         for (name, limits) in &self.quota_groups {
