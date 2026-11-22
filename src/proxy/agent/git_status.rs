@@ -65,6 +65,18 @@ pub fn display_kind(status: FileStatus) -> Option<StatusKind> {
     }
 }
 
+/// Paths staged in the index, sorted for deterministic display.
+pub fn staged_paths(status: &GitStatus) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = status
+        .entries
+        .iter()
+        .filter(|(_, s)| s.staged)
+        .map(|(p, _)| p.clone())
+        .collect();
+    paths.sort();
+    paths
+}
+
 /// Run `git status --porcelain=v1` in `workspace_root` and parse the result.
 /// Never fails on `git` absence or a non-repository: both degrade to an empty
 /// `GitStatus` with `is_repo = false`.
@@ -276,6 +288,63 @@ diff --git a/a.rs b/a.rs\nindex 111..222 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +
     fn parse_diff_sections_skips_empty_sections() {
         // A `diff --git` header with no hunks produces no entry.
         assert!(parse_diff_sections("diff --git a/x.rs b/x.rs\n").is_empty());
+    }
+
+    #[test]
+    fn staged_paths_returns_sorted_staged_only() {
+        let status = GitStatus {
+            is_repo: true,
+            entries: [
+                (
+                    PathBuf::from("b.rs"),
+                    FileStatus {
+                        staged:    true,
+                        modified:  false,
+                        untracked: false,
+                    },
+                ),
+                (
+                    PathBuf::from("a.rs"),
+                    FileStatus {
+                        staged:    true,
+                        modified:  true,
+                        untracked: false,
+                    },
+                ),
+                (
+                    PathBuf::from("c.rs"),
+                    FileStatus {
+                        staged:    false,
+                        modified:  true,
+                        untracked: false,
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        assert_eq!(
+            staged_paths(&status),
+            [PathBuf::from("a.rs"), PathBuf::from("b.rs")]
+        );
+    }
+
+    #[test]
+    fn staged_paths_empty_when_nothing_staged() {
+        let status = GitStatus {
+            is_repo: true,
+            entries: [(
+                PathBuf::from("c.rs"),
+                FileStatus {
+                    staged:    false,
+                    modified:  true,
+                    untracked: false,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        };
+        assert!(staged_paths(&status).is_empty());
     }
 
     #[test]

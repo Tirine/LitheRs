@@ -100,7 +100,7 @@ impl LitheApp {
         self.drain_summarize();
         self.refresh_scheduler_lists_if_due();
         self.apply_workspace_scan_if_ready();
-        self.maybe_start_workspace_scan();
+        self.sync_workspace_scan();
     }
 
     /// Drain pending agent events into the inspector log and, when the
@@ -203,6 +203,42 @@ impl LitheApp {
             self.workspace.diffs = diffs;
             self.workspace.rx = None;
         }
+    }
+
+    /// Unstage paths (git restore --staged) and, in the same background task,
+    /// re-run the workspace scan so the tree/diffs update after the index
+    /// change — never before it (R15: subprocess work stays off the UI
+    /// thread).
+    pub(crate) fn unstage_paths(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() || self.workspace.rx.is_some() {
+            return;
+        }
+        let workspace_root = self.workspace.root.clone();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        self.workspace.rx = Some(rx);
+        self.runtime.handle().spawn_blocking(move || {
+            let _ = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&workspace_root)
+                .args(["restore", "--staged", "--"])
+                .args(paths.iter())
+                .status();
+            let status = lithe_rs::proxy::agent::git_status::worktree_status(&workspace_root);
+            let diffs = lithe_rs::proxy::agent::git_status::worktree_diffs(&workspace_root);
+            let _ = tx.send((status, diffs));
+        });
+    }
+
+    /// Start a background workspace scan when the panel is visible: either
+    /// because it just opened (immediate, same work as the refresh button) or
+    /// because the poll interval elapsed (L18).
+    fn sync_workspace_scan(&mut self) {
+        let visible = self.panel_visibility.is_visible(panels::Panel::Workspace);
+        if visible && !self.workspace.was_visible {
+            self.workspace.next_scan_at = std::time::Instant::now();
+        }
+        self.workspace.was_visible = visible;
+        self.maybe_start_workspace_scan();
     }
 
     /// Kick off a background workspace scan when the panel is visible, the

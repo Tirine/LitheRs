@@ -345,6 +345,9 @@ struct WorkspaceState {
     diffs:        Vec<lithe_rs::proxy::agent::git_status::FileDiff>,
     /// Earliest time the next workspace scan may start (L18).
     next_scan_at: std::time::Instant,
+    /// Whether the workspace panel was visible last frame, so opening it
+    /// triggers an immediate scan (same work as the refresh button).
+    was_visible:  bool,
     rx:           Option<tokio::sync::mpsc::UnboundedReceiver<(GitStatus, Vec<FileDiff>)>>,
 }
 
@@ -371,6 +374,7 @@ impl Default for WorkspaceState {
             git_entries:  Arc::new(HashMap::new()),
             diffs:        Vec::new(),
             next_scan_at: std::time::Instant::now(),
+            was_visible:  false,
             rx:           None,
         }
     }

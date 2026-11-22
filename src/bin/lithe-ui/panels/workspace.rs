@@ -80,13 +80,42 @@ impl LitheApp {
                     }
                 });
 
+                // Git-staged files (index): listed separately from agent edits
+                // so `git add` shows up here, with unstage actions.
+                ui.separator();
+                let staged =
+                    lithe_rs::proxy::agent::git_status::staged_paths(&self.workspace.git_status);
+                ui.collapsing(format!("Staged (git) ({})", staged.len()), |ui| {
+                    if staged.is_empty() {
+                        ui.weak("nothing staged");
+                        return;
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.small_button("Unstage all").clicked() {
+                            self.unstage_paths(staged.clone());
+                        }
+                    });
+                    ui.separator();
+                    for path in staged {
+                        ui.push_id(&path, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(GIT_STAGED_COLOR, "+");
+                                ui.monospace(path.display().to_string());
+                                if ui.small_button("Unstage").clicked() {
+                                    self.unstage_paths(vec![path.clone()]);
+                                }
+                            });
+                        });
+                    }
+                });
+
                 // Pending file edits staged by the agent (66.3): apply/revert
                 // per file.
                 ui.separator();
                 let entries = pending.list();
-                ui.collapsing(format!("Pending changes ({})", entries.len()), |ui| {
+                ui.collapsing(format!("Agent edits ({})", entries.len()), |ui| {
                     if entries.is_empty() {
-                        ui.weak("no staged edits");
+                        ui.weak("no agent edits");
                         return;
                     }
                     ui.horizontal_wrapped(|ui| {

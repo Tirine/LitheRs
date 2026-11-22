@@ -10,6 +10,47 @@ fn harness_ui_has_toolbar_heading() {
 }
 
 #[test]
+fn harness_workspace_shows_git_staged_section() {
+    let (dir, mut app) = test_app();
+    // Pin the injected state: mark the panel as already visible and push the
+    // next auto-scan far out, so `sync_workspace_scan` does not start a real
+    // scan that would overwrite the fake git status below.
+    app.workspace.was_visible = true;
+    app.workspace.next_scan_at = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+    app.workspace.root = dir.path().to_path_buf();
+    app.panel_visibility.workspace = true;
+    let status = lithe_rs::proxy::agent::git_status::GitStatus {
+        is_repo: true,
+        entries: std::iter::once((
+            std::path::PathBuf::from("staged.rs"),
+            lithe_rs::proxy::agent::git_status::FileStatus {
+                staged:    true,
+                modified:  false,
+                untracked: false,
+            },
+        ))
+        .collect(),
+    };
+    app.workspace.git_entries = std::sync::Arc::new(status.entries.clone());
+    app.workspace.git_status = status;
+    let mut harness = create_harness(app);
+    harness.run();
+    assert!(
+        harness.query_by_label("Staged (git) (1)").is_some(),
+        "expected the staged section heading with a count"
+    );
+    harness
+        .query_by_label("Staged (git) (1)")
+        .expect("staged section")
+        .click_accesskit();
+    harness.run();
+    assert!(
+        harness.query_by_label("staged.rs").is_some(),
+        "expected the staged file row after expanding"
+    );
+}
+
+#[test]
 fn workspace_scan_populates_git_entries_snapshot() {
     // Regression: `apply_workspace_scan_if_ready` refreshed `git_status` but
     // never the `git_entries` Arc the tree renders from, so markers stayed
