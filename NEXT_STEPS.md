@@ -1100,7 +1100,12 @@ per-key auth.
 
 - [x] Move the Python adapter files out of this repo — done: no adapter `.py`
       remains under the repo root; README reference removed
-- [ ] Per-API-key rate limiting or auth layer
+- [x] Per-API-key rate limiting or auth layer — removed (2026-11-23): provider
+      quota groups (Phase 37) already cover this. A deployment's `quota_group`
+      shares request/token windows across all deployments in the group (e.g.
+      all models using one API key), which is exactly the per-key protection;
+      a separate auth layer remains out of scope (chat proxy is unauthenticated
+      by design).
 - [x] Prometheus metrics endpoint (`/metrics`): counters for requests, tokens,
       upstream errors, 429s, per-deployment latency histograms — backlog. Implemented
       as an always-on atomic registry in `src/proxy/metrics.rs` (independent of the

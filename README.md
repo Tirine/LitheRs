@@ -426,6 +426,8 @@ Works with any OpenAI-compatible upstream.
   (latest) limit to clear.
 - The request holds while sleeping; concurrent requests each wait for their own
   earliest slot.
-- Out of scope: per-key rate limiting and in-call retries on upstream 5xx.
+- Out of scope: in-call retries on upstream 5xx. Per-key rate limiting is
+  covered by provider quota groups (Phase 37): a deployment's `quota_group`
+  shares request/token windows across all deployments in the group.
   Streaming client-disconnect cancellation hooks and the admin/status API are
   implemented (Phases 30 and 24).
