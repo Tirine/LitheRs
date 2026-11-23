@@ -2371,11 +2371,16 @@ allocations in hot paths, deterministic behavior.
         and `pending_turn_token_estimate_tracks_conversation_cache` cover
         R14/H2; `harness_conversation_tool_call_path_navigates_editor` covers
         R16 (tests/unit/ui/conversation.rs).
-  - [ ] 75.2.2 Add regression tests for R15 (batched diff issues a single
+  - [x] 75.2.2 Add regression tests for R15 (batched diff issues a single
         `git diff` invocation, deterministic order) and R18 (`reference_cache`
         hit avoids re-running the regex/stat).
-  - [ ] 75.2.3 Automated gates: `cargo test --bin lithe-ui`, `cargo
+        Evidence: `worktree_diff_args_batches_all_paths_after_one_separator` + `worktree_diffs_single_batched_scan_is_deterministic` (git_status.rs
+        mod tests) and `smoke_reference_rendering_cache_memoizes_and_bounds`
+        (tests/unit/ui_smoke/conversation.rs) — commit 4b5c4f3.
+  - [x] 75.2.3 Automated gates: `cargo test --bin lithe-ui`, `cargo
     clippy -- -D warnings`, `cargo fmt --check`, full suite.
+        Evidence (2026-11-23): fmt clean; clippy `-D warnings` clean; full
+        suite passes — 437 lib tests, 101 UI bin tests, 72 integration tests.
   - [ ] 75.2.4 Manual: footer token count stays stable until a message is
         added; UI stays responsive during workspace scans; open-file from a
         tool output jumps to the referenced line.
