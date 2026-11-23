@@ -2329,11 +2329,54 @@ transitions and live recomputation.
         `UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui snapshot_` if any
         rendering changes.
         Evidence (2026-11-23): `cargo fmt --check` clean; clippy `-D
-    warnings` clean (2 fixes: sessions.rs collapsible if, unused `mut` in
+warnings` clean (2 fixes: sessions.rs collapsible if, unused `mut` in
         panels.rs test); full suite passes — 435 lib tests, 100 UI bin tests,
         0 integration failures. Snapshot baselines refreshed via
         `UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui snapshot_` and
         re-verified plain (b7d172b).
+
+## Phase 75 — UI leaf polish & interaction refinements (2026-11-23 review)
+
+Goal: close the R14/R15/R16/R18 follow-ups from the second UI/UX review.
+Source verification shows three of the four are already implemented; this phase
+confirms them with gate evidence and fixes the one remaining gap (H2, flagged
+in the Phase 73.1 clean-code review). Embedded-minded scope: no per-frame
+recomputation, no new allocations in hot paths, deterministic behavior.
+
+- [ ] 75.1 — Confirmed improvements
+  - [ ] 75.1.1 Status-footer token cache (R14). The cache keyed on
+        `messages_version` exists (`cached_token_estimate`/
+        `cached_token_estimate_version`, main.rs:445-455). Remaining: H2
+        regression — `pending_turn_token_estimate` (input.rs) bypasses the
+        cache gate and re-serializes the whole conversation every frame while
+        a draft is non-empty. Reuse the cached estimate and add only the
+        draft delta.
+  - [x] 75.1.2 Workspace refresh de-batching (R15). Scan runs on
+        `spawn_blocking` off the UI thread; results are applied from
+        `workspace_rx` in `drain_background` (agent/events.rs:76-104).
+        `worktree_diffs` issues one `git diff HEAD -- <paths>` invocation per
+        scan with deterministic path order (git_status.rs:106-136).
+  - [x] 75.1.3 Editor jump-to-line (R16). `open_file_at` stores
+        `open_file_line`; `file_editor` consumes it via
+        `apply_pending_scroll_jump` on the frame after open (editor.rs,
+        main.rs:302-312).
+  - [x] 75.1.4 Reference rendering caching (R18). `reference_cache` (bounded
+        by `REFERENCE_CACHE_MAX`) memoizes `find_file_references`;
+        `message_render_cache` memoizes search ranges and code blocks
+        (conversation.rs:94-103, 505-516).
+- [ ] 75.2 — Verification
+  - [ ] 75.2.1 TDD: failing test first for H2 (token estimate does not
+        re-serialize when `messages_version` is unchanged), then fix, then
+        green.
+  - [ ] 75.2.2 Automated gates: `cargo test --bin lithe-ui`, `cargo
+    clippy -- -D warnings`, `cargo fmt --check`, full suite.
+  - [ ] 75.2.3 Manual: footer token count stays stable until a message is
+        added; UI stays responsive during workspace scans; open-file from a
+        tool output jumps to the referenced line.
+- [ ] 75.3 — Exclusions (deferred)
+  - Session-scoped settings (large architecture; see the backlog note).
+  - New rendering paradigms: Markdown rendering stays on
+    `proxy/markdown.rs`; no speculative dependencies.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
