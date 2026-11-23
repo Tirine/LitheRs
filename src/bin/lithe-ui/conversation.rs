@@ -444,14 +444,34 @@ impl LitheApp {
         is_current: bool,
         actions: &mut MessageActions,
     ) -> egui::InnerResponse<()> {
-        ui.group(|ui| {
+        // Subtle separator between turns instead of a bordered group per
+        // message, so the conversation reads as one scrolling surface with
+        // less card chrome (74.1.2).
+        if index > 0 {
+            ui.separator();
+        }
+        ui.scope(|ui| {
             // Fill the pane so wrapped text tracks the real available width
-            // (side panels open/closed and resized) instead of the group
+            // (side panels open/closed and resized) instead of the scope
             // collapsing to its content width and wrapping early.
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.strong(&msg.role);
-                if ui.small_button("Copy").clicked() {
+                ui.weak(&msg.role);
+                // Copy appears only while this message's header row is hovered
+                // (reduced per-message chrome); Retry stays available on the
+                // latest completed assistant turn. The band spans the full row
+                // width (the cursor has already advanced past the role label).
+                let header_band = egui::Rect::from_min_max(
+                    egui::pos2(ui.min_rect().min.x, ui.cursor().min.y),
+                    egui::pos2(
+                        ui.min_rect().max.x,
+                        ui.cursor().min.y + ui.text_style_height(&egui::TextStyle::Body) * 1.8,
+                    ),
+                );
+                let pointer = ui.input(|i| i.pointer.hover_pos());
+                if pointer.is_some_and(|p| header_band.contains(p))
+                    && ui.small_button("Copy").clicked()
+                {
                     ui.ctx().copy_text(msg.content.clone());
                 }
                 // Retry regenerates the most recent completed assistant reply

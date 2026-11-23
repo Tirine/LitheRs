@@ -331,6 +331,43 @@ fn smoke_markdown_headings_lists_and_code_blocks_render() {
 }
 
 #[test]
+fn smoke_message_card_copy_hidden_until_hovered() {
+    // 74.1.2: repeated per-message action chrome is reduced — the Copy
+    // control only appears when its message row is hovered.
+    let (_dir, app) = test_app_with_messages(vec![
+        super::Message {
+            role:       "assistant".to_string(),
+            content:    "first answer".to_string(),
+            reasoning:  None,
+            tool_calls: Vec::new(),
+        },
+        super::Message {
+            role:       "user".to_string(),
+            content:    "follow-up question".to_string(),
+            reasoning:  None,
+            tool_calls: Vec::new(),
+        },
+    ]);
+    let mut harness = create_harness(app);
+    harness.run_steps(4);
+
+    // Idle (pointer parked): no message-card Copy controls.
+    assert_eq!(
+        harness.query_all_by_label("Copy").count(),
+        0,
+        "message-card Copy should be hidden until hovered"
+    );
+    // Hover the first message's role row: its Copy control appears.
+    let role = harness.query_by_label("assistant").expect("role label");
+    harness.hover_at(role.rect().center());
+    harness.run_steps(2);
+    assert!(
+        harness.query_all_by_label("Copy").next().is_some(),
+        "message-card Copy should appear while the row is hovered"
+    );
+}
+
+#[test]
 fn smoke_message_wraps_at_available_width_and_does_not_clip() {
     // Regression (2026-11-21 user report): message text wrapped at a width
     // narrower than the visible area and the wrap did not track side-panel
