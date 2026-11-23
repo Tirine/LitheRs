@@ -2224,6 +2224,79 @@ finding list, fix the high-value items in atomic commits, and log what stays.
       fonts now missing on this machine; regenerate them again if system
       fonts change.
 
+## Phase 74 — UI/UX polish (2026-11-23 review)
+
+Goal: make the conversation the visual focus and improve scannability. The
+review (UI/UX review, 2026-11-23) notes the task area competes with persistent
+controls/status panels, messages use tall bordered cards, the toolbar reads as
+equally important, and the footer crams routing detail edge to edge. Scope is
+embedded-minded: prioritize low-cost readability fixes that add no background
+work, no per-frame recomputation, and no elaborate dashboards. Defer animated
+transitions and live recomputation.
+
+- [ ] 74.1 — Conversation as the visual focus
+  - [ ] 74.1.1 Lower contrast for secondary panel labels and controls (sessions,
+        workspace, skills, events). Reserve stronger borders/accents for the
+        selected session, active tool call, and current turn.
+  - [ ] 74.1.2 Reduce repeated message-card chrome: subtler separators between
+        turns; stronger framing only for tool activity, errors, or selected
+        content. Keep Copy available but dim until hovered/focused (no new
+        UI state or recurring computation).
+- [ ] 74.2 — Long-text scanning
+  - [ ] 74.2.1 Markdown heading and list rendering (verify what
+        `src/proxy/markdown.rs` covers; add headings/lists if missing).
+  - [ ] 74.2.2 Modest maximum text width for prose on wide windows; preserve
+        code blocks and long unbroken text with horizontal scrolling or safe
+        wrapping.
+- [ ] 74.3 — Toolbar hierarchy
+  - [ ] 74.3.1 Group related controls visually: panels | model/mode | response
+        behavior (tool calls, reasoning, effort, events). Keep clear wrapping
+        at narrow widths with Stop/Send always easy to reach.
+- [ ] 74.4 — Footer at a glance
+  - [ ] 74.4.1 More explicit labels in the compact footer; move detailed
+        limits/deployment data behind a clickable disclosure or status panel
+        so the always-visible footer does not grow.
+- [ ] 74.5 — Workspace and sessions
+  - [ ] 74.5.1 Truncated file names: tooltip with the full path (or a small
+        resize affordance). Do not auto-widen the pane.
+  - [ ] 74.5.2 Empty states: clearer next action for “Working Set (0)” and
+        “Diffs (0)” (e.g. “Open a file to add it to the working set”),
+        preserving the compact layout.
+  - [ ] 74.5.3 Session distinguishability: short last-message preview or
+        activity indicator next to the name; keep the list lazy/virtualized
+        (no all-sessions-per-frame rendering).
+  - [ ] 74.5.4 Panel toggles: clear selected state and consistent spacing so
+        active panels are identifiable.
+- [ ] 74.6 — Input and accessibility
+  - [ ] 74.6.1 Message input grows to a modest configured/fixed max height as
+        text wraps, then scrolls internally (no unbounded layout growth).
+  - [ ] 74.6.2 Raise the shortcut-hint contrast; keyboard focus must be
+        obvious for buttons, dropdowns, checkboxes, and panel toggles.
+  - [ ] 74.6.3 Check text size/contrast at small or low-resolution window
+        sizes (same dimensions as the review screenshot).
+- [ ] 74.7 — Targeted harness checks before implementing (review-flagged
+      unknowns)
+  - [ ] 74.7.1 Confirm Markdown rendering coverage (headings, lists, code
+        blocks) with `egui_kittest` harness tests.
+  - [ ] 74.7.2 Confirm input scroll behavior while typing with a harness test.
+  - [ ] 74.7.3 Keyboard-focus smoke checks for controls (tab order, visible
+        focus).
+- [ ] 74.8 — UI self-testing tooling (sorted here from 2026-11-22 note)
+  - [ ] 74.8.1 Extend the `egui_kittest` snapshot/harness approach so UI
+        behavior is verifiable without a human: run the real `ui_body` in a
+        harness, take screenshots, and simulate actions (keystrokes, clicks)
+        for the changed areas above. Reference
+        `tests/unit/ui/harness.rs`.
+- [ ] 74.9 — Package freshness audit (sorted here from 2026-11-22 note)
+  - [ ] 74.9.1 `cargo outdated` for UI-related dependencies (eframe/egui
+        0.37, `egui_kittest` 0.37, and any transitive UI crates); record
+        findings here with decisions (update vs pin).
+- [ ] 74.10 — Verification
+  - [ ] 74.10.1 Full gates: fmt, clippy `-D warnings`, `cargo test --lib
+    --bins --tests`; regenerate snapshot baselines via
+        `UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui snapshot_` if any
+        rendering changes.
+
 ## Review follow-ups (2026-11-21 code review verdict)
 
 Goal: address findings from the read-only full review of everything since the
