@@ -109,10 +109,10 @@ impl LitheApp {
     /// invalidated as soon as the session changes; bounded to a few listed
     /// sessions (74.5.3).
     fn session_preview(&mut self, meta: &SessionMeta) -> Option<String> {
-        if let Some((updated, text)) = self.session_preview_cache.get(&meta.id) {
-            if *updated == meta.updated {
-                return Some(text.clone());
-            }
+        if let Some((updated, text)) = self.session_preview_cache.get(&meta.id)
+            && *updated == meta.updated
+        {
+            return Some(text.clone());
         }
         let preview = self.store.load(&meta.id).into_iter().next_back().map(|m| {
             match truncate_chars(&m.content, SESSION_PREVIEW_LEN) {

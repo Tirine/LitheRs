@@ -161,7 +161,7 @@ fn smoke_session_list_shows_last_message_preview() {
 fn smoke_panel_toggles_are_keyboard_focusable() {
     // 74.7.3: toolbar panel toggles must be keyboard-operable (focus + Space
     // toggles visibility), not mouse-only.
-    let (_dir, mut app) = test_app();
+    let (_dir, app) = test_app();
     assert!(
         !app.panel_visibility.sessions,
         "precondition: sessions hidden"
