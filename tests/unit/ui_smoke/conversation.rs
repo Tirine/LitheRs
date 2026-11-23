@@ -1,4 +1,61 @@
 #[test]
+fn smoke_reference_rendering_cache_memoizes_and_bounds() {
+    // R18: rendering a conversation reference populates the reference cache;
+    // re-render reuses the entry (no re-run of the regex / file stat), and
+    // overflow clears the whole cache before inserting the next key.
+    let dir = tempfile::tempdir().unwrap();
+    let ref_path = dir.path().join("ref.rs");
+    std::fs::write(&ref_path, "pub fn x() {}\n").unwrap();
+
+    let (_dir, app) = test_app_with_messages(vec![super::Message {
+        role:       "assistant".to_string(),
+        content:    format!("see {}", ref_path.display()),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    }]);
+    let mut harness = create_harness(app);
+    harness.run_steps(6);
+
+    {
+        let cache = harness.state().reference_cache.borrow_mut();
+        assert!(
+            cache
+                .values()
+                .any(|v| v.iter().any(|r| r.path.ends_with("ref.rs"))),
+            "cache holds the resolved reference entry"
+        );
+        let len_before = cache.len();
+        drop(cache);
+        harness.run_steps(6);
+        assert_eq!(
+            harness.state().reference_cache.borrow().len(),
+            len_before,
+            "re-render reuses the cached entry"
+        );
+    }
+
+    // Overflow resets the whole cache before the next insert.
+    let (_dir, app) = test_app_with_messages(vec![super::Message {
+        role:       "assistant".to_string(),
+        content:    format!("see {}", ref_path.display()),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    }]);
+    {
+        let mut cache = app.reference_cache.borrow_mut();
+        for i in 0..super::REFERENCE_CACHE_MAX {
+            cache.insert(i as u64, std::sync::Arc::new(Vec::new()));
+        }
+    }
+    let mut harness = create_harness(app);
+    harness.run_steps(6);
+    assert!(
+        harness.state().reference_cache.borrow().len() <= 1,
+        "overflow clears the cache before inserting"
+    );
+}
+
+#[test]
 fn smoke_hide_older_paging_toggles() {
     let (_dir, mut app) = test_app_with_config(
         r#"{

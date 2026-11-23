@@ -97,6 +97,23 @@ pub fn worktree_status(workspace_root: &Path) -> GitStatus {
     }
 }
 
+/// Argument vector for the single batched `git diff HEAD -- <paths...>`
+/// invocation used by [`worktree_diffs`] (R15). Paths are sorted so repeated
+/// scans produce byte-identical output.
+pub fn worktree_diff_args(paths: &[&PathBuf]) -> Vec<std::ffi::OsString> {
+    let mut paths = paths.to_vec();
+    paths.sort();
+    let mut args = vec![
+        std::ffi::OsString::from("diff"),
+        std::ffi::OsString::from("--no-ext-diff"),
+        std::ffi::OsString::from("--unified=3"),
+        std::ffi::OsString::from("HEAD"),
+        std::ffi::OsString::from("--"),
+    ];
+    args.extend(paths.into_iter().map(|p| p.as_os_str().to_os_string()));
+    args
+}
+
 /// Collect unified diffs for every tracked file with staged or unstaged
 /// changes. Reuses `worktree_status` to find which paths to diff, then runs a
 /// single `git diff HEAD -- <paths...>` and splits the combined output per
@@ -109,14 +126,12 @@ pub fn worktree_diffs(workspace_root: &Path) -> Vec<FileDiff> {
         return Vec::new();
     }
 
-    let mut paths: Vec<&PathBuf> = status
+    let paths: Vec<&PathBuf> = status
         .entries
         .iter()
         .filter(|(_, s)| s.staged || s.modified)
         .map(|(p, _)| p)
         .collect();
-    // Deterministic order for reproducible rendering.
-    paths.sort();
     if paths.is_empty() {
         return Vec::new();
     }
@@ -124,8 +139,7 @@ pub fn worktree_diffs(workspace_root: &Path) -> Vec<FileDiff> {
     let output = match std::process::Command::new("git")
         .arg("-C")
         .arg(workspace_root)
-        .args(["diff", "--no-ext-diff", "--unified=3", "HEAD", "--"])
-        .args(paths.iter().map(|p| p.as_path()))
+        .args(worktree_diff_args(&paths))
         .output()
     {
         Ok(output) if output.status.success() => output,
@@ -288,6 +302,94 @@ diff --git a/a.rs b/a.rs\nindex 111..222 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +
     fn parse_diff_sections_skips_empty_sections() {
         // A `diff --git` header with no hunks produces no entry.
         assert!(parse_diff_sections("diff --git a/x.rs b/x.rs\n").is_empty());
+    }
+
+    #[test]
+    fn worktree_diff_args_batches_all_paths_after_one_separator() {
+        // R15: the batched diff invocation uses exactly one `--` separator
+        // with every changed path after it, sorted for deterministic output.
+        let z = PathBuf::from("z.rs");
+        let a = PathBuf::from("a.rs");
+        let args = worktree_diff_args(&[&z, &a]);
+        let args: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args.len(), 7);
+        assert_eq!(
+            &args[..5],
+            &["diff", "--no-ext-diff", "--unified=3", "HEAD", "--"]
+        );
+        assert_eq!(args.iter().filter(|a| **a == "--").count(), 1);
+        assert_eq!(&args[5..], &["a.rs", "z.rs"]);
+    }
+
+    fn run_git(dir: &std::path::Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn worktree_diffs_single_batched_scan_is_deterministic() {
+        // R15: one batched scan covers every modified tracked file and repeat
+        // scans produce byte-identical output in sorted path order.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "-q"]);
+        run_git(
+            root,
+            &[
+                "-c",
+                "user.email=lithe-test@example.com",
+                "-c",
+                "user.name=lithe-test",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
+        for (name, body) in [("b.rs", "one\n"), ("a.rs", "one\n"), ("c.rs", "one\n")] {
+            std::fs::write(root.join(name), body).unwrap();
+        }
+        run_git(root, &["add", "."]);
+        run_git(
+            root,
+            &[
+                "-c",
+                "user.email=lithe-test@example.com",
+                "-c",
+                "user.name=lithe-test",
+                "commit",
+                "-m",
+                "content",
+            ],
+        );
+        for name in ["a.rs", "b.rs", "c.rs"] {
+            std::fs::write(root.join(name), "two\n").unwrap();
+        }
+
+        let first = worktree_diffs(root);
+        let second = worktree_diffs(root);
+        assert_eq!(first, second, "repeat scans produce identical output");
+        assert_eq!(
+            first.len(),
+            3,
+            "one batched scan covers every modified file"
+        );
+        let paths: Vec<&str> = first.iter().map(|d| d.path.to_str().unwrap()).collect();
+        assert_eq!(
+            paths,
+            ["a.rs", "b.rs", "c.rs"],
+            "sorted, deterministic order"
+        );
+        assert!(first.iter().all(|d| d.diff.contains("+two")));
     }
 
     #[test]
