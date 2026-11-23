@@ -169,8 +169,10 @@ fn smoke_panel_toggles_are_keyboard_focusable() {
     let mut harness = create_harness(app);
     harness.run_steps(4);
 
+    // Panel toggles use the selectable-toggle style (74.5.4), which egui
+    // exposes with a button role; query by that role + label.
     let sessions = harness
-        .query_by_role_and_label(eframe::egui::accesskit::Role::CheckBox, "Sessions")
+        .query_by_role_and_label(eframe::egui::accesskit::Role::Button, "Sessions")
         .expect("Sessions toggle");
     sessions.focus();
     harness.key_press(eframe::egui::Key::Space);
@@ -181,7 +183,7 @@ fn smoke_panel_toggles_are_keyboard_focusable() {
     );
 
     let sessions = harness
-        .query_by_role_and_label(eframe::egui::accesskit::Role::CheckBox, "Sessions")
+        .query_by_role_and_label(eframe::egui::accesskit::Role::Button, "Sessions")
         .expect("Sessions toggle");
     sessions.focus();
     harness.key_press(eframe::egui::Key::Space);

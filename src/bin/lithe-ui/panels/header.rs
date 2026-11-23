@@ -1,5 +1,14 @@
 use crate::*;
 
+/// Visual gap between toolbar groups: extra space around a separator so
+/// related controls read as groups instead of an undifferentiated stream
+/// (74.3).
+fn toolbar_group_gap(ui: &mut egui::Ui) {
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(4.0);
+}
+
 /// Display label for an effort level ("none" → "None", "xhigh" → "Xhigh").
 fn effort_label(level: &str) -> String {
     let mut chars = level.chars();
@@ -16,14 +25,17 @@ impl LitheApp {
         // stays reachable without widening the window. Panel-visibility
         // selectors come first so they wrap last.
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.panel_visibility.sessions, "Sessions");
-            ui.checkbox(&mut self.panel_visibility.workspace, "Workspace");
-            ui.checkbox(&mut self.panel_visibility.skills, "Skills");
-            ui.checkbox(&mut self.panel_visibility.automations, "Automations");
-            ui.checkbox(&mut self.panel_visibility.scratchpad, "Scratchpad");
-            ui.separator();
+            // Panel-visibility toggles read as a group; they use the
+            // selectable-toggle style so the active panels have a clear
+            // selected state (74.5.4).
+            ui.toggle_value(&mut self.panel_visibility.sessions, "Sessions");
+            ui.toggle_value(&mut self.panel_visibility.workspace, "Workspace");
+            ui.toggle_value(&mut self.panel_visibility.skills, "Skills");
+            ui.toggle_value(&mut self.panel_visibility.automations, "Automations");
+            ui.toggle_value(&mut self.panel_visibility.scratchpad, "Scratchpad");
+            toolbar_group_gap(ui);
             ui.heading("Lithe UI");
-            ui.separator();
+            toolbar_group_gap(ui);
             ui.label("Model:");
             egui::ComboBox::from_id_salt("model_picker")
                 .selected_text(&self.model)
@@ -32,7 +44,6 @@ impl LitheApp {
                         ui.selectable_value(&mut self.model, m.clone(), m);
                     }
                 });
-            ui.separator();
             ui.label("Mode:");
             let mode_before = self.mode;
             egui::ComboBox::from_id_salt("mode_picker")
@@ -47,7 +58,7 @@ impl LitheApp {
             if self.mode != mode_before {
                 self.persist_ui_state();
             }
-            ui.separator();
+            toolbar_group_gap(ui);
             if ui
                 .checkbox(&mut self.show_tool_calls, "Tool calls")
                 .on_hover_text("Show tool calls from agent steps and chat-mode streams")
@@ -83,7 +94,6 @@ impl LitheApp {
                     self.reasoning_effort = None;
                     self.persist_ui_state();
                 }
-                ui.separator();
                 ui.label("Effort");
                 let selected = self.reasoning_effort.as_deref().unwrap_or("Off");
                 let mut effort = selected.to_string();
@@ -106,13 +116,13 @@ impl LitheApp {
                 }
             }
             if self.loading {
-                ui.separator();
+                toolbar_group_gap(ui);
                 if ui.button("Stop").clicked() {
                     self.stop();
                 }
             }
-            ui.separator();
-            ui.checkbox(&mut self.timeline.show, "Agent events");
+            toolbar_group_gap(ui);
+            ui.toggle_value(&mut self.timeline.show, "Agent events");
         });
         ui.separator();
     }
