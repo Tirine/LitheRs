@@ -29,6 +29,9 @@ pub struct UiState {
     /// Whether the session's scratchpad notes are fed to the agent as system
     /// context on each run (69.3).
     pub include_scratchpad_in_context: Option<bool>,
+    /// Whether the UI raises an OS notification when a workspace scan finds
+    /// file changes (76.2).
+    pub notify_os_on_change:           Option<bool>,
 }
 
 /// Write `state` to `path`.
@@ -51,6 +54,9 @@ pub fn save_ui_state(path: &Path, state: &UiState) -> std::io::Result<()> {
             "include_scratchpad_in_context".to_string(),
             serde_json::json!(include),
         );
+    }
+    if let Some(notify) = state.notify_os_on_change {
+        obj.insert("notify_os_on_change".to_string(), serde_json::json!(notify));
     }
     std::fs::write(path, serde_json::to_vec(&serde_json::Value::Object(obj))?)
 }
@@ -86,6 +92,7 @@ pub fn load_ui_state(path: &Path) -> UiState {
         include_scratchpad_in_context: value
             .get("include_scratchpad_in_context")
             .and_then(|i| i.as_bool()),
+        notify_os_on_change:           value.get("notify_os_on_change").and_then(|n| n.as_bool()),
     }
 }
 
@@ -113,6 +120,7 @@ mod tests {
                 show_reasoning:                Some(false),
                 reasoning_effort:              Some("high".to_string()),
                 include_scratchpad_in_context: Some(true),
+                notify_os_on_change:           Some(true),
             },
         )
         .unwrap();
@@ -124,8 +132,16 @@ mod tests {
                 show_reasoning:                Some(false),
                 reasoning_effort:              Some("high".to_string()),
                 include_scratchpad_in_context: Some(true),
+                notify_os_on_change:           Some(true),
             }
         );
+    }
+
+    #[test]
+    fn load_missing_notify_key_defaults_none() {
+        let path = temp_path("no-notify");
+        std::fs::write(&path, r#"{"mode":"chat"}"#).unwrap();
+        assert_eq!(load_ui_state(&path).notify_os_on_change, None);
     }
 
     #[test]
@@ -174,6 +190,7 @@ mod tests {
                 show_reasoning:                None,
                 reasoning_effort:              None,
                 include_scratchpad_in_context: None,
+                notify_os_on_change:           None,
             }
         );
     }
@@ -204,6 +221,7 @@ mod tests {
                 show_reasoning:                None,
                 reasoning_effort:              None,
                 include_scratchpad_in_context: None,
+                notify_os_on_change:           None,
             }
         );
     }
