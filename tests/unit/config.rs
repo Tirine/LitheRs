@@ -649,6 +649,19 @@ fn workspace_refresh_interval_supports_subsecond() {
 }
 
 #[test]
+fn workspace_refresh_default_is_fallback_10() {
+    // Phase 76: the file watcher is the primary trigger; the poll default is
+    // the fallback interval.
+    let config = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert_eq!(config.workspace_refresh_interval_secs, 10.0);
+}
+
+#[test]
 fn validate_rejects_non_positive_workspace_refresh_interval() {
     // NaN is rejected by the parser itself, so only finite non-positive
     // values reach Config::validate.

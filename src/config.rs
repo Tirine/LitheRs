@@ -154,8 +154,10 @@ pub struct Config {
     #[serde(default = "default_run_command_timeout_secs")]
     pub run_command_timeout_secs:         u64,
     /// Interval in seconds (fractional allowed, e.g. 0.1) to automatically
-    /// refresh the workspace tree. Default 1.0; each scan runs `git status` +
+    /// refresh the workspace tree. Default 10.0; each scan runs `git status` +
     /// `git diff HEAD`, so the cost grows with repo size and change volume.
+    /// The file watcher (Phase 76) is the primary trigger; this poll is the
+    /// fallback for watchers that cannot fire.
     #[serde(default = "default_workspace_refresh_interval")]
     pub workspace_refresh_interval_secs:  f32,
     /// Whether `lithe-ui` renders tool calls inside the conversation rather
@@ -233,7 +235,7 @@ pub struct Config {
     pub extra:                            HashMap<String, serde_json::Value>,
 }
 
-fn default_workspace_refresh_interval() -> f32 { 1.0 }
+fn default_workspace_refresh_interval() -> f32 { 10.0 }
 
 fn default_run_command_timeout_secs() -> u64 { 30 }
 
