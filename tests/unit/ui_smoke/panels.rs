@@ -95,6 +95,41 @@ fn smoke_automation_editor_rows_stay_in_window_at_panel_width() {
 }
 
 #[test]
+fn smoke_panel_toggles_are_keyboard_focusable() {
+    // 74.7.3: toolbar panel toggles must be keyboard-operable (focus + Space
+    // toggles visibility), not mouse-only.
+    let (_dir, mut app) = test_app();
+    assert!(
+        !app.panel_visibility.sessions,
+        "precondition: sessions hidden"
+    );
+    let mut harness = create_harness(app);
+    harness.run_steps(4);
+
+    let sessions = harness
+        .query_by_role_and_label(eframe::egui::accesskit::Role::CheckBox, "Sessions")
+        .expect("Sessions toggle");
+    sessions.focus();
+    harness.key_press(eframe::egui::Key::Space);
+    harness.run_steps(2);
+    assert!(
+        harness.state().panel_visibility.sessions,
+        "Space activates the focused Sessions toggle"
+    );
+
+    let sessions = harness
+        .query_by_role_and_label(eframe::egui::accesskit::Role::CheckBox, "Sessions")
+        .expect("Sessions toggle");
+    sessions.focus();
+    harness.key_press(eframe::egui::Key::Space);
+    harness.run_steps(2);
+    assert!(
+        !harness.state().panel_visibility.sessions,
+        "Space deactivates the focused Sessions toggle"
+    );
+}
+
+#[test]
 fn smoke_toolbar_stop_reachable_at_narrow_width() {
     // Regression (Phase 54 / manual-smoke follow-up): the top toolbar must wrap
     // onto multiple rows when the window is narrow so every control (including

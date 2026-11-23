@@ -48,6 +48,52 @@ fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
 }
 
 #[test]
+fn smoke_chat_input_stays_in_window_at_small_height() {
+    // 74.6.3 / 74.7.2: on small or low-resolution windows the chat input's
+    // grown editor and the action row must stay inside the window so typing a
+    // long draft never pushes Send off-screen.
+    let (_dir, mut app) = test_app();
+    app.input = (0..40)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(700.0, 480.0))
+        .with_context_setup(|ctx| {
+            super::install_fonts(ctx, &[], None);
+            ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        })
+        .allow_missing_glyphs()
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut super::LitheApp| app.ui_body(ui), app);
+    harness.run_steps(8);
+
+    let send = harness.query_by_label("Send").expect("Send button");
+    assert!(
+        send.rect().bottom() <= 480.0,
+        "Send stays reachable at small height, got {:?}",
+        send.rect()
+    );
+    // Every painted chat-input line stays clipped inside the window (the
+    // unclipped accesskit node rect legitimately extends above the viewport
+    // when the stick-to-bottom scroll is at its end, so assert on the paint
+    // clip instead).
+    for s in harness.output().shapes.iter() {
+        if let eframe::egui::epaint::Shape::Text(t) = &s.shape {
+            if !t.galley.text().starts_with("line ") {
+                continue;
+            }
+            assert!(
+                s.clip_rect.max.y <= 480.0 + 0.5 && s.clip_rect.min.y >= -0.5,
+                "chat input paints outside the window, clip {:?}",
+                s.clip_rect
+            );
+        }
+    }
+}
+
+#[test]
 fn smoke_send_later_form_stays_in_window_when_open() {
     // User report (2026-11-22): the "Send later" form offers delay/UTC
     // selectors but the Schedule trigger was unreachable at narrow widths —

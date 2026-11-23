@@ -285,6 +285,52 @@ fn smoke_stop_terminates_blocking_tool_and_suppresses_late_step() {
 }
 
 #[test]
+fn smoke_markdown_headings_lists_and_code_blocks_render() {
+    // 74.7.1 (review-flagged): confirm Markdown rendering coverage — headings,
+    // dash lists, and fenced code blocks must produce visible content (the
+    // parser in `src/proxy/markdown.rs` has been rendering these already; this
+    // locks it in against future render regressions).
+    let content = concat!(
+        "# Project Plan\n",
+        "Intro paragraph with **bold** and `inline` code.\n",
+        "- first item\n",
+        "- second item\n",
+        "```rust\n",
+        "fn main() { println!(\"hi\"); }\n",
+        "```\n",
+    );
+    let (_dir, app) = test_app_with_messages(vec![super::Message {
+        role:       "assistant".to_string(),
+        content:    content.to_string(),
+        reasoning:  None,
+        tool_calls: Vec::new(),
+    }]);
+    let mut harness = create_harness(app);
+    harness.run_steps(6);
+
+    // Heading renders as its own label text.
+    assert!(
+        harness.query_by_label("Project Plan").is_some(),
+        "heading text should be visible"
+    );
+    // Dash-list items render as labels.
+    assert!(
+        harness.query_by_label("first item").is_some(),
+        "first list item should be visible"
+    );
+    assert!(
+        harness.query_by_label("second item").is_some(),
+        "second list item should be visible"
+    );
+    // Fenced code block renders as a monospace edit containing the code.
+    let code = harness
+        .query_all_by_role(eframe::egui::accesskit::Role::MultilineTextInput)
+        .into_iter()
+        .find(|n| n.value().is_some_and(|v| v.contains("fn main()")));
+    assert!(code.is_some(), "code block text should be visible");
+}
+
+#[test]
 fn smoke_message_wraps_at_available_width_and_does_not_clip() {
     // Regression (2026-11-21 user report): message text wrapped at a width
     // narrower than the visible area and the wrap did not track side-panel
