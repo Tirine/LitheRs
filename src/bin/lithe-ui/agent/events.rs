@@ -188,10 +188,8 @@ impl LitheApp {
     fn drain_watcher_events(&mut self) {
         let mut got_event = false;
         if let Some(rx) = &self.workspace.watcher_rx {
-            while let Ok(ev) = rx.try_recv() {
-                if watcher_event_relevant(&ev) {
-                    got_event = true;
-                }
+            while rx.try_recv().is_ok() {
+                got_event = true;
             }
         }
         if got_event {

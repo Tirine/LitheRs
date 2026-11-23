@@ -454,13 +454,91 @@ impl WatcherDebounce {
     }
 }
 
-/// Whether a watcher event concerns files worth scanning. Events inside `.git`
-/// are ignored: the app's own `git status`/`diff`/`add`/`restore` subprocesses
-/// write there and would otherwise re-trigger scans forever (76.1).
-pub(crate) fn watcher_event_relevant(ev: &notify::Event) -> bool {
-    ev.paths
-        .iter()
-        .any(|p| !p.components().any(|c| c.as_os_str() == ".git"))
+/// Cached workspace ignore rules used to reject `.git` and gitignored paths
+/// before they enter the UI event channel (76.1).
+pub(crate) struct WorkspaceIgnore {
+    root:     PathBuf,
+    matchers: Vec<(PathBuf, ignore::gitignore::Gitignore)>,
+}
+
+impl WorkspaceIgnore {
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Self {
+            root:     PathBuf::new(),
+            matchers: Vec::new(),
+        }
+    }
+
+    pub(crate) fn new(root: &std::path::Path) -> Self {
+        let mut walk = ignore::WalkBuilder::new(root);
+        walk.hidden(false)
+            .parents(false)
+            .git_global(false)
+            .git_exclude(false)
+            .git_ignore(true);
+
+        let mut matchers = Vec::new();
+        for entry in walk.build().flatten() {
+            let path = entry.path();
+            if path.file_name().is_some_and(|name| name == ".gitignore")
+                && let Some(directory) = path.parent()
+            {
+                let mut builder = ignore::gitignore::GitignoreBuilder::new(directory);
+                if let Some(error) = builder.add(path) {
+                    tracing::warn!(
+                        %error,
+                        path = %path.display(),
+                        "workspace ignore file load failed"
+                    );
+                }
+                match builder.build() {
+                    Ok(matcher) => matchers.push((directory.to_path_buf(), matcher)),
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            path = %path.display(),
+                            "workspace ignore rules invalid"
+                        )
+                    },
+                }
+            }
+        }
+        matchers.sort_by_key(|(directory, _)| directory.components().count());
+        Self {
+            root: root.to_path_buf(),
+            matchers,
+        }
+    }
+
+    pub(crate) fn is_ignored(&self, path: &std::path::Path) -> bool {
+        if path
+            .components()
+            .any(|component| component.as_os_str() == ".git")
+        {
+            return true;
+        }
+        if path.strip_prefix(&self.root).is_err() {
+            return false;
+        }
+
+        let mut ignored = false;
+        for (directory, matcher) in &self.matchers {
+            let Ok(relative_to_matcher) = path.strip_prefix(directory) else {
+                continue;
+            };
+            match matcher.matched_path_or_any_parents(relative_to_matcher, false) {
+                ignore::Match::Ignore(_) => ignored = true,
+                ignore::Match::Whitelist(_) => ignored = false,
+                ignore::Match::None => {},
+            }
+        }
+        ignored
+    }
+}
+
+pub(crate) fn watcher_event_relevant(ev: &notify::Event, ignore: &WorkspaceIgnore) -> bool {
+    ev.paths.iter().any(|path| !ignore.is_ignored(path))
 }
 
 impl Default for PendingState {

@@ -29,6 +29,7 @@ opentelemetry-otlp = { version = "0.33", default-features = false, features = ["
 tokio-util = "0.7.20"
 notify = "8.2"
 notify-rust = "4.11"
+ignore = "0.4"
 
 [[bin]]
 name = "lithe-proxy"

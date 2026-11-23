@@ -2410,6 +2410,10 @@ suppressed right after the app's own writes.
         subprocesses cannot re-trigger scans.
   - [x] 76.1.3 Default `workspace_refresh_interval_secs` 1 → 10 (kept as
         fallback; still validated > 0 and configurable).
+  - [x] 76.1.4 Filter watcher events through cached root and nested
+        `.gitignore` rules before sending them to the UI thread. `notify` still
+        registers its recursive watches under ignored directories; this filters
+        scan triggers, not OS watch registration.
 - [x] 76.2 — OS notifications (opt-in)
   - [x] 76.2.1 `UiState.notify_os_on_change` (default off), persisted like
         the other toggles; checkbox in the workspace panel.
@@ -2418,8 +2422,9 @@ suppressed right after the app's own writes.
         2s (self-save noise).
 - [x] 76.3 — Verification (76.3.3 manual pending)
   - [x] 76.3.1 Tests: config default 10; `UiState` round-trip persists the
-        new toggle; watcher debounce + `.git` filter unit tests.
-  - [x] 76.3.2 Gates: fmt, clippy `-D warnings`, full suite (104 UI bin,
+        new toggle; watcher debounce + `.git`/root/nested `.gitignore` filter
+        unit tests.
+  - [x] 76.3.2 Gates: fmt, clippy `-D warnings`, full suite (105 UI bin,
         439 lib, 72 integration).
   - [ ] 76.3.3 Manual: edit a file from another editor and watch the
         tree/diffs update without waiting for the poll; notification fires

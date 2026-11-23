@@ -255,12 +255,13 @@ impl LitheApp {
         // keeps the watch alive and shuttles events to the UI; bursts are
         // debounced in `drain_watcher_events`.
         use notify::Watcher as _;
+        let workspace_ignore = WorkspaceIgnore::new(&self.workspace.root);
         let (watcher_tx, watcher_rx) = std::sync::mpsc::channel();
         match notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
-            // Skip `.git` events here so they never enter the per-frame drain
-            // (76.1); see `watcher_event_relevant`.
+            // Filter ignored paths here so they never enter the per-frame
+            // drain; matching uses cached rules, not per-event file reads.
             if let Ok(ev) = res
-                && watcher_event_relevant(&ev)
+                && watcher_event_relevant(&ev, &workspace_ignore)
             {
                 let _ = watcher_tx.send(ev);
             }
