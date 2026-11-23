@@ -2338,19 +2338,21 @@ warnings` clean (2 fixes: sessions.rs collapsible if, unused `mut` in
 ## Phase 75 — UI leaf polish & interaction refinements (2026-11-23 review)
 
 Goal: close the R14/R15/R16/R18 follow-ups from the second UI/UX review.
-Source verification shows three of the four are already implemented; this phase
-confirms them with gate evidence and fixes the one remaining gap (H2, flagged
-in the Phase 73.1 clean-code review). Embedded-minded scope: no per-frame
-recomputation, no new allocations in hot paths, deterministic behavior.
+Source verification against HEAD shows all four are already implemented, so
+this phase is verification-only: record evidence, add missing regression tests,
+and run the gates. Embedded-minded scope: no per-frame recomputation, no new
+allocations in hot paths, deterministic behavior.
 
-- [ ] 75.1 — Confirmed improvements
-  - [ ] 75.1.1 Status-footer token cache (R14). The cache keyed on
-        `messages_version` exists (`cached_token_estimate`/
-        `cached_token_estimate_version`, main.rs:445-455). Remaining: H2
-        regression — `pending_turn_token_estimate` (input.rs) bypasses the
-        cache gate and re-serializes the whole conversation every frame while
-        a draft is non-empty. Reuse the cached estimate and add only the
-        draft delta.
+- [x] 75.1 — Confirmed improvements
+  - [x] 75.1.1 Status-footer token cache (R14). `messages_version`-gated cache
+        (`cached_token_estimate`/`cached_token_estimate_version`, main.rs).
+        The H2 regression (per-frame full re-serialization in
+        `pending_turn_token_estimate`) is fixed: the function now reuses the
+        cached conversation base and estimates only the draft/scratchpad delta
+        (conversation.rs:49-73). All message mutation paths bump
+        `messages_version` (run_turn, resume_agent, steer, retry,
+        switch_session, new session, summarize, save, streaming deltas, tool
+        call finish).
   - [x] 75.1.2 Workspace refresh de-batching (R15). Scan runs on
         `spawn_blocking` off the UI thread; results are applied from
         `workspace_rx` in `drain_background` (agent/events.rs:76-104).
@@ -2365,12 +2367,16 @@ recomputation, no new allocations in hot paths, deterministic behavior.
         `message_render_cache` memoizes search ranges and code blocks
         (conversation.rs:94-103, 505-516).
 - [ ] 75.2 — Verification
-  - [ ] 75.2.1 TDD: failing test first for H2 (token estimate does not
-        re-serialize when `messages_version` is unchanged), then fix, then
-        green.
-  - [ ] 75.2.2 Automated gates: `cargo test --bin lithe-ui`, `cargo
+  - [x] 75.2.1 Existing regression tests: `conversation_tokens_cache_tracks_message_version`
+        and `pending_turn_token_estimate_tracks_conversation_cache` cover
+        R14/H2; `harness_conversation_tool_call_path_navigates_editor` covers
+        R16 (tests/unit/ui/conversation.rs).
+  - [ ] 75.2.2 Add regression tests for R15 (batched diff issues a single
+        `git diff` invocation, deterministic order) and R18 (`reference_cache`
+        hit avoids re-running the regex/stat).
+  - [ ] 75.2.3 Automated gates: `cargo test --bin lithe-ui`, `cargo
     clippy -- -D warnings`, `cargo fmt --check`, full suite.
-  - [ ] 75.2.3 Manual: footer token count stays stable until a message is
+  - [ ] 75.2.4 Manual: footer token count stays stable until a message is
         added; UI stays responsive during workspace scans; open-file from a
         tool output jumps to the referenced line.
 - [ ] 75.3 — Exclusions (deferred)
