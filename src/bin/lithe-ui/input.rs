@@ -179,6 +179,9 @@ impl LitheApp {
             self.render_limiter_headroom(ui, &snapshot);
             self.render_reload_and_summarize_status(ui);
         });
+        // Detailed limiter windows live behind a disclosure so the always-
+        // visible footer stays compact (74.4.1).
+        self.render_limiter_details(ui, &snapshot);
     }
 
     /// Model + aggregate served-request/token counts across deployments.
@@ -189,13 +192,13 @@ impl LitheApp {
     ) {
         let total_requests: u64 = snapshot.deployments.iter().map(|d| d.requests_served).sum();
         let total_tokens: u64 = snapshot.deployments.iter().map(|d| d.tokens_served).sum();
-        ui.label(format!(
-            "Model: {} | requests: {} | tokens: {} | deployments: {}",
-            self.model,
-            total_requests,
-            total_tokens,
-            snapshot.deployments.len()
-        ));
+        ui.label(format!("Model: {}", self.model));
+        ui.separator();
+        ui.label(format!("Requests: {total_requests}"));
+        ui.separator();
+        ui.label(format!("Tokens: {total_tokens}"));
+        ui.separator();
+        ui.label(format!("Deployments: {}", snapshot.deployments.len()));
     }
 
     /// Context-window usage indicator (token estimate cached across frames).
@@ -250,15 +253,39 @@ impl LitheApp {
             .collect::<Vec<_>>();
         limited.sort_by_key(|d| std::cmp::Reverse(d.requests_served));
         if let Some(d) = limited.first() {
-            let windows: Vec<String> = d
-                .windows
-                .iter()
-                .map(|w| format!("{} {}/{}", w.kind, w.used, w.max))
-                .collect();
-            ui.label(format!("limiter ({}): {}", d.model, windows.join(", ")));
+            ui.label(format!("Limiter: {} (limited)", d.model));
         } else {
-            ui.label("limiter: unlimited");
+            ui.label("Limiter: unlimited");
         }
+    }
+
+    /// Per-deployment limiter windows behind a collapsible disclosure, kept
+    /// out of the always-visible footer (74.4.1).
+    fn render_limiter_details(
+        &self,
+        ui: &mut egui::Ui,
+        snapshot: &lithe_rs::proxy::status::ProxyStatus,
+    ) {
+        let mut limited = snapshot
+            .deployments
+            .iter()
+            .filter(|d| !d.unlimited)
+            .collect::<Vec<_>>();
+        limited.sort_by_key(|d| std::cmp::Reverse(d.requests_served));
+        if limited.is_empty() {
+            return;
+        }
+        ui.collapsing(format!("Limiter details ({})", limited.len()), |ui| {
+            for d in limited {
+                let windows = d
+                    .windows
+                    .iter()
+                    .map(|w| format!("{} {}/{}", w.kind, w.used, w.max))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                ui.label(format!("{}: {}", d.model, windows));
+            }
+        });
     }
 
     /// Reload and summarize status lines, when non-empty.

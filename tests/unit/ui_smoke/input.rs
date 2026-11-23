@@ -48,6 +48,21 @@ fn smoke_chat_input_grows_with_draft_and_stays_in_window() {
 }
 
 #[test]
+fn smoke_footer_shows_explicit_served_labels() {
+    // 74.4.1: each footer summary metric has its own explicitly-labelled
+    // segment instead of one pipe-joined line.
+    let (_dir, app) = test_app();
+    let mut harness = create_harness(app);
+    harness.run_steps(4);
+    for probe in ["Requests:", "Tokens:", "Deployments:"] {
+        assert!(
+            harness.query_all_by_label_contains(probe).next().is_some(),
+            "{probe} footer label missing"
+        );
+    }
+}
+
+#[test]
 fn smoke_chat_input_stays_in_window_at_small_height() {
     // 74.6.3 / 74.7.2: on small or low-resolution windows the chat input's
     // grown editor and the action row must stay inside the window so typing a
