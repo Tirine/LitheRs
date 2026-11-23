@@ -95,6 +95,39 @@ fn smoke_automation_editor_rows_stay_in_window_at_panel_width() {
 }
 
 #[test]
+fn smoke_workspace_empty_state_hints_next_action() {
+    // 74.5.2: empty working-set and diffs sections should state the next
+    // action instead of a dead-end label.
+    let (dir, mut app) = test_app();
+    // Pin the git scan so the harness run cannot populate diffs from the live
+    // repo (the test asserts the empty states deterministically).
+    app.workspace.was_visible = true;
+    app.workspace.next_scan_at = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+    app.workspace.root = dir.path().to_path_buf();
+    app.panel_visibility.workspace = true;
+    let mut harness = create_harness(app);
+    harness.run_steps(4);
+    assert!(
+        harness
+            .query_by_label("Open a file to add it to the working set")
+            .is_some(),
+        "working-set empty state should hint the next action"
+    );
+    harness
+        .query_by_label("Diffs (0)")
+        .expect("diffs section")
+        .click_accesskit();
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_all_by_label_contains("No tracked changes")
+            .next()
+            .is_some(),
+        "diffs empty state should hint the next action"
+    );
+}
+
+#[test]
 fn smoke_session_list_shows_last_message_preview() {
     // 74.5.3: session rows must be distinguishable — show a short preview of
     // the session's last message under the title.

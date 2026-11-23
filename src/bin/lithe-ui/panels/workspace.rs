@@ -28,13 +28,17 @@ impl LitheApp {
                 let working = self.timeline.working_set_cache.clone().unwrap();
                 ui.heading(format!("Working Set ({})", working.len()));
                 if working.is_empty() {
-                    ui.weak("no files touched yet");
+                    ui.weak("Open a file to add it to the working set");
                 } else {
                     for file in working.iter() {
                         let badge = tool_kind_badge(file.kind);
                         ui.horizontal_wrapped(|ui| {
                             ui.colored_label(badge.color, badge.label);
-                            if ui.small_button(&file.path).clicked() {
+                            if ui
+                                .small_button(&file.path)
+                                .on_hover_text(&file.path)
+                                .clicked()
+                            {
                                 self.open_file_by_path(&file.path);
                             }
                         });
@@ -59,7 +63,7 @@ impl LitheApp {
                 let diff_count = self.workspace.diffs.len();
                 ui.collapsing(format!("Diffs ({diff_count})"), |ui| {
                     if diff_count == 0 {
-                        ui.weak("no tracked changes");
+                        ui.weak("No tracked changes — make an edit to see a diff");
                         return;
                     }
                     for (i, file_diff) in self.workspace.diffs.iter().enumerate() {

@@ -39,7 +39,7 @@ impl LitheApp {
                 }
             } else {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.small_button("📄").clicked() {
+                    if ui.small_button("📄").on_hover_text(&key).clicked() {
                         self.open_file_by_path(&key);
                     }
                     if let Some(file_status) = status.get(&entry.rel_path).copied() {
