@@ -2378,7 +2378,7 @@ allocations in hot paths, deterministic behavior.
         mod tests) and `smoke_reference_rendering_cache_memoizes_and_bounds`
         (tests/unit/ui_smoke/conversation.rs) — commit 4b5c4f3.
   - [x] 75.2.3 Automated gates: `cargo test --bin lithe-ui`, `cargo
-    clippy -- -D warnings`, `cargo fmt --check`, full suite.
+clippy -- -D warnings`, `cargo fmt --check`, full suite.
         Evidence (2026-11-23): fmt clean; clippy `-D warnings` clean; full
         suite passes — 437 lib tests, 101 UI bin tests, 72 integration tests.
   - [ ] 75.2.4 Manual: footer token count stays stable until a message is
@@ -2388,6 +2388,39 @@ allocations in hot paths, deterministic behavior.
   - Session-scoped settings (large architecture; see the backlog note).
   - New rendering paradigms: Markdown rendering stays on
     `proxy/markdown.rs`; no speculative dependencies.
+
+## Phase 76 — OS file watcher & workspace change notifications (2026-11-23)
+
+Goal: make workspace freshness event-driven instead of poll-only. Watch the
+workspace root with the platform file watcher (`notify`: inotify/FSEvents/
+ReadDirectoryChangesW) and trigger the existing background git scan on real
+file changes, debounced. Keep the timed poll as a fallback for watchers that
+cannot fire (e.g. network mounts), but raise its default from 1s to 10s.
+Optional OS notifications (`notify-rust`) when a scan finds changes — opt-in,
+suppressed right after the app's own writes.
+
+- [ ] 76.1 — File watcher (primary trigger)
+  - [ ] 76.1.1 Add `notify`; start a recursive watcher on the workspace root
+        in `spawn_background_tickers`; events flow into an mpsc channel
+        drained per frame (same pattern as the other background channels).
+  - [ ] 76.1.2 Debounce bursts (~300ms) into one
+        `request_workspace_refresh()` when the workspace panel is visible and
+        no scan is running (reuses the poll's guards).
+  - [ ] 76.1.3 Default `workspace_refresh_interval_secs` 1 → 10 (kept as
+        fallback; still validated > 0 and configurable).
+- [ ] 76.2 — OS notifications (opt-in)
+  - [ ] 76.2.1 `UiState.notify_os_on_change` (default off), persisted like
+        the other toggles; checkbox in the workspace panel.
+  - [ ] 76.2.2 On an applied scan with changes, raise one `notify-rust`
+        notification; skip when the app itself wrote files within the last
+        2s (self-save noise).
+- [ ] 76.3 — Verification
+  - [ ] 76.3.1 Tests: config default 10; `UiState` round-trip persists the
+        new toggle.
+  - [ ] 76.3.2 Gates: fmt, clippy `-D warnings`, full suite.
+  - [ ] 76.3.3 Manual: edit a file from another editor and watch the
+        tree/diffs update without waiting for the poll; notification fires
+        only when enabled and not on self-saves.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
