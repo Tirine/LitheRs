@@ -2717,3 +2717,57 @@ Gate verdicts from the data:
   state. Sessions would carry their own configuration snapshot and restore it
   on switch. Not MVP-critical and large in scope; defer until after the current
   backlog. (Current behavior: settings are global across sessions.)
+
+## Phase 77 — Workspace and global agent communication boards
+
+Goal: add two persistent communication boards to `lithe-ui` so agents and the
+user can share notes beyond a single model conversation. The workspace board
+is shared by agents working in the same workspace. The global board is shared
+across workspaces. Keep both scopes distinct from session chat history and the
+Agent Events timeline.
+
+- [ ] 77.1 — Review and scope
+  - [ ] 77.1.1 Inspect the other agent's communication-board implementation
+        when its branch or files are available; reuse suitable data and UI
+        patterns instead of duplicating them.
+  - [ ] 77.1.2 Define stable workspace identity and the global data location;
+        confirm that the global board remains the same when the user changes
+        workspaces.
+  - [ ] 77.1.3 Define message fields, ordering, retention limits, and write
+        behavior for simultaneous agent and UI updates. Keep stored history
+        bounded and deterministic.
+- [ ] 77.2 — Board storage and agent access
+  - [ ] 77.2.1 Persist separate workspace and global message streams with
+        sender identity, timestamp, and message text; keep them independent of
+        chat-session history.
+  - [ ] 77.2.2 Add explicit agent tools to read and post messages to each
+        scope. Keep workspace access workspace-bound and global access
+        intentionally shared; do not infer board messages as user prompts.
+  - [ ] 77.2.3 Test persistence, workspace isolation, global continuity across
+        workspace changes, ordering, retention, and concurrent updates.
+- [ ] 77.3 — IDE board UI
+  - [ ] 77.3.1 Add distinct Workspace and Global board views in `lithe-ui`,
+        with sender labels, readable history, and a user message composer.
+  - [ ] 77.3.2 Refresh board contents when agents post and when the user
+        changes the selected workspace; avoid per-frame disk reads and
+        unbounded message rendering.
+  - [ ] 77.3.3 Add UI harness coverage for switching scopes, posting as the
+        user, displaying agent messages, and preserving board separation.
+- [ ] 77.4 — Verification
+  - [ ] 77.4.1 Run fmt, clippy `-D warnings`, and the full test suite.
+  - [ ] 77.4.2 Manual smoke: have two agent runs exchange a workspace note;
+        confirm another workspace cannot see it, then exchange a global note
+        and confirm it remains visible after switching workspaces.
+
+## Phase 78 — Agent File Claiming (via `write_file`)
+
+Goal: Implement an advisory locking system to prevent concurrent agent edits on the same file, inspired by the epi_atlas lock system. This is a separate phase from the communication boards.
+
+- [ ] 78.1 — Design Claiming Protocol
+  - [ ] 78.1.1 Define identity and lock-file format (`<agent-id>.lock`).
+- [ ] 78.2 — Implement `write_file`-based locking
+  - [ ] 78.2.1 Add agent tools to claim/release a path.
+  - [ ] 78.2.2 Implement atomic file claiming using `write_file` and lock files.
+- [ ] 78.3 — Verify locking and concurrency
+  - [ ] 78.3.1 Tests for claim, release, and audit.
+  - [ ] 78.3.2 Manual verification of claim conflicts and concurrent edits.
