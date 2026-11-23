@@ -386,7 +386,29 @@ cargo run --release --bin lithe-ui -- config.json
 It supports streaming, model selection (including mix-mode routing), and
 file-backed chat history.
 
-### Agent mode
+### UI self-testing
+
+The UI is exercised without a display by `egui_kittest` harness tests that
+run the real `ui_body` (same code path as the running app) against an
+in-process mock upstream. They can query widgets, simulate clicks/typing,
+and assert geometry, so UI regressions are caught by `cargo test --bin
+lithe-ui` (Phase 74.8).
+
+- Unit/harness tests: `tests/unit/ui/` and `tests/unit/ui_smoke/` (included
+  into the binary's test module).
+- Snapshot baselines: `tests/snapshots/*.png` are machine-specific (fonts).
+  When a change legitimately alters rendering, regenerate only the
+  deterministic subset and verify it in the same commit:
+
+  ```bash
+  UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui snapshot_
+  cargo test --bin lithe-ui
+  ```
+
+  Do not run a full-suite regeneration; render order makes it
+  non-deterministic.
+
+## Agent mode
 
 A Mode selector (top toolbar) switches between **Chat** and **Agent**. In
 Agent mode, a user prompt runs an autonomous tool-calling loop over the same
