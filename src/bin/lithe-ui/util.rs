@@ -56,6 +56,10 @@ pub(crate) const SELECTION_CONTEXT_MAX_LEN: usize = 4000;
 /// Max width of the left side panels; keeps the conversation area usable at
 /// narrow window sizes (the panels are resizable up to this bound).
 pub(crate) const SIDE_PANEL_MAX_WIDTH: f32 = 300.0;
+/// Max characters of a session row's last-message preview (74.5.3).
+pub(crate) const SESSION_PREVIEW_LEN: usize = 40;
+/// Upper bound on cached session previews; overflow clears the cache (74.5.3).
+pub(crate) const SESSION_PREVIEW_CACHE_MAX: usize = 128;
 /// Minimum width kept for the central pane when side panels are open, so
 /// conversation/input controls never get crushed below a usable size.
 pub(crate) const MIN_CENTRAL_WIDTH: f32 = 460.0;

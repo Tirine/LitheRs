@@ -25,7 +25,7 @@ pub(crate) use {
             },
             chat_session::{AgentRunOptions, ChatSession},
             markdown,
-            session_store::{SessionMessage, SessionStore},
+            session_store::{SessionMessage, SessionMeta, SessionStore},
             ui_state,
         },
         router::DEFAULT_COMPACTOR_BUDGET,
@@ -93,6 +93,8 @@ pub(crate) use {
         SEARCH_CURRENT_BACKGROUND,
         SEARCH_MATCH_BACKGROUND,
         SELECTION_CONTEXT_MAX_LEN,
+        SESSION_PREVIEW_CACHE_MAX,
+        SESSION_PREVIEW_LEN,
         SESSION_RENAME_WIDTH,
         SIDE_PANEL_MAX_WIDTH,
         SKILL_OVERRIDE_MAX_TOKENS_WIDTH,
@@ -490,6 +492,10 @@ struct LitheApp {
     /// Number of newest sessions currently listed; "Show more" raises it by
     /// `session_list_page_size` (M18).
     session_list_visible_count:    usize,
+    /// Bounded cache of session last-message previews keyed by session id,
+    /// validated against the meta's MRU index so it never serves stale text
+    /// (74.5.3).
+    session_preview_cache:         HashMap<String, (u64, String)>,
     session_list_page_size:        usize,
     session_dir:                   String,
     renaming_session:              bool,

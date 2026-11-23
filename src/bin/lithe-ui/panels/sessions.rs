@@ -88,6 +88,12 @@ impl LitheApp {
             if ui.selectable_label(is_current, &meta.title).clicked() {
                 self.switch_session(&meta.id);
             }
+            // Short last-message preview under the title so rows with the
+            // same name (e.g. two "Untitled" sessions) stay distinguishable
+            // (74.5.3). Computed on demand and cached per session.
+            if let Some(preview) = self.session_preview(meta) {
+                ui.weak(egui::RichText::new(preview).small());
+            }
         }
         if metas.len() > visible_count
             && ui
@@ -96,6 +102,30 @@ impl LitheApp {
         {
             self.session_list_visible_count += self.session_list_page_size;
         }
+    }
+
+    /// Last-message preview for a session, loaded on demand and cached per id.
+    /// The cache entry is validated against the meta's MRU index, so it is
+    /// invalidated as soon as the session changes; bounded to a few listed
+    /// sessions (74.5.3).
+    fn session_preview(&mut self, meta: &SessionMeta) -> Option<String> {
+        if let Some((updated, text)) = self.session_preview_cache.get(&meta.id) {
+            if *updated == meta.updated {
+                return Some(text.clone());
+            }
+        }
+        let preview = self.store.load(&meta.id).into_iter().next_back().map(|m| {
+            match truncate_chars(&m.content, SESSION_PREVIEW_LEN) {
+                std::borrow::Cow::Borrowed(_) => m.content,
+                std::borrow::Cow::Owned(head) => format!("{head}…"),
+            }
+        })?;
+        if self.session_preview_cache.len() >= SESSION_PREVIEW_CACHE_MAX {
+            self.session_preview_cache.clear();
+        }
+        self.session_preview_cache
+            .insert(meta.id.clone(), (meta.updated, preview.clone()));
+        Some(preview)
     }
 
     /// Global search across all conversations (on-demand, no preload).

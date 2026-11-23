@@ -95,6 +95,36 @@ fn smoke_automation_editor_rows_stay_in_window_at_panel_width() {
 }
 
 #[test]
+fn smoke_session_list_shows_last_message_preview() {
+    // 74.5.3: session rows must be distinguishable — show a short preview of
+    // the session's last message under the title.
+    let (_dir, mut app) = test_app();
+    app.panel_visibility.sessions = true;
+    // The bootstrap created "Default Session"; add a second session that has a
+    // message so its row gets a preview line.
+    let id = app.store.create("Alpha");
+    app.store.save(
+        &id,
+        &[lithe_rs::proxy::session_store::SessionMessage {
+            role:       "user".to_string(),
+            content:    "hello alpha from the latest turn".to_string(),
+            reasoning:  None,
+            tool_calls: None,
+        }],
+    );
+
+    let mut harness = create_harness(app);
+    harness.run_steps(6);
+    assert!(
+        harness
+            .query_all_by_label_contains("hello alpha")
+            .next()
+            .is_some(),
+        "session row should show the last-message preview"
+    );
+}
+
+#[test]
 fn smoke_panel_toggles_are_keyboard_focusable() {
     // 74.7.3: toolbar panel toggles must be keyboard-operable (focus + Space
     // toggles visibility), not mouse-only.

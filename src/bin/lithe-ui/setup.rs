@@ -93,6 +93,7 @@ impl LitheApp {
             current_session_id,
             session_list_visible_count: config.session_list_page_size,
             session_list_page_size: config.session_list_page_size,
+            session_preview_cache: HashMap::new(),
             session_dir: config.session_dir.clone(),
             renaming_session: false,
             rename_buffer: String::new(),
