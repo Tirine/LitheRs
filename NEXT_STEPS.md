@@ -2399,25 +2399,28 @@ cannot fire (e.g. network mounts), but raise its default from 1s to 10s.
 Optional OS notifications (`notify-rust`) when a scan finds changes — opt-in,
 suppressed right after the app's own writes.
 
-- [ ] 76.1 — File watcher (primary trigger)
-  - [ ] 76.1.1 Add `notify`; start a recursive watcher on the workspace root
+- [x] 76.1 — File watcher (primary trigger)
+  - [x] 76.1.1 Add `notify`; start a recursive watcher on the workspace root
         in `spawn_background_tickers`; events flow into an mpsc channel
         drained per frame (same pattern as the other background channels).
-  - [ ] 76.1.2 Debounce bursts (~300ms) into one
+  - [x] 76.1.2 Debounce bursts (~300ms) into one
         `request_workspace_refresh()` when the workspace panel is visible and
-        no scan is running (reuses the poll's guards).
-  - [ ] 76.1.3 Default `workspace_refresh_interval_secs` 1 → 10 (kept as
+        no scan is running (reuses the poll's guards). Trailing debounce via
+        `WatcherDebounce`; `.git` events filtered so the app's own git
+        subprocesses cannot re-trigger scans.
+  - [x] 76.1.3 Default `workspace_refresh_interval_secs` 1 → 10 (kept as
         fallback; still validated > 0 and configurable).
-- [ ] 76.2 — OS notifications (opt-in)
-  - [ ] 76.2.1 `UiState.notify_os_on_change` (default off), persisted like
+- [x] 76.2 — OS notifications (opt-in)
+  - [x] 76.2.1 `UiState.notify_os_on_change` (default off), persisted like
         the other toggles; checkbox in the workspace panel.
-  - [ ] 76.2.2 On an applied scan with changes, raise one `notify-rust`
+  - [x] 76.2.2 On an applied scan with changes, raise one `notify-rust`
         notification; skip when the app itself wrote files within the last
         2s (self-save noise).
-- [ ] 76.3 — Verification
-  - [ ] 76.3.1 Tests: config default 10; `UiState` round-trip persists the
-        new toggle.
-  - [ ] 76.3.2 Gates: fmt, clippy `-D warnings`, full suite.
+- [x] 76.3 — Verification (76.3.3 manual pending)
+  - [x] 76.3.1 Tests: config default 10; `UiState` round-trip persists the
+        new toggle; watcher debounce + `.git` filter unit tests.
+  - [x] 76.3.2 Gates: fmt, clippy `-D warnings`, full suite (104 UI bin,
+        439 lib, 72 integration).
   - [ ] 76.3.3 Manual: edit a file from another editor and watch the
         tree/diffs update without waiting for the poll; notification fires
         only when enabled and not on self-saves.

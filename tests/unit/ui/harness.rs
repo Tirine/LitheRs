@@ -46,7 +46,12 @@ fn test_app_with_config(config_json: &str) -> (tempfile::TempDir, super::LitheAp
     let config = lithe_rs::config::Config::load(&cfg_path).unwrap();
     let boot = lithe_rs::bootstrap::build_state(&config).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let app = super::LitheApp::new(boot, runtime, &config, cfg_path);
+    let mut app = super::LitheApp::new(boot, runtime, &config, cfg_path);
+    // The live file watcher watches the real workspace root and would trigger
+    // scans non-deterministically during tests; disable it for hermeticity
+    // (76.1). Watcher logic is covered by dedicated unit tests.
+    app.workspace.watcher = None;
+    app.workspace.watcher_rx = None;
     (dir, app)
 }
 

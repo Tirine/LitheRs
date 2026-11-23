@@ -99,6 +99,7 @@ impl LitheApp {
         self.drain_automations();
         self.drain_summarize();
         self.refresh_scheduler_lists_if_due();
+        self.drain_watcher_events();
         self.apply_workspace_scan_if_ready();
         self.sync_workspace_scan();
     }
@@ -180,6 +181,31 @@ impl LitheApp {
         }
     }
 
+    /// Drain file-watcher events and, after the quiet window, request one
+    /// workspace scan (76.1). Reuses the poll's guards: visible panel and no
+    /// scan already running. Events inside `.git` are ignored so the app's
+    /// own git subprocesses cannot keep re-triggering scans.
+    fn drain_watcher_events(&mut self) {
+        let mut got_event = false;
+        if let Some(rx) = &self.workspace.watcher_rx {
+            while let Ok(ev) = rx.try_recv() {
+                if watcher_event_relevant(&ev) {
+                    got_event = true;
+                }
+            }
+        }
+        if got_event {
+            self.workspace.watcher_debounce.note_event();
+        }
+        if !self.workspace.watcher_debounce.fire_if_quiet() {
+            return;
+        }
+        if self.panel_visibility.is_visible(panels::Panel::Workspace) && self.workspace.rx.is_none()
+        {
+            self.request_workspace_refresh();
+        }
+    }
+
     /// Refresh the pending-send and automation lists at most once per second.
     fn refresh_scheduler_lists_if_due(&mut self) {
         if self.pending.last_refresh.elapsed()
@@ -202,6 +228,33 @@ impl LitheApp {
             self.workspace.git_status = status;
             self.workspace.diffs = diffs;
             self.workspace.rx = None;
+
+            // Optional OS notification when the scan found changes, unless the
+            // app itself wrote files moments ago (self-save noise; 76.2).
+            let changed = self
+                .workspace
+                .git_status
+                .entries
+                .values()
+                .filter(|s| !s.is_clean())
+                .count();
+            let self_write_recent = matches!(
+                self.workspace.last_self_write_at,
+                Some(w) if w.elapsed() < SELF_WRITE_SUPPRESS_WINDOW
+            );
+            if self.notify_os_on_change && changed > 0 && !self_write_recent {
+                let body = format!(
+                    "{changed} file(s) changed in {}",
+                    self.workspace.root.display()
+                );
+                if let Err(e) = notify_rust::Notification::new()
+                    .summary("Workspace changed")
+                    .body(&body)
+                    .show()
+                {
+                    tracing::warn!(%e, "OS notification failed");
+                }
+            }
         }
     }
 

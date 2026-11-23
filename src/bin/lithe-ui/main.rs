@@ -94,6 +94,7 @@ pub(crate) use {
         SEARCH_CURRENT_BACKGROUND,
         SEARCH_MATCH_BACKGROUND,
         SELECTION_CONTEXT_MAX_LEN,
+        SELF_WRITE_SUPPRESS_WINDOW,
         SESSION_PREVIEW_CACHE_MAX,
         SESSION_PREVIEW_LEN,
         SESSION_RENAME_WIDTH,
@@ -107,6 +108,7 @@ pub(crate) use {
         TOOL_TEST_TEXT_WIDTH,
         TREE_DIR_CACHE_MAX,
         UI_LISTS_REFRESH_INTERVAL_SECS,
+        WATCHER_DEBOUNCE,
         autofill_datetime_separators,
         build_tool_step,
         chat_input_hint,
@@ -399,18 +401,66 @@ type TimelineRow = (&'static str, egui::Color32, String);
 struct WorkspaceState {
     /// Immutable workspace root (agents set it once at startup); cached here so
     /// the panel borrows it instead of cloning per frame (M11).
-    root:         PathBuf,
-    git_status:   lithe_rs::proxy::agent::git_status::GitStatus,
+    root:               PathBuf,
+    git_status:         lithe_rs::proxy::agent::git_status::GitStatus,
     /// Shared snapshot of the last git-status entries map; cloned per frame by
     /// Arc bump instead of a deep clone (M11).
-    git_entries:  Arc<HashMap<PathBuf, FileStatus>>,
-    diffs:        Vec<lithe_rs::proxy::agent::git_status::FileDiff>,
+    git_entries:        Arc<HashMap<PathBuf, FileStatus>>,
+    diffs:              Vec<lithe_rs::proxy::agent::git_status::FileDiff>,
     /// Earliest time the next workspace scan may start (L18).
-    next_scan_at: std::time::Instant,
+    next_scan_at:       std::time::Instant,
     /// Whether the workspace panel was visible last frame, so opening it
     /// triggers an immediate scan (same work as the refresh button).
-    was_visible:  bool,
-    rx:           Option<tokio::sync::mpsc::UnboundedReceiver<(GitStatus, Vec<FileDiff>)>>,
+    was_visible:        bool,
+    rx:                 Option<tokio::sync::mpsc::UnboundedReceiver<(GitStatus, Vec<FileDiff>)>>,
+    /// File-watcher handle keeping the watch alive (76.1).
+    watcher:            Option<notify::RecommendedWatcher>,
+    /// File-watcher events drained per frame and debounced (76.1).
+    watcher_rx:         Option<std::sync::mpsc::Receiver<notify::Event>>,
+    /// Debounce state for the watcher (76.1); see [`WatcherDebounce`].
+    watcher_debounce:   WatcherDebounce,
+    /// When the app last wrote a file itself (self-save notification
+    /// suppression; 76.2).
+    last_self_write_at: Option<std::time::Instant>,
+}
+
+/// Coalesces a burst of file-watcher events into one workspace scan (76.1):
+/// a scan fires only after the stream has been quiet for `WATCHER_DEBOUNCE`.
+/// This makes a single change trigger exactly one scan, while a continuous
+/// stream (for example a build writing into `target/`) stays quiet until it
+/// stops.
+#[derive(Default)]
+pub(crate) struct WatcherDebounce {
+    /// When the most recent relevant event arrived; `None` when no burst is
+    /// pending.
+    last_event_at: Option<std::time::Instant>,
+}
+
+impl WatcherDebounce {
+    /// Record a relevant watcher event, extending the quiet window.
+    fn note_event(&mut self) { self.last_event_at = Some(std::time::Instant::now()); }
+
+    /// Whether the burst has been quiet long enough to scan. Consumes the
+    /// pending burst; call at most once per frame.
+    fn fire_if_quiet(&mut self) -> bool {
+        let Some(at) = self.last_event_at else {
+            return false;
+        };
+        if at.elapsed() < WATCHER_DEBOUNCE {
+            return false;
+        }
+        self.last_event_at = None;
+        true
+    }
+}
+
+/// Whether a watcher event concerns files worth scanning. Events inside `.git`
+/// are ignored: the app's own `git status`/`diff`/`add`/`restore` subprocesses
+/// write there and would otherwise re-trigger scans forever (76.1).
+pub(crate) fn watcher_event_relevant(ev: &notify::Event) -> bool {
+    ev.paths
+        .iter()
+        .any(|p| !p.components().any(|c| c.as_os_str() == ".git"))
 }
 
 impl Default for PendingState {
@@ -431,13 +481,17 @@ impl Default for PendingState {
 impl Default for WorkspaceState {
     fn default() -> Self {
         Self {
-            root:         PathBuf::new(),
-            git_status:   lithe_rs::proxy::agent::git_status::GitStatus::default(),
-            git_entries:  Arc::new(HashMap::new()),
-            diffs:        Vec::new(),
-            next_scan_at: std::time::Instant::now(),
-            was_visible:  false,
-            rx:           None,
+            root:               PathBuf::new(),
+            git_status:         lithe_rs::proxy::agent::git_status::GitStatus::default(),
+            git_entries:        Arc::new(HashMap::new()),
+            diffs:              Vec::new(),
+            next_scan_at:       std::time::Instant::now(),
+            was_visible:        false,
+            rx:                 None,
+            watcher:            None,
+            watcher_rx:         None,
+            watcher_debounce:   WatcherDebounce::default(),
+            last_self_write_at: None,
         }
     }
 }
@@ -527,6 +581,9 @@ struct LitheApp {
     /// Whether tool calls are rendered inside the conversation (persisted
     /// across restarts; falls back to the config default).
     show_tool_calls:               bool,
+    /// Whether an OS notification is raised when a workspace scan finds file
+    /// changes (persisted toggle, default off; 76.2).
+    notify_os_on_change:           bool,
     /// Whether reasoning/thinking blocks are rendered inside the conversation
     /// (persisted across restarts; falls back to the config default).
     show_reasoning:                bool,
@@ -591,4 +648,5 @@ mod tests {
     include!("../../../tests/unit/ui_smoke/input.rs");
     include!("../../../tests/unit/ui_smoke/panels.rs");
     include!("../../../tests/unit/ui_smoke/snapshots.rs");
+    include!("../../../tests/unit/ui_smoke/watcher.rs");
 }

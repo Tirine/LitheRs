@@ -49,6 +49,14 @@ impl LitheApp {
                     if ui.button("Refresh git status").clicked() {
                         self.request_workspace_refresh();
                     }
+                    let mut notify = self.notify_os_on_change;
+                    if ui
+                        .checkbox(&mut notify, "OS notification on change")
+                        .changed()
+                    {
+                        self.notify_os_on_change = notify;
+                        self.persist_ui_state();
+                    }
                     if !self.workspace.git_status.is_repo {
                         ui.weak("not a git repository");
                     }

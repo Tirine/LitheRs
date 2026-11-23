@@ -57,6 +57,7 @@ impl LitheApp {
         let show_reasoning = ui_state.show_reasoning.unwrap_or(default_show_reasoning);
         let reasoning_effort = ui_state.reasoning_effort.clone();
         let include_scratchpad_in_context = ui_state.include_scratchpad_in_context.unwrap_or(false);
+        let notify_os_on_change = ui_state.notify_os_on_change.unwrap_or(false);
         let initial_scratchpad = current_session_id
             .as_ref()
             .map(|id| store.load_scratchpad(id))
@@ -110,6 +111,7 @@ impl LitheApp {
             skill_override_drafts,
             skill_override_status: String::new(),
             show_tool_calls,
+            notify_os_on_change,
             show_reasoning,
             auto_fold_reasoning,
             reasoning_effort,
@@ -249,6 +251,32 @@ impl LitheApp {
         self.pending.rx = Some(rx);
         let (auto_tx, auto_rx) = tokio::sync::mpsc::unbounded_channel();
         self.automation.rx = Some(auto_rx);
+        // File watcher (76.1): primary trigger for workspace scans. This only
+        // keeps the watch alive and shuttles events to the UI; bursts are
+        // debounced in `drain_watcher_events`.
+        use notify::Watcher as _;
+        let (watcher_tx, watcher_rx) = std::sync::mpsc::channel();
+        match notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+            // Skip `.git` events here so they never enter the per-frame drain
+            // (76.1); see `watcher_event_relevant`.
+            if let Ok(ev) = res
+                && watcher_event_relevant(&ev)
+            {
+                let _ = watcher_tx.send(ev);
+            }
+        }) {
+            Ok(mut watcher) => {
+                let root = self.workspace.root.clone();
+                match watcher.watch(&root, notify::RecursiveMode::Recursive) {
+                    Ok(()) => {
+                        self.workspace.watcher = Some(watcher);
+                        self.workspace.watcher_rx = Some(watcher_rx);
+                    },
+                    Err(e) => tracing::warn!(%e, "file watcher could not watch workspace"),
+                }
+            },
+            Err(e) => tracing::warn!(%e, "file watcher init failed"),
+        }
         let session_dir = PathBuf::from(self.session_dir.clone());
         let runtime_handle = self.runtime.handle().clone();
         runtime_handle.spawn(async move {
@@ -323,6 +351,7 @@ impl LitheApp {
             show_reasoning:                Some(self.show_reasoning),
             reasoning_effort:              self.reasoning_effort.clone(),
             include_scratchpad_in_context: Some(self.include_scratchpad_in_context),
+            notify_os_on_change:           Some(self.notify_os_on_change),
         };
         let path = ui_state::ui_state_path(std::path::Path::new(&self.session_dir));
         log_io_error("save_ui_state", ui_state::save_ui_state(&path, &state));

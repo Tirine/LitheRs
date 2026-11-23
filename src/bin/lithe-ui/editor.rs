@@ -203,6 +203,9 @@ impl LitheApp {
                             });
                             self.mark_messages_changed();
                             self.save_history();
+                            // Stamp so the workspace-change notification is
+                            // suppressed for this self-save (76.2).
+                            self.workspace.last_self_write_at = Some(std::time::Instant::now());
                         },
                         Err(e) => {
                             self.messages.push(Message {

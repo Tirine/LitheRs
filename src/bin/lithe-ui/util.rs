@@ -45,6 +45,13 @@ pub(crate) const TOOL_RESULT_SNIPPET_LEN: usize = 160;
 pub(crate) const MAX_STORED_TOOL_RESULT_LEN: usize = 4096;
 /// Max characters of a tool-result snippet shown in the event timeline.
 pub(crate) const TIMELINE_RESULT_SNIPPET_LEN: usize = 120;
+/// Debounce window for coalescing a burst of file-watcher events into one
+/// workspace scan (76.1).
+pub(crate) const WATCHER_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
+/// Skip OS notifications for this long after the app itself writes files
+/// (76.2).
+pub(crate) const SELF_WRITE_SUPPRESS_WINDOW: std::time::Duration =
+    std::time::Duration::from_secs(2);
 /// Upper bound on distinct cached file-reference scans (R18). Overflow clears
 /// the whole cache; entries are cheap to recompute.
 pub(crate) const REFERENCE_CACHE_MAX: usize = 256;
