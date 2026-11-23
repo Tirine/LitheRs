@@ -2720,6 +2720,7 @@ Gate verdicts from the data:
 
 ## Phase 77 — Workspace and global agent communication boards
 
+_(in need of review and analysing)_
 Goal: add two persistent communication boards to `lithe-ui` so agents and the
 user can share notes beyond a single model conversation. The workspace board
 is shared by agents working in the same workspace. The global board is shared
@@ -2765,6 +2766,7 @@ Agent Events timeline.
 
 ## Phase 78 — Agent File Claiming (via `write_file`)
 
+_(in need of review and analysing)_
 Goal: Implement an advisory locking system to prevent concurrent agent edits on the same file, inspired by the epi_atlas lock system. This is a separate phase from the communication boards.
 
 - [ ] 78.1 — Design Claiming Protocol
@@ -2777,3 +2779,29 @@ Goal: Implement an advisory locking system to prevent concurrent agent edits on 
 - [ ] 78.3 — Verify locking and concurrency
   - [ ] 78.3.1 Tests for claim, release, and audit.
   - [ ] 78.3.2 Manual verification of claim conflicts and concurrent edits.
+
+## Phase 79 — Agent Handling and Selection in the UI
+
+_(in need of review and analysing)_
+Goal: expose agent management in the UI. Move from a single implicit "Agent" mode
+to an explicit "Agent Picker" where the user can define, configure, and switch
+between named agents (each with its own model, tool-set, and skill-set).
+
+- [ ] 79.1 — Define Agent Data Model
+  - [ ] 79.1.1 Add `AgentDefinition` struct: ID, display name, model/provider,
+        set of skills to load, and custom system prompt.
+  - [ ] 79.1.2 Implement `AgentStore` to persist these definitions in the session directory.
+- [ ] 79.2 — Agent Selection UI
+  - [ ] 79.2.1 Add an Agent Selector dropdown/dialog to the toolbar in "Agent" mode
+        to choose the current active agent.
+  - [ ] 79.2.2 Add an Agent Configuration pane (triggered from the selector) to
+        create/edit agent definitions (e.g., toggle active skills, change model/
+        system prompt).
+- [ ] 79.3 — Wiring and Verification
+  - [ ] 79.3.1 Update `AgentLoop` (in `src/proxy/agent/agent_loop.rs`) to instantiate
+        a new run with the chosen agent's full tool/skill/prompt set.
+  - [ ] 79.3.2 Add skill/agent-management documentation via a new `agent-management`
+        skill.
+  - [ ] 79.3.3 Tests: round-trip agent persistence, correct tool/skill loading per
+        definition. Manual smoke: verify switching agents changes the effective toolset
+        (e.g., one agent has file-tools, another does not).
