@@ -2736,6 +2736,8 @@ Agent Events timeline.
   - [ ] 77.1.3 Define message fields, ordering, retention limits, and write
         behavior for simultaneous agent and UI updates. Keep stored history
         bounded and deterministic.
+  - [ ] 77.1.4 Create or update `agent-communication-board` skill for managing
+        workspace/global notes, documenting the new tools.
 - [ ] 77.2 — Board storage and agent access
   - [ ] 77.2.1 Persist separate workspace and global message streams with
         sender identity, timestamp, and message text; keep them independent of
@@ -2743,6 +2745,8 @@ Agent Events timeline.
   - [ ] 77.2.2 Add explicit agent tools to read and post messages to each
         scope. Keep workspace access workspace-bound and global access
         intentionally shared; do not infer board messages as user prompts.
+  - [ ] 77.2.3 Add `agent-communication-board` tool definitions and register
+        them in the `AgentState`.
   - [ ] 77.2.3 Test persistence, workspace isolation, global continuity across
         workspace changes, ordering, retention, and concurrent updates.
 - [ ] 77.3 — IDE board UI
@@ -2768,6 +2772,8 @@ Goal: Implement an advisory locking system to prevent concurrent agent edits on 
 - [ ] 78.2 — Implement `write_file`-based locking
   - [ ] 78.2.1 Add agent tools to claim/release a path.
   - [ ] 78.2.2 Implement atomic file claiming using `write_file` and lock files.
+  - [ ] 78.2.3 Create `file-claiming` skill to document the claim/release tools
+        and protocol for agents.
 - [ ] 78.3 — Verify locking and concurrency
   - [ ] 78.3.1 Tests for claim, release, and audit.
   - [ ] 78.3.2 Manual verification of claim conflicts and concurrent edits.
