@@ -81,7 +81,10 @@ impl LitheApp {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.input)
                         .id(input_id)
-                        .hint_text(chat_input_hint(self.queue.len()))
+                        .hint_text(
+                            egui::RichText::new(chat_input_hint(self.queue.len()))
+                                .color(egui::Color32::from_gray(150)),
+                        )
                         .desired_rows(input_rows)
                         .desired_width(f32::INFINITY),
                 );

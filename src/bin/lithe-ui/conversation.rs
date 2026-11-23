@@ -525,7 +525,7 @@ impl LitheApp {
                             // instead of the layout collapsing toward
                             // content. `with_layout` only claims the
                             // height the text actually uses.
-                            wrapped_pane(ui, |ui| {
+                            wrapped_pane_at(ui, PROSE_MAX_WIDTH.min(ui.available_width()), |ui| {
                                 for span in spans {
                                     match span {
                                         markdown::Span::Text(t) => {
@@ -825,10 +825,20 @@ fn for_each_segment(
 /// Run `f` inside a left-to-right wrap layout, so paragraphs and list items
 /// track the real pane width instead of collapsing to content width (L3).
 fn wrapped_pane(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui)) {
-    ui.with_layout(
-        egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
-        f,
-    );
+    wrapped_pane_at(ui, f32::INFINITY, f);
+}
+
+/// Same as [`wrapped_pane`] but capped at `max_width`, used for prose so wide
+/// windows keep a readable measure (74.2.2).
+fn wrapped_pane_at(ui: &mut egui::Ui, max_width: f32, f: impl FnOnce(&mut egui::Ui)) {
+    ui.scope(|ui| {
+        ui.set_min_width(ui.available_width());
+        ui.set_max_width(max_width);
+        ui.with_layout(
+            egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+            f,
+        );
+    });
 }
 
 /// Render `content` with matched ranges highlighted. `is_current` uses a

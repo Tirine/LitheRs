@@ -58,6 +58,10 @@ pub(crate) const SELECTION_CONTEXT_MAX_LEN: usize = 4000;
 pub(crate) const SIDE_PANEL_MAX_WIDTH: f32 = 300.0;
 /// Max characters of a session row's last-message preview (74.5.3).
 pub(crate) const SESSION_PREVIEW_LEN: usize = 40;
+/// Maximum wrap width for prose paragraphs on wide windows; preserving the
+/// measure aids long-text scanning (74.2.2). Code blocks keep their own
+/// horizontal scrolling.
+pub(crate) const PROSE_MAX_WIDTH: f32 = 960.0;
 /// Upper bound on cached session previews; overflow clears the cache (74.5.3).
 pub(crate) const SESSION_PREVIEW_CACHE_MAX: usize = 128;
 /// Minimum width kept for the central pane when side panels are open, so
