@@ -2234,68 +2234,106 @@ embedded-minded: prioritize low-cost readability fixes that add no background
 work, no per-frame recomputation, and no elaborate dashboards. Defer animated
 transitions and live recomputation.
 
-- [ ] 74.1 — Conversation as the visual focus
-  - [ ] 74.1.1 Lower contrast for secondary panel labels and controls (sessions,
+- [x] 74.1 — Conversation as the visual focus
+  - [x] 74.1.1 Lower contrast for secondary panel labels and controls (sessions,
         workspace, skills, events). Reserve stronger borders/accents for the
         selected session, active tool call, and current turn.
-  - [ ] 74.1.2 Reduce repeated message-card chrome: subtler separators between
+        Evidence: sessions preview/workspace empty-state lines use `ui.weak`
+        (0625e3f, bc252bc); skills agent-context diagnostics `ui.weak`
+        (f87bf72); selected session via `selectable_label`, active tool call
+        and current turn framed in conversation (a30ac9c).
+  - [x] 74.1.2 Reduce repeated message-card chrome: subtler separators between
         turns; stronger framing only for tool activity, errors, or selected
         content. Keep Copy available but dim until hovered/focused (no new
         UI state or recurring computation).
-- [ ] 74.2 — Long-text scanning
-  - [ ] 74.2.1 Markdown heading and list rendering (verify what
+        Evidence: a30ac9c (`ui.group` → separator + `ui.scope`; Copy
+        hover-reveal; role label `ui.weak`).
+- [x] 74.2 — Long-text scanning
+  - [x] 74.2.1 Markdown heading and list rendering (verify what
         `src/proxy/markdown.rs` covers; add headings/lists if missing).
-  - [ ] 74.2.2 Modest maximum text width for prose on wide windows; preserve
+        Evidence: verified complete; `smoke_markdown_headings_lists_and_code_blocks_render`
+        (c740259).
+  - [x] 74.2.2 Modest maximum text width for prose on wide windows; preserve
         code blocks and long unbroken text with horizontal scrolling or safe
         wrapping.
-- [ ] 74.3 — Toolbar hierarchy
-  - [ ] 74.3.1 Group related controls visually: panels | model/mode | response
+        Evidence: `PROSE_MAX_WIDTH=960.0` via `wrapped_pane_at` (5bf5d45).
+- [x] 74.3 — Toolbar hierarchy
+  - [x] 74.3.1 Group related controls visually: panels | model/mode | response
         behavior (tool calls, reasoning, effort, events). Keep clear wrapping
         at narrow widths with Stop/Send always easy to reach.
-- [ ] 74.4 — Footer at a glance
-  - [ ] 74.4.1 More explicit labels in the compact footer; move detailed
+        Evidence: ddadf5f (`toolbar_group_gap`; `smoke_toolbar_stop_reachable_at_narrow_width`).
+- [x] 74.4 — Footer at a glance
+  - [x] 74.4.1 More explicit labels in the compact footer; move detailed
         limits/deployment data behind a clickable disclosure or status panel
         so the always-visible footer does not grow.
-- [ ] 74.5 — Workspace and sessions
-  - [ ] 74.5.1 Truncated file names: tooltip with the full path (or a small
+        Evidence: 613b138 (explicit per-metric labels; `Limiter details (N)`
+        disclosure).
+- [x] 74.5 — Workspace and sessions
+  - [x] 74.5.1 Truncated file names: tooltip with the full path (or a small
         resize affordance). Do not auto-widen the pane.
-  - [ ] 74.5.2 Empty states: clearer next action for “Working Set (0)” and
+        Evidence: 0625e3f (full-path tooltips).
+  - [x] 74.5.2 Empty states: clearer next action for “Working Set (0)” and
         “Diffs (0)” (e.g. “Open a file to add it to the working set”),
         preserving the compact layout.
-  - [ ] 74.5.3 Session distinguishability: short last-message preview or
+        Evidence: 0625e3f (actionable empty-state hints).
+  - [x] 74.5.3 Session distinguishability: short last-message preview or
         activity indicator next to the name; keep the list lazy/virtualized
         (no all-sessions-per-frame rendering).
-  - [ ] 74.5.4 Panel toggles: clear selected state and consistent spacing so
+        Evidence: bc252bc (`session_preview_cache`, `SESSION_PREVIEW_LEN=40`,
+        `SESSION_PREVIEW_CACHE_MAX=128`).
+  - [x] 74.5.4 Panel toggles: clear selected state and consistent spacing so
         active panels are identifiable.
-- [ ] 74.6 — Input and accessibility
-  - [ ] 74.6.1 Message input grows to a modest configured/fixed max height as
+        Evidence: ddadf5f (`ui.toggle_value` selected states;
+        `smoke_panel_toggles_are_keyboard_focusable`).
+- [x] 74.6 — Input and accessibility
+  - [x] 74.6.1 Message input grows to a modest configured/fixed max height as
         text wraps, then scrolls internally (no unbounded layout growth).
-  - [ ] 74.6.2 Raise the shortcut-hint contrast; keyboard focus must be
+        Evidence: already complete (`CHAT_INPUT_MAX_ROWS=6`, stick-to-bottom
+        scroll); `smoke_chat_input_grows_with_draft_and_stays_in_window`.
+  - [x] 74.6.2 Raise the shortcut-hint contrast; keyboard focus must be
         obvious for buttons, dropdowns, checkboxes, and panel toggles.
-  - [ ] 74.6.3 Check text size/contrast at small or low-resolution window
+        Evidence: 5bf5d45 (hint gray 150); 74.7.3 keyboard-focus test.
+  - [x] 74.6.3 Check text size/contrast at small or low-resolution window
         sizes (same dimensions as the review screenshot).
-- [ ] 74.7 — Targeted harness checks before implementing (review-flagged
+        Evidence: `smoke_chat_input_stays_in_window_at_small_height` (700×480,
+        Send reachable, painted input clipped to window) — c740259.
+- [x] 74.7 — Targeted harness checks before implementing (review-flagged
       unknowns)
-  - [ ] 74.7.1 Confirm Markdown rendering coverage (headings, lists, code
+  - [x] 74.7.1 Confirm Markdown rendering coverage (headings, lists, code
         blocks) with `egui_kittest` harness tests.
-  - [ ] 74.7.2 Confirm input scroll behavior while typing with a harness test.
-  - [ ] 74.7.3 Keyboard-focus smoke checks for controls (tab order, visible
+        Evidence: c740259.
+  - [x] 74.7.2 Confirm input scroll behavior while typing with a harness test.
+        Evidence: c740259.
+  - [x] 74.7.3 Keyboard-focus smoke checks for controls (tab order, visible
         focus).
-- [ ] 74.8 — UI self-testing tooling (sorted here from 2026-11-22 note)
-  - [ ] 74.8.1 Extend the `egui_kittest` snapshot/harness approach so UI
+        Evidence: c740259 (`smoke_panel_toggles_are_keyboard_focusable`).
+- [x] 74.8 — UI self-testing tooling (sorted here from 2026-11-22 note)
+  - [x] 74.8.1 Extend the `egui_kittest` snapshot/harness approach so UI
         behavior is verifiable without a human: run the real `ui_body` in a
         harness, take screenshots, and simulate actions (keystrokes, clicks)
         for the changed areas above. Reference
         `tests/unit/ui/harness.rs`.
-- [ ] 74.9 — Package freshness audit (sorted here from 2026-11-22 note)
-  - [ ] 74.9.1 `cargo outdated` for UI-related dependencies (eframe/egui
+        Evidence: harness tests in `tests/unit/ui/` + `tests/unit/ui_smoke/`
+        (c740259); README “UI self-testing” section documents the workflow
+        (2d4c30a).
+- [x] 74.9 — Package freshness audit (sorted here from 2026-11-22 note)
+  - [x] 74.9.1 `cargo outdated` for UI-related dependencies (eframe/egui
         0.37, `egui_kittest` 0.37, and any transitive UI crates); record
         findings here with decisions (update vs pin).
-- [ ] 74.10 — Verification
-  - [ ] 74.10.1 Full gates: fmt, clippy `-D warnings`, `cargo test --lib
-    --bins --tests`; regenerate snapshot baselines via
+        Findings (2026-11-23): `cargo outdated -d 0` → “All dependencies are
+        up to date”. eframe/egui/egui_kittest all at 0.37 (current UI stack);
+        no updates or pins needed.
+- [x] 74.10 — Verification
+  - [x] 74.10.1 Full gates: fmt, clippy `-D warnings`, `cargo test --lib
+--bins --tests`; regenerate snapshot baselines via
         `UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui snapshot_` if any
         rendering changes.
+        Evidence (2026-11-23): `cargo fmt --check` clean; clippy `-D
+    warnings` clean (2 fixes: sessions.rs collapsible if, unused `mut` in
+        panels.rs test); full suite passes — 435 lib tests, 100 UI bin tests,
+        0 integration failures. Snapshot baselines refreshed via
+        `UPDATE_SNAPSHOTS=1 cargo test --bin lithe-ui snapshot_` and
+        re-verified plain (b7d172b).
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
