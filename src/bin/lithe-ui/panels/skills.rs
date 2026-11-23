@@ -65,19 +65,22 @@ impl LitheApp {
                 });
                 ui.separator();
                 ui.collapsing("Agent context", |ui| {
-                    ui.label(format!("Model: {}", self.model));
-                    ui.label(format!("Max iterations: {}", self.max_agent_iterations));
+                    // Read-only diagnostics: lower contrast so the panel's
+                    // primary controls (skill toggles, overrides) keep the
+                    // visual weight (74.1.1).
+                    ui.weak(format!("Model: {}", self.model));
+                    ui.weak(format!("Max iterations: {}", self.max_agent_iterations));
                     {
                         let agent_state = self.agent_state.lock().unwrap();
-                        ui.label(format!("Workspace: {:?}", agent_state.workspace_root));
+                        ui.weak(format!("Workspace: {:?}", agent_state.workspace_root));
                         let tool_names = agent_state.tool_names();
-                        ui.label(format!(
+                        ui.weak(format!(
                             "Tools ({}): {}",
                             tool_names.len(),
                             tool_names.join(", ")
                         ));
                         let active = agent_state.active_skills();
-                        ui.label(format!(
+                        ui.weak(format!(
                             "Active skills ({}): {}",
                             active.len(),
                             if active.is_empty() {
