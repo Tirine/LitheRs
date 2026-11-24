@@ -2805,3 +2805,18 @@ between named agents (each with its own model, tool-set, and skill-set).
   - [ ] 79.3.3 Tests: round-trip agent persistence, correct tool/skill loading per
         definition. Manual smoke: verify switching agents changes the effective toolset
         (e.g., one agent has file-tools, another does not).
+
+## Phase 80 — Context Optimization & Efficiency Investigation
+
+Goal: Audit and reduce the context-window overhead per request, aiming to increase effective headroom for conversation turns by optimizing headers, tool/skill definitions, and compaction frequency.
+
+- [ ] 80.1 — Context Overhead Audit
+  - [ ] 80.1.1 Measure average token cost of static headers, tool definitions, and skill instructions in a typical agent turn.
+  - [ ] 80.1.2 Profile token-consumption patterns to identify the largest "invisible" context consumers.
+- [ ] 80.2 — Optimization Strategies
+  - [ ] 80.2.1 Investigate reducing tool-definition verbosity (e.g., stripping unnecessary JSON schema fields) without breaking model tool-calling capability.
+  - [ ] 80.2.2 Implement partial/incremental compaction or on-demand tool/skill loading (e.g., expose only tools needed for the current turn).
+  - [ ] 80.2.3 Evaluate "less-header-more-tools" approach: move persistent instructions into a lightweight system prompt or a RAG-style retriever, keeping only necessary headers.
+- [ ] 80.3 — Implementation & Verification
+  - [ ] 80.3.1 Implement selected optimizations (e.g., tool registry pruning, simplified headers).
+  - [ ] 80.3.2 Verification: measure reduction in token cost per turn; ensure agent capability (tool-calling success rate) remains stable via unit/integration tests.
