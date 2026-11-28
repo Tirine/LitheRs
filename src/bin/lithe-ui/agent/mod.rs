@@ -158,12 +158,15 @@ impl LitheApp {
             model,
             self.max_agent_iterations,
             AgentRunOptions {
-                events: Some(tx),
+                events:           Some(tx),
                 reasoning_effort: self.reasoning_effort.clone(),
-                cancel: Some(cancel),
-                steer: Some(steer_rx),
-                agent_id,
-                board_store: Some(lithe_rs::persist::BoardStore::new(
+                cancel:           Some(cancel),
+                steer:            Some(steer_rx),
+                agent_id:         agent_id.clone(),
+                session_id:       Some(crate::types::fresh_session_id(
+                    agent_id.as_deref().unwrap_or("default"),
+                )),
+                board_store:      Some(lithe_rs::persist::BoardStore::new(
                     self.workspace.root.clone(),
                 )),
             },

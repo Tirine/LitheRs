@@ -156,9 +156,15 @@ impl LitheApp {
     }
 
     /// Persist the draft as an `AgentDefinition`, replacing or appending to
-    /// `self.agents`.
+    /// `self.agents`. New agents get an id regenerated until it is unique
+    /// across the saved list.
     pub(crate) fn save_agent_draft(&mut self) {
-        let def = self.agent_draft.to_definition();
+        let mut def = self.agent_draft.to_definition();
+        if self.agent_draft.editing_id.is_none() {
+            while self.agents.iter().any(|a| a.id == def.id) {
+                def.id = crate::types::agent_id_from_name(&def.name);
+            }
+        }
         let id = def.id.clone();
         match self.agents.iter_mut().find(|a| a.id == id) {
             Some(existing) => *existing = def,

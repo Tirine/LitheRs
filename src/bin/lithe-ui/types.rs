@@ -270,9 +270,19 @@ impl AgentDraft {
     }
 }
 
+/// Process-wide counter appended to timestamps so ids are unique even when
+/// several are created within the same millisecond.
+static ID_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A unique token: unix millis plus a monotonic process counter.
+fn unique_token() -> String {
+    let seq = ID_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{seq}", now_unix_millis())
+}
+
 /// Derive a stable agent id from a display name: lowercase, spaces to
-/// hyphens, and a short numeric suffix so two same-named agents stay distinct.
-fn agent_id_from_name(name: &str) -> String {
+/// hyphens, and a unique numeric token so ids never collide.
+pub(crate) fn agent_id_from_name(name: &str) -> String {
     let base = name
         .trim()
         .to_lowercase()
@@ -280,10 +290,16 @@ fn agent_id_from_name(name: &str) -> String {
         .trim_matches('-')
         .to_string();
     if base.is_empty() {
-        format!("agent-{}", now_unix_millis())
+        format!("agent-{}", unique_token())
     } else {
-        format!("{base}-{}", now_unix_millis() % 100_000)
+        format!("{base}-{}", unique_token())
     }
+}
+
+/// A unique per-run board identity, prefixed with the agent id for
+/// readability on the board.
+pub(crate) fn fresh_session_id(agent_id: &str) -> String {
+    format!("{agent_id}-s-{}", unique_token())
 }
 
 fn now_unix_millis() -> u64 {
@@ -291,4 +307,32 @@ fn now_unix_millis() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_ids_are_unique_and_prefixed_with_sanitized_name() {
+        let a = agent_id_from_name("My Agent!");
+        let b = agent_id_from_name("My Agent!");
+        assert_ne!(a, b);
+        assert!(a.starts_with("my-agent-"), "{a}");
+        assert!(b.starts_with("my-agent-"), "{b}");
+    }
+
+    #[test]
+    fn empty_name_falls_back_to_agent_prefix() {
+        let id = agent_id_from_name("   ");
+        assert!(id.starts_with("agent-"), "{id}");
+    }
+
+    #[test]
+    fn session_ids_are_unique_and_carry_agent_prefix() {
+        let a = fresh_session_id("builder");
+        let b = fresh_session_id("builder");
+        assert_ne!(a, b);
+        assert!(a.starts_with("builder-s-"), "{a}");
+    }
 }

@@ -33,6 +33,9 @@ pub struct AgentRunOptions {
     /// Identity used for advisory file claims (Phase 78). `None` = the
     /// default implicit agent identity.
     pub agent_id:         Option<String>,
+    /// Per-run board identity (unique per session); board posts, targeted
+    /// messages, and waits use it. `None` = fall back to the agent id.
+    pub session_id:       Option<String>,
     /// Board store used to surface unread targeted messages after each tool
     /// round. `None` disables the notification.
     pub board_store:      Option<crate::persist::BoardStore>,
@@ -127,6 +130,9 @@ impl ChatSession {
             agent = agent.with_reasoning_effort(options.reasoning_effort);
             if let Some(agent_id) = options.agent_id {
                 agent = agent.with_agent_id(agent_id);
+            }
+            if let Some(session_id) = options.session_id {
+                agent = agent.with_session_id(session_id);
             }
             if let Some(events) = options.events {
                 agent = agent.with_events(events);

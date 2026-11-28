@@ -68,6 +68,10 @@ pub struct AgentLoop {
     /// Identity used for advisory file claims (Phase 78). `default` is the
     /// implicit single-agent fallback before named agents exist (Phase 79).
     agent_id:         String,
+    /// Per-run board identity (unique per session). Board posts, targeted
+    /// messages, and waits use this id; defaults to `agent_id` when no
+    /// explicit session id is provided.
+    session_id:       String,
     /// Board store used to surface unread targeted messages after each tool
     /// round; `None` disables the notification.
     board_store:      Option<crate::persist::BoardStore>,
@@ -125,13 +129,19 @@ fn should_prepend_skill_instructions(
 }
 
 /// The system message announcing the agent's identity for advisory file
-/// claims, or `None` for the default implicit identity. Named agents (Phase
-/// 79) set a real id and need to know it; the single implicit agent does not.
-fn agent_identity_message(agent_id: &str) -> Option<Value> {
+/// claims and its per-run board identity, or `None` for the default implicit
+/// identity. Named agents (Phase 79) set a real id and need to know it; the
+/// single implicit agent does not.
+fn agent_identity_message(agent_id: &str, session_id: &str) -> Option<Value> {
     (agent_id != DEFAULT_AGENT_ID).then(|| {
         json!({"role": "system", "content": format!(
-            "Your agent ID is '{}'. Use it as agent_id when claiming or releasing files.",
-            agent_id
+            concat!(
+                "Your agent ID is '{}'. Use it as agent_id when claiming or releasing files. ",
+                "Your board identity is '{}'; use it as agent_id/sender when posting board ",
+                "messages or waiting for replies.",
+            ),
+            agent_id,
+            session_id
         )})
     })
 }
@@ -196,14 +206,9 @@ impl AgentLoop {
             steer: None,
             reasoning_effort: None,
             agent_id: DEFAULT_AGENT_ID.to_string(),
+            session_id: DEFAULT_AGENT_ID.to_string(),
             board_store: None,
         }
-    }
-
-    /// Set the identity used for advisory file claims (Phase 78).
-    pub fn with_agent_id(mut self, agent_id: impl Into<String>) -> Self {
-        self.agent_id = agent_id.into();
-        self
     }
 
     /// Set a per-run reasoning-effort override injected into every request body
@@ -211,6 +216,23 @@ impl AgentLoop {
     /// proxy's per-model config apply. `none` explicitly disables thinking.
     pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Self {
         self.reasoning_effort = effort;
+        self
+    }
+
+    /// Set the identity used for advisory file claims (Phase 78).
+    pub fn with_agent_id(mut self, agent_id: impl Into<String>) -> Self {
+        let agent_id = agent_id.into();
+        if self.session_id == DEFAULT_AGENT_ID {
+            self.session_id = agent_id.clone();
+        }
+        self.agent_id = agent_id;
+        self
+    }
+
+    /// Set the per-run board identity. Board posts, targeted messages, and
+    /// waits use this id; defaults to the agent id.
+    pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
+        self.session_id = session_id.into();
         self
     }
 
@@ -291,8 +313,9 @@ impl AgentLoop {
             );
         }
 
-        // Inform the agent of its identity for advisory file claims.
-        if let Some(identity) = agent_identity_message(&self.agent_id) {
+        // Inform the agent of its identity for advisory file claims and its
+        // per-run board identity.
+        if let Some(identity) = agent_identity_message(&self.agent_id, &self.session_id) {
             messages.insert(0, identity);
         }
 
@@ -416,7 +439,7 @@ impl AgentLoop {
 
             // Surface unread targeted board messages after this tool round so
             // the agent sees direct messages before its next think step.
-            notify_targeted_unread(self.board_store.as_ref(), &self.agent_id, messages);
+            notify_targeted_unread(self.board_store.as_ref(), &self.session_id, messages);
         }
 
         self.emit(AgentEvent::AgentCapReached {
@@ -458,6 +481,8 @@ mod tests {
                 timestamp:     1,
                 text:          "hello a".to_string(),
                 target_agents: vec!["a".to_string()],
+                expect_reply:  None,
+                reply_to:      None,
             })
             .unwrap();
 
@@ -560,15 +585,16 @@ mod tests {
 
     #[test]
     fn agent_identity_message_none_for_default_id() {
-        assert!(agent_identity_message(super::DEFAULT_AGENT_ID).is_none());
+        assert!(agent_identity_message(super::DEFAULT_AGENT_ID, "default").is_none());
     }
 
     #[test]
-    fn agent_identity_message_injects_named_agent_id() {
-        let msg = agent_identity_message("builder").unwrap();
+    fn agent_identity_message_injects_named_agent_id_and_session_id() {
+        let msg = agent_identity_message("builder", "builder-s-42").unwrap();
         assert_eq!(msg["role"], "system");
         let content = msg["content"].as_str().unwrap();
         assert!(content.contains("builder"), "{content}");
+        assert!(content.contains("builder-s-42"), "{content}");
         assert!(content.contains("agent_id"), "{content}");
     }
 
