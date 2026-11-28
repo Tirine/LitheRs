@@ -27,7 +27,7 @@ pub(crate) use {
             },
             chat_session::{AgentRunOptions, ChatSession},
             markdown,
-            session_store::{SessionMessage, SessionMeta, SessionStore},
+            session_store::{SessionMessage, SessionMeta, SessionSettings, SessionStore},
             ui_state,
         },
         router::DEFAULT_COMPACTOR_BUDGET,
@@ -50,6 +50,7 @@ mod input;
 mod layout;
 mod panels;
 mod scheduler;
+mod session_settings;
 mod setup;
 mod types;
 mod util;
