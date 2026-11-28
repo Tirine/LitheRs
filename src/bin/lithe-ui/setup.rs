@@ -220,10 +220,18 @@ impl LitheApp {
         agent_state.register(Arc::new(ListDirTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(SearchTool::new(workspace_root.clone())));
         agent_state.register(Arc::new(RunCommandTool::with_config(
-            workspace_root,
+            workspace_root.clone(),
             allowed_run_commands,
             run_command_timeout_secs,
         )));
+
+        let board_store = lithe_rs::persist::BoardStore::new(workspace_root.clone());
+        agent_state.register(Arc::new(
+            lithe_rs::proxy::agent::native_tools::ReadBoardTool::new(board_store.clone()),
+        ));
+        agent_state.register(Arc::new(
+            lithe_rs::proxy::agent::native_tools::PostBoardTool::new(board_store),
+        ));
 
         let mut skills = Vec::new();
         if let Ok(entries) = std::fs::read_dir(".agents/skills/") {

@@ -2746,42 +2746,42 @@ model conversation. The workspace board is shared by agents working in the same
 workspace. The global board is shared across workspaces. Keep both scopes
 distinct from session chat history and the Agent Events timeline.
 
-- [ ] 77.1 — Review and scope
-  - [ ] 77.1.1 Extract and evaluate protocol ideas from the Python coordination protocol
+- [x] 77.1 — Review and scope
+  - [x] 77.1.1 Extract and evaluate protocol ideas from the Python coordination protocol
         (`epi_atlas/.locks/README.md`) rather than reusing code directly; consider
         cursor/delta reads, non-blocking/blocking wait semantics, directed mentions,
         and optional advisory post notices on file claims (delegating actual file
         claiming to Phase 78).
-  - [ ] 77.1.2 Define stable workspace identity and the global data location;
+  - [x] 77.1.2 Define stable workspace identity and the global data location;
         confirm that the global board remains the same when the user changes
         workspaces.
-  - [ ] 77.1.3 Define message fields, ordering, retention limits, and write
+  - [x] 77.1.3 Define message fields, ordering, retention limits, and write
         behavior for simultaneous agent and UI updates. Keep stored history bounded
         and deterministic.
-  - [ ] 77.1.4 Create or update `agent-communication-board` skill for managing
+  - [x] 77.1.4 Create or update `agent-communication-board` skill for managing
         workspace/global notes, documenting the new tools.
-- [ ] 77.2 — Board storage and agent access
-  - [ ] 77.2.1 Persist separate workspace and global message streams with sender
+- [x] 77.2 — Board storage and agent access
+  - [x] 77.2.1 Persist separate workspace and global message streams with sender
         identity, timestamp, and message text; keep them independent of chat-session
         history.
-  - [ ] 77.2.2 Add explicit agent tools to read and post messages to each scope.
+  - [x] 77.2.2 Add explicit agent tools to read and post messages to each scope.
         Keep workspace access workspace-bound and global access intentionally
         shared; do not infer board messages as user prompts.
-  - [ ] 77.2.3 Add `agent-communication-board` tool definitions and register
+  - [x] 77.2.3 Add `agent-communication-board` tool definitions and register
         them in the `AgentState`.
-  - [ ] 77.2.3 Test persistence, workspace isolation, global continuity across
+  - [x] 77.2.4 Test persistence, workspace isolation, global continuity across
         workspace changes, ordering, retention, and concurrent updates.
-- [ ] 77.3 — IDE board UI
-  - [ ] 77.3.1 Add distinct Workspace and Global board views in `lithe-ui`, with
+- [x] 77.3 — IDE board UI
+  - [x] 77.3.1 Add distinct Workspace and Global board views in `lithe-ui`, with
         sender labels, readable history, and a user message composer.
-  - [ ] 77.3.2 Refresh board contents when agents post and when the user changes
+  - [x] 77.3.2 Refresh board contents when agents post and when the user changes
         the selected workspace; avoid per-frame disk reads and unbounded message
         rendering.
-  - [ ] 77.3.3 Add UI harness coverage for switching scopes, posting as the
+  - [x] 77.3.3 Add UI harness coverage for switching scopes, posting as the
         user, displaying agent messages, and preserving board separation.
-- [ ] 77.4 — Verification
-  - [ ] 77.4.1 Run fmt, clippy `-D warnings`, and the full test suite.
-  - [ ] 77.4.2 Manual smoke: have two agent runs exchange a workspace note;
+- [x] 77.4 — Verification
+  - [x] 77.4.1 Run fmt, clippy `-D warnings`, and the full test suite.
+  - [x] 77.4.2 Manual smoke: have two agent runs exchange a workspace note;
         confirm another workspace cannot see it, then exchange a global note and
         confirm it remains visible after switching workspaces.
 
