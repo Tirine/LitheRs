@@ -44,6 +44,37 @@ pub struct SessionData {
     /// Free-form agent scratchpad notes for this session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scratchpad: Option<String>,
+    /// Per-session UI settings snapshot; `None` when the session was never
+    /// customized (global UI-state defaults apply).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings:   Option<SessionSettings>,
+}
+
+/// A session's own configuration snapshot: mode, model, reasoning effort,
+/// selected agent, active skills, and scratchpad-in-context. `None` fields
+/// mean "not stored; use the global default". Stored inside `SessionData` so
+/// session listing stays light (the meta file is untouched).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct SessionSettings {
+    /// "chat" | "agent".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode:                          Option<String>,
+    /// Model id selected in the toolbar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model:                         Option<String>,
+    /// Per-run reasoning effort (`none`/`minimal`/`low`/`medium`/`high`/
+    /// `xhigh`); `None` = off (let the proxy's config apply).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort:              Option<String>,
+    /// Id of the agent profile selected for agent-mode runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_agent:                Option<String>,
+    /// Skill names active in this session (known names only at apply time).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub active_skills:                 Vec<String>,
+    /// Whether the session's scratchpad is fed to the agent as context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_scratchpad_in_context: Option<bool>,
 }
 
 /// The on-disk store.
@@ -195,6 +226,20 @@ impl SessionStore {
         self.write_data(id, &data);
     }
 
+    /// Load a session's settings snapshot (`None` if absent or not stored).
+    pub fn load_settings(&self, id: &str) -> Option<SessionSettings> {
+        self.read_data(id).and_then(|d| d.settings)
+    }
+
+    /// Store a session's settings snapshot, preserving its messages and
+    /// scratchpad, and bump the updated timestamp.
+    pub fn save_settings(&self, id: &str, settings: &SessionSettings) -> std::io::Result<()> {
+        let mut data = self.read_data(id).unwrap_or_default();
+        data.settings = Some(settings.clone());
+        self.write_data(id, &data);
+        Ok(())
+    }
+
     /// Rename a session; returns false if the session doesn't exist.
     pub fn rename(&self, id: &str, new_title: &str) -> bool {
         let metas = self.list();
@@ -327,6 +372,87 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2));
         store.save_scratchpad(&id, "x");
         assert!(store.list()[0].updated > before);
+    }
+
+    #[test]
+    fn session_settings_roundtrip_via_store() {
+        let (store, _tmp) = store();
+        let id = store.create("s");
+        assert_eq!(store.load_settings(&id), None);
+
+        let settings = SessionSettings {
+            mode:                          Some("agent".to_string()),
+            model:                         Some("mercury-3".to_string()),
+            reasoning_effort:              Some("medium".to_string()),
+            selected_agent:                Some("builder-1".to_string()),
+            active_skills:                 vec![
+                "clean-code".to_string(),
+                "communication".to_string(),
+            ],
+            include_scratchpad_in_context: Some(true),
+        };
+        store.save_settings(&id, &settings).unwrap();
+        assert_eq!(store.load_settings(&id), Some(settings.clone()));
+    }
+
+    #[test]
+    fn load_settings_missing_id_yields_none() {
+        let (store, _tmp) = store();
+        assert_eq!(store.load_settings("s-missing"), None);
+    }
+
+    #[test]
+    fn session_settings_survive_message_and_scratchpad_writes() {
+        let (store, _tmp) = store();
+        let id = store.create("s");
+        let settings = SessionSettings {
+            mode: Some("agent".to_string()),
+            ..Default::default()
+        };
+        store.save_settings(&id, &settings).unwrap();
+
+        store.save(
+            &id,
+            &[SessionMessage {
+                role:       "user".into(),
+                content:    "hi".into(),
+                reasoning:  None,
+                tool_calls: None,
+            }],
+        );
+        store.save_scratchpad(&id, "notes");
+        assert_eq!(store.load_settings(&id), Some(settings.clone()));
+
+        store.save_settings(&id, &settings).unwrap();
+        assert_eq!(store.load(&id).len(), 1);
+        assert_eq!(store.load_scratchpad(&id), "notes");
+    }
+
+    #[test]
+    fn legacy_session_file_loads_without_settings() {
+        let (store, tmp) = store();
+        let id = store.create("old");
+        // Simulate a session file written before settings existed.
+        std::fs::write(
+            tmp.path().join(format!("{id}.json")),
+            r#"{"messages":[],"scratchpad":"notes"}"#,
+        )
+        .unwrap();
+        assert_eq!(store.load_settings(&id), None);
+        assert_eq!(store.load_scratchpad(&id), "notes");
+    }
+
+    #[test]
+    fn save_settings_skips_unset_fields_on_disk() {
+        let (store, tmp) = store();
+        let id = store.create("s");
+        store
+            .save_settings(&id, &SessionSettings::default())
+            .unwrap();
+        let text = std::fs::read_to_string(tmp.path().join(format!("{id}.json"))).unwrap();
+        assert!(!text.contains("active_skills"), "{text}");
+        assert!(!text.contains("\"mode\""), "{text}");
+        assert!(!text.contains("\"model\""), "{text}");
     }
 
     #[test]

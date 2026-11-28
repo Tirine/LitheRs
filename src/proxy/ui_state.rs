@@ -67,6 +67,9 @@ pub fn save_ui_state(path: &Path, state: &UiState) -> std::io::Result<()> {
 /// else in persisted state is stale/foreign and must not be forwarded.
 const VALID_REASONING_EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
 
+/// Whether `value` is an accepted reasoning-effort level.
+pub fn is_valid_reasoning_effort(value: &str) -> bool { VALID_REASONING_EFFORTS.contains(&value) }
+
 /// Load persisted UI state from `path`. A missing/corrupt file and per-field
 /// parse failures yield the default (all `None`); individual fields may still
 /// be absent.
@@ -99,7 +102,7 @@ pub fn load_ui_state(path: &Path) -> UiState {
 #[cfg(test)]
 mod tests {
     use {
-        super::{UiState, load_ui_state, save_ui_state, ui_state_path},
+        super::{UiState, is_valid_reasoning_effort, load_ui_state, save_ui_state, ui_state_path},
         std::path::Path,
     };
 
@@ -193,6 +196,14 @@ mod tests {
                 notify_os_on_change:           None,
             }
         );
+    }
+
+    #[test]
+    fn valid_effort_check_accepts_only_listed_levels() {
+        assert!(is_valid_reasoning_effort("none"));
+        assert!(is_valid_reasoning_effort("xhigh"));
+        assert!(!is_valid_reasoning_effort("Off"));
+        assert!(!is_valid_reasoning_effort(""));
     }
 
     #[test]
