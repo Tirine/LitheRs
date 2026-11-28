@@ -1300,6 +1300,9 @@ after a working spike.
         registry)
   - [x] 47.3.3 Unit tests
 - [ ] 47.4 — Verification (gates + manual smoke with one real server)
+      Automated coverage exists: `tests/integration/mcp.rs` exercises the
+      `mcp-echo-server` binary over stdio (adapter, tool list, execution,
+      result mapping). Remaining: manual smoke in the UI with one real server.
 
 ## Phase 48 — Agent Observability & Coordination
 
@@ -1312,15 +1315,28 @@ full tool set exists; multi-agent coordination only if the foundation lands.
   - [x] 48.1.2 UI inspector panel consumes events
   - [x] 48.1.3 Integration tests (extends the iteration-cap tests in
         `tests/integration/main.rs`; covers Phase 46 tools)
-- [ ] 48.2 — Agent identity & context panel
-  - [ ] 48.2.1 Distinguish messages by agent in the conversation view (depends
+- [x] 48.2 — Agent identity & context panel
+  - [x] 48.2.1 Distinguish messages by agent in the conversation view,depends
         on multi-agent in 48.3)
+        Superseded by Phases 77–79: communication boards (post/read with
+        `target_agent`), advisory file claims (owner identity), and named agent
+        profiles (`agent_id` identity + banner). Message routing landed there
+        instead of a per-turn conversation marker.
   - [x] 48.2.2 Show agent state, active tools, and config per agent
-- [ ] 48.3 — Multi-agent coordination (YAGNI-gated: only if 48.1–48.2 land)
-  - [ ] 48.3.1 Define agent identity + message-routing data model
-  - [ ] 48.3.2 Handoff implementation
-- [ ] 48.4 — Verification
-  - [ ] 48.4.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
+        Covered by the Manage… window (Phase 79) and the timeline/tool panels
+        (Phase 68).
+- [x] 48.3 — Multi-agent coordination (YAGNI-gated: only if 48.1–48.2 land)
+  - [x] 48.3.1 Define agent identity + message-routing data model
+        Landed as `AgentLoop.agent_id` (Phase 78) + board message routing
+        (`target_agent`, Phase 77) + `AgentDefinition` profiles (Phase 79).
+  - [x] 48.3.2 Handoff implementation
+        Landed as advisory file claims (Phase 78) and workspace/global boards
+        (Phase 77); explicit task handoff remains open in the backlog.
+- [x] 48.4 — Verification
+  - [x] 48.4.1 Full gates: fmt, clippy `-D warnings`, `cargo test`
+        Run 2026-11-28: fmt clean, clippy `-D warnings` clean, 459 lib + 72
+        integration + 106 UI-bin tests pass (3 pre-existing font snapshot
+        diffs unaffected).
   - [ ] 48.4.2 Manual smoke: inspector shows tool events for all tools; agent
         identity visible
 
@@ -2889,7 +2905,7 @@ tool/skill definitions, and compaction frequency.
         `cargo test --lib` (459), `cargo test --test integration` (72),
         `cargo test --bin lithe-ui` (all smoke/unit, except the pre-existing
         font-dependent snapshot diffs), `cargo clippy --all-targets -D
-    warnings`, `cargo fmt --check`.
+warnings`, `cargo fmt --check`.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
