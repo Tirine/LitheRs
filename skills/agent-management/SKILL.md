@@ -21,7 +21,14 @@ edited in the Agents window (toolbar → Manage…).
   agent.
 - **Identity** — the agent id is also the `agent_id` used for advisory file
   claims (Phase 78). A run with a named agent knows its id and should pass it
-  to `file_claim` (action `claim` / `release`).
+  to `file_claim` (action `claim` / `release`). Agent ids are unique: a new
+  agent gets an id derived from its name plus a unique token, regenerated
+  until no saved profile collides.
+- **Session identity** — every run also gets a unique per-run session id
+  (`<agent-id>-s-<token>`). This is the agent's identity on the communication
+  boards: it is announced in the system message and is the value to pass as
+  `agent_id`/`sender` to `board` tools. Each run gets a fresh session id, so
+  board posts from a run stay attributable to that run.
 
 ## 2. Selection
 

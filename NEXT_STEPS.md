@@ -2809,6 +2809,30 @@ distinct from session chat history and the Agent Events timeline.
         round, appends a system notice naming sender and text, and marks them
         read. Broadcast messages never advance a watermark, so a later-arriving
         targeted message is never skipped. Tests: persist board watermark suite + `notify_targeted_unread_appends_notice_and_marks_read`.
+- [x] 77.6 — Coordination follow-ups: unique IDs, wait, queue, expect-reply (2026-11-28)
+  - [x] 77.6.1 Unique agent IDs: `agent_id_from_name` now appends a unique
+        token (unix millis + process-local atomic counter); `agents.rs`
+        regenerates a new agent's id until it collides with no saved profile.
+        Every run gets a fresh per-run session id (`<agent-id>-s-<token>`),
+        announced in the identity system message; it is the board identity for
+        `board` posts and `wait`. Tests: `types.rs` uniqueness suite,
+        `agent_identity_message_injects_named_agent_id_and_session_id`.
+  - [x] 77.6.2 `board` `wait` action: blocks (polls every 250ms, cancellable)
+        until a targeted message for the agent arrives or `timeout_secs`
+        elapses; supports `replies_only` and a workspace/global `scope` filter.
+        Unread targeted messages are marked read when returned. Tools:` `board`    wait arm +`execute_cancellable` poll loop.
+  - [x] 77.6.3 `file_claim` queue: `claim` accepts `queue: true` to enqueue
+        behind the holder (FIFO, dedup); `release` promotes the head of the
+        queue to holder automatically; `queue` action lists all non-empty
+        queues; `wait` action blocks until claimable then claims, enqueueing
+        while waiting. Tests: `claims.rs` queue suite (transfer on release,
+        dedup, sorted `queue_all`).
+  - [x] 77.6.4 `board` post supports `expect_reply` (mark the post as a
+        request) and `reply_to` (id of the message this post answers), stored
+        on `BoardMessage` and serialized with `skip_serializing_if` defaults.
+  - [x] 77.6.5 Tool payload budget kept tight: schemas trimmed, measured
+        3,544 B, ceiling raised 3,200 -> 3,720 (5% headroom). Tests:
+        `tools_payload_stays_under_budget`.
 
 ## Phase 78 — Agent File Claiming (via `write_file`)
 
