@@ -3199,15 +3199,10 @@ Gate verdicts from the data:
   switch. Not MVP-critical and large in scope; defer until after the current
   backlog. (Current behavior: settings are global across sessions.)
 
-## File Claims on Board — improvement idea (2026-11-23)
+## File Claims on Board — resolved (2026-11-28)
 
-- Add File Claims on the board/workspace panel so agents can claim files they
-  are currently editing, preventing concurrent edits or conflicts across multiple
-  agents/sessions. (Nice to have, nice addition for multi-agent coordination.)
-
-## File Claims on Board — nice to have (2026-11-25)
-
-- Post advisory claim and release notices to the workspace communication board
-  (Phase 77) when agents acquire or release file locks (Phase 78). This gives
-  agents and the user a chronological view of active file ownership on the board
-  without needing to inspect lock files directly.
+- Board posting was not added: `file_claim` already exposes the full claim
+  list on demand, so board notices would duplicate it. Instead, every
+  successful `claim` or `release` result now appends the current claim list,
+  so the agent sees post-update ownership without an extra call (test:
+  `file_claim_tools_roundtrip` parses the embedded snapshot).

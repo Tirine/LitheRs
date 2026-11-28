@@ -630,6 +630,12 @@ pub struct FileClaimTool {
 
 impl FileClaimTool {
     pub fn new(claim_store: super::claims::ClaimStore) -> Self { Self { claim_store } }
+
+    /// Current claims as compact JSON text, shared by the `list` action and
+    /// the post-update snapshot appended to claim/release results.
+    fn list_claims_text(&self) -> String {
+        serde_json::to_string_pretty(&self.claim_store.list()).unwrap_or_default()
+    }
 }
 
 impl Tool for FileClaimTool {
@@ -676,7 +682,12 @@ impl Tool for FileClaimTool {
                     .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
                 validate_path(self.claim_store.workspace_root(), path)?;
                 match self.claim_store.claim(path, agent_id)? {
-                    true => Ok(format!("claimed '{path}' for {agent_id}")),
+                    true => {
+                        Ok(format!(
+                            "claimed '{path}' for {agent_id}.\nCurrent claims:\n{}",
+                            self.list_claims_text()
+                        ))
+                    },
                     false => {
                         Err(format!(
                             "'{}' is already claimed by {}",
@@ -697,14 +708,21 @@ impl Tool for FileClaimTool {
                     .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
                 validate_path(self.claim_store.workspace_root(), path)?;
                 match self.claim_store.release(path, agent_id)? {
-                    true => Ok(format!("released '{path}' from {agent_id}")),
-                    false => Ok(format!("no claim on '{path}' to release")),
+                    true => {
+                        Ok(format!(
+                            "released '{path}' from {agent_id}.\nCurrent claims:\n{}",
+                            self.list_claims_text()
+                        ))
+                    },
+                    false => {
+                        Ok(format!(
+                            "no claim on '{path}' to release.\nCurrent claims:\n{}",
+                            self.list_claims_text()
+                        ))
+                    },
                 }
             },
-            "list" => {
-                let claims = self.claim_store.list();
-                Ok(serde_json::to_string_pretty(&claims).unwrap_or_default())
-            },
+            "list" => Ok(self.list_claims_text()),
             other => {
                 Err(format!(
                     "unknown action '{other}': expected claim, release, or list"
@@ -965,6 +983,14 @@ mod tests {
         assert!(tool.execute(&json!({"action": "read"})).is_err());
     }
 
+    /// Parse the claims snapshot embedded after "Current claims:" in a
+    /// claim/release result.
+    fn claims_from_result(res: &str) -> Vec<crate::proxy::agent::claims::Claim> {
+        let marker = "Current claims:\n";
+        let idx = res.find(marker).expect("result lists current claims");
+        serde_json::from_str(&res[idx + marker.len()..]).unwrap()
+    }
+
     #[test]
     fn file_claim_tools_roundtrip() {
         let tmp = TempDir::new().unwrap();
@@ -975,6 +1001,11 @@ mod tests {
             .execute(&json!({"action": "claim", "path": "src/main.rs", "agent_id": "agent-a"}))
             .unwrap();
         assert!(res.contains("claimed"));
+        // The result lists the current claims after the update.
+        let claims = claims_from_result(&res);
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].path, "src/main.rs");
+        assert_eq!(claims[0].agent_id, "agent-a");
 
         let claims: Vec<crate::proxy::agent::claims::Claim> =
             serde_json::from_str(&tool.execute(&json!({"action": "list"})).unwrap()).unwrap();
@@ -986,6 +1017,7 @@ mod tests {
             .execute(&json!({"action": "release", "path": "src/main.rs", "agent_id": "agent-a"}))
             .unwrap();
         assert!(res.contains("released"));
+        assert!(claims_from_result(&res).is_empty());
 
         let claims: Vec<crate::proxy::agent::claims::Claim> =
             serde_json::from_str(&tool.execute(&json!({"action": "list"})).unwrap()).unwrap();

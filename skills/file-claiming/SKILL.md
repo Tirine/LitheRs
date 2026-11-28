@@ -27,6 +27,8 @@ claim, so always claim before editing and release when done.
     an error.
   - `list` returns every current claim (path, owner, time). Use it to check
     who holds a file before asking about it.
+- Every successful `claim` or `release` result also appends the current claim
+  list, so the agent always sees the post-update state without an extra call.
 
 ## 3. Agent identity
 
