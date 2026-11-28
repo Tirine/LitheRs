@@ -2839,26 +2839,57 @@ Goal: Audit and reduce the context-window overhead per request, aiming to
 increase effective headroom for conversation turns by optimizing headers,
 tool/skill definitions, and compaction frequency.
 
-- [ ] 80.1 — Context Overhead Audit
-  - [ ] 80.1.1 Measure average token cost of static headers, tool definitions,
+- [x] 80.1 — Context Overhead Audit
+  - [x] 80.1.1 Measure average token cost of static headers, tool definitions,
         and skill instructions in a typical agent turn.
-  - [ ] 80.1.2 Profile token-consumption patterns to identify the largest
+        Measured via the real UI registry (10 tools): the serialized tool array
+        costs ~3,980 B ≈ 995 tokens per request, resent on every agent
+        iteration. Headers add nothing else (body is model/messages/tools plus
+        optional overrides). Skill instructions are conditional: ~330–420
+        tokens each, only when activated. The agent-identity system message is
+        ~15 tokens, only for named agents.
+  - [x] 80.1.2 Profile token-consumption patterns to identify the largest
         "invisible" context consumers.
-- [ ] 80.2 — Optimization Strategies
-  - [ ] 80.2.1 Investigate reducing tool-definition verbosity (e.g., stripping
+        Tool definitions are the only large invisible static cost (≈995
+        tokens/request); largest are post_board (~140), read_board (~131),
+        search (~126), claim_file (~102). Conversation history dominates total
+        usage but is inherent. Compaction stays disabled by config choice; the
+        static overhead was the actionable target.
+- [x] 80.2 — Optimization Strategies
+  - [x] 80.2.1 Investigate reducing tool-definition verbosity (e.g., stripping
         unnecessary JSON schema fields) without breaking model tool-calling
         capability.
-  - [ ] 80.2.2 Implement partial/incremental compaction or on-demand tool/skill
+        Trimmed verbose descriptions across all native tools (files, search,
+        list, run_command, boards, claims). Result: 3,980 → 3,623 B (≈995 →
+        ≈905 tokens/request). Schema structure (`type`/`required`/`enum`/
+        `minimum`) intentionally untouched; only prose was shortened.
+  - [x] 80.2.2 Implement partial/incremental compaction or on-demand tool/skill
         loading (e.g., expose only tools needed for the current turn).
-  - [ ] 80.2.3 Evaluate "less-header-more-tools" approach: move persistent
+        On-demand tool selection is delivered by Phase 79 agent profiles
+        (per-agent tool subset, `None` = all). Automatic per-turn tool hiding
+        was rejected: it risks breaking tool-calling on unseen turns. Partial/
+        incremental compaction remains deferred while compaction itself is
+        disabled by config choice.
+  - [x] 80.2.3 Evaluate "less-header-more-tools" approach: move persistent
         instructions into a lightweight system prompt or a RAG-style retriever,
         keeping only necessary headers.
-- [ ] 80.3 — Implementation & Verification
-  - [ ] 80.3.1 Implement selected optimizations (e.g., tool registry pruning,
+        Evaluated: skill instructions already ride a single `[Skills]` system
+        message per run; a RAG/retriever adds machinery for no measured gain
+        at this scale (YAGNI). Request headers are already minimal.
+- [x] 80.3 — Implementation & Verification
+  - [x] 80.3.1 Implement selected optimizations (e.g., tool registry pruning,
         simplified headers).
-  - [ ] 80.3.2 Verification: measure reduction in token cost per turn; ensure
+        Applied the tool-description trims (80.2.1) and added a budget guard
+        test (`tools_payload_stays_under_budget`, ceiling 3,800 B) so future
+        schema additions require a conscious review.
+  - [x] 80.3.2 Verification: measure reduction in token cost per turn; ensure
         agent capability (tool-calling success rate) remains stable via
         unit/integration tests.
+        Re-measured payload after the change (see 80.2.1). Full gates pass:
+        `cargo test --lib` (459), `cargo test --test integration` (72),
+        `cargo test --bin lithe-ui` (all smoke/unit, except the pre-existing
+        font-dependent snapshot diffs), `cargo clippy --all-targets -D
+    warnings`, `cargo fmt --check`.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 

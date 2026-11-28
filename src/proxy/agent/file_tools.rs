@@ -59,7 +59,7 @@ impl ReadFileTool {
 impl Tool for ReadFileTool {
     fn name(&self) -> &str { "read_file" }
 
-    fn description(&self) -> &str { "Read the contents of a file relative to the workspace root." }
+    fn description(&self) -> &str { "Read a file relative to the workspace root." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -117,7 +117,7 @@ impl WriteFileTool {
 impl Tool for WriteFileTool {
     fn name(&self) -> &str { "write_file" }
 
-    fn description(&self) -> &str { "Write text content to a file relative to the workspace root." }
+    fn description(&self) -> &str { "Write text to a file relative to the workspace root." }
 
     fn parameters_schema(&self) -> Value {
         json!({

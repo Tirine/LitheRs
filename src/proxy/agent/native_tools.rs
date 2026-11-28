@@ -87,7 +87,7 @@ impl Tool for ListDirTool {
     fn name(&self) -> &str { "list_dir" }
 
     fn description(&self) -> &str {
-        "List files and directories relative to the workspace root, up to a depth."
+        "List files/directories under the workspace root, up to a depth."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -96,11 +96,11 @@ impl Tool for ListDirTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Relative directory path to list (default: workspace root)."
+                    "description": "Directory to list (default: workspace root)."
                 },
                 "depth": {
                     "type": "integer",
-                    "description": "Max recursion depth (default 2).",
+                    "description": "Recursion depth (default 2).",
                     "minimum": 0
                 }
             },
@@ -134,7 +134,7 @@ impl Tool for SearchTool {
     fn name(&self) -> &str { "search" }
 
     fn description(&self) -> &str {
-        "Search file contents in the workspace for a pattern (regex). Results are capped."
+        "Search workspace file contents with a regex; results are capped."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -143,16 +143,15 @@ impl Tool for SearchTool {
             "properties": {
                 "pattern": {
                     "type": "string",
-                    "description": "Regular expression to search for."
+                    "description": "Regex to search for."
                 },
                 "path": {
                     "type": "string",
-                    "description":
-                        "Optional relative path to search under (default: workspace root)."
+                    "description": "Search under this path (default: workspace root)."
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of matches to return (default 50).",
+                    "description": "Max matches to return (default 50).",
                     "minimum": 1
                 }
             },
@@ -271,7 +270,7 @@ impl Tool for RunCommandTool {
     fn name(&self) -> &str { "run_command" }
 
     fn description(&self) -> &str {
-        "Run a shell command with the workspace root as the working directory. Output is captured."
+        "Run a shell command in the workspace root; output is captured."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -480,9 +479,7 @@ impl ReadBoardTool {
 impl Tool for ReadBoardTool {
     fn name(&self) -> &str { "read_board" }
 
-    fn description(&self) -> &str {
-        "Read messages from a communication board (workspace or global)."
-    }
+    fn description(&self) -> &str { "Read messages from a workspace or global board." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -490,17 +487,17 @@ impl Tool for ReadBoardTool {
             "properties": {
                 "scope": {
                     "type": "string",
-                    "description": "Board scope: 'workspace' or 'global'.",
+                    "description": "Board: 'workspace' or 'global'.",
                     "enum": ["workspace", "global"]
                 },
                 "since_id": {
                     "type": "integer",
-                    "description": "Return messages with id greater than this. Optional.",
+                    "description": "Only messages with id greater than this.",
                     "minimum": 0
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum number of messages to return (default: 50).",
+                    "description": "Max messages to return (default 50).",
                     "minimum": 1
                 }
             },
@@ -552,9 +549,7 @@ impl PostBoardTool {
 impl Tool for PostBoardTool {
     fn name(&self) -> &str { "post_board" }
 
-    fn description(&self) -> &str {
-        "Post a message to a communication board (workspace or global)."
-    }
+    fn description(&self) -> &str { "Post a message to a workspace or global board." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -562,7 +557,7 @@ impl Tool for PostBoardTool {
             "properties": {
                 "scope": {
                     "type": "string",
-                    "description": "Board scope: 'workspace' or 'global'.",
+                    "description": "Board: 'workspace' or 'global'.",
                     "enum": ["workspace", "global"]
                 },
                 "text": {
@@ -571,11 +566,11 @@ impl Tool for PostBoardTool {
                 },
                 "sender": {
                     "type": "string",
-                    "description": "Sender name/identifier (default: 'agent')."
+                    "description": "Sender (default 'agent')."
                 },
                 "target_agent": {
                     "type": "string",
-                    "description": "Optional target agent name for directed messages."
+                    "description": "Send directly to this agent (optional)."
                 }
             },
             "required": ["scope", "text"]
@@ -644,8 +639,7 @@ impl Tool for ClaimFileTool {
     fn name(&self) -> &str { "claim_file" }
 
     fn description(&self) -> &str {
-        "Claim a workspace file before editing it, preventing other agents from editing it \
-         concurrently (advisory lock)."
+        "Claim a file before editing to prevent concurrent edits (advisory)."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -654,7 +648,7 @@ impl Tool for ClaimFileTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Workspace-relative path of the file to claim."
+                    "description": "Workspace-relative path to claim."
                 },
                 "agent_id": {
                     "type": "string",
@@ -700,9 +694,7 @@ impl ReleaseFileTool {
 impl Tool for ReleaseFileTool {
     fn name(&self) -> &str { "release_file" }
 
-    fn description(&self) -> &str {
-        "Release a file claim, allowing other agents to edit the file again (advisory lock)."
-    }
+    fn description(&self) -> &str { "Release a file claim so others can edit it again." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -710,7 +702,7 @@ impl Tool for ReleaseFileTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Workspace-relative path of the file to release."
+                    "description": "Workspace-relative path to release."
                 },
                 "agent_id": {
                     "type": "string",
@@ -750,9 +742,7 @@ impl ListClaimsTool {
 impl Tool for ListClaimsTool {
     fn name(&self) -> &str { "list_claims" }
 
-    fn description(&self) -> &str {
-        "List all currently claimed files, their owners, and claim times."
-    }
+    fn description(&self) -> &str { "List current file claims (path, owner, time)." }
 
     fn parameters_schema(&self) -> Value {
         json!({

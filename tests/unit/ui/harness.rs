@@ -95,3 +95,23 @@ fn load_skills_from_dir_reads_only_valid_skill_dirs() {
     assert_eq!(skills.len(), 1);
     assert_eq!(skills[0].name(), "good-skill");
 }
+
+
+/// Phase 80.3.1: the serialized tool payload is a fixed per-request cost of
+/// every agent run. Assert it stays under a budget so verbose schemas or new
+/// tools trigger a conscious review instead of silently growing context
+/// overhead. Measured 2026-11-28: 3,623 B for the 10-tool registry; the
+/// ceiling keeps ~5% headroom. Raise deliberately, never casually.
+#[test]
+fn tools_payload_stays_under_budget() {
+    let (state, _skills) = super::LitheApp::setup_agent_state(None, 30);
+    let bytes: usize = state
+        .registry
+        .iter()
+        .map(|t| serde_json::to_string(&lithe_rs::proxy::agent::to_openai_tool(t.as_ref())).unwrap().len())
+        .sum();
+    assert!(
+        bytes <= 3800,
+        "tool payload grew to {bytes} B; review tool schemas before raising the budget"
+    );
+}
