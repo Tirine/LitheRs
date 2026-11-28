@@ -1,4 +1,6 @@
 mod automations;
+mod board;
+pub(crate) use board::BoardPanelState;
 mod events;
 mod header;
 mod scratchpad;

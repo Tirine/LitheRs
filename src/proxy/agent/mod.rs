@@ -26,7 +26,7 @@ pub use {
     file_tools::{ReadFileTool, WriteFileTool},
     form::{FieldKind, FormField, FormModel},
     mcp::{McpClient, McpTool, McpToolSpec},
-    native_tools::{ListDirTool, RunCommandTool, SearchTool},
+    native_tools::{ListDirTool, PostBoardTool, ReadBoardTool, RunCommandTool, SearchTool},
     pending_edits::{PendingEdit, PendingEdits},
     registry::{AgentState, ToolRegistry},
     skill::{BasicSkill, Skill, load_skill_from_path, parse_skill_markdown},

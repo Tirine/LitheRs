@@ -33,6 +33,7 @@ impl LitheApp {
             ui.toggle_value(&mut self.panel_visibility.skills, "Skills");
             ui.toggle_value(&mut self.panel_visibility.automations, "Automations");
             ui.toggle_value(&mut self.panel_visibility.scratchpad, "Scratchpad");
+            ui.toggle_value(&mut self.panel_visibility.board, "Board");
             toolbar_group_gap(ui);
             ui.heading("Lithe UI");
             toolbar_group_gap(ui);

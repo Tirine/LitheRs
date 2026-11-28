@@ -702,6 +702,8 @@ struct LitheApp {
     timeline:                      TimelineState,
     /// Workspace git-scan state.
     workspace:                     WorkspaceState,
+    /// Board state for workspace/global communication boards.
+    board_state:                   panels::BoardPanelState,
 }
 
 impl eframe::App for LitheApp {

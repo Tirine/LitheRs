@@ -468,6 +468,169 @@ fn collect_descendants(root: u32) -> Vec<u32> {
     descendants
 }
 
+/// Tool: read messages from a communication board (workspace or global).
+pub struct ReadBoardTool {
+    board_store: crate::persist::BoardStore,
+}
+
+impl ReadBoardTool {
+    pub fn new(board_store: crate::persist::BoardStore) -> Self { Self { board_store } }
+}
+
+impl Tool for ReadBoardTool {
+    fn name(&self) -> &str { "read_board" }
+
+    fn description(&self) -> &str {
+        "Read messages from a communication board (workspace or global)."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "scope": {
+                    "type": "string",
+                    "description": "Board scope: 'workspace' or 'global'.",
+                    "enum": ["workspace", "global"]
+                },
+                "since_id": {
+                    "type": "integer",
+                    "description": "Return messages with id greater than this. Optional.",
+                    "minimum": 0
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum number of messages to return (default: 50).",
+                    "minimum": 1
+                }
+            },
+            "required": ["scope"]
+        })
+    }
+
+    fn execute(&self, args: &Value) -> Result<String, String> {
+        let scope = args
+            .get("scope")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'scope' argument".to_string())?;
+        let since_id = args.get("since_id").and_then(|v| v.as_u64());
+        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+
+        let messages = if scope == "workspace" {
+            self.board_store
+                .read_workspace_messages()
+                .map_err(|e| e.to_string())?
+        } else {
+            self.board_store
+                .read_global_messages()
+                .map_err(|e| e.to_string())?
+        };
+
+        let messages = if let Some(since) = since_id {
+            messages
+                .into_iter()
+                .filter(|m| m.id > since)
+                .collect::<Vec<_>>()
+        } else {
+            messages
+        };
+
+        let limited: Vec<_> = messages.into_iter().rev().take(limit).collect();
+        Ok(serde_json::to_string(&limited).unwrap_or_default())
+    }
+}
+
+/// Tool: post a message to a communication board (workspace or global).
+pub struct PostBoardTool {
+    board_store: crate::persist::BoardStore,
+}
+
+impl PostBoardTool {
+    pub fn new(board_store: crate::persist::BoardStore) -> Self { Self { board_store } }
+}
+
+impl Tool for PostBoardTool {
+    fn name(&self) -> &str { "post_board" }
+
+    fn description(&self) -> &str {
+        "Post a message to a communication board (workspace or global)."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "scope": {
+                    "type": "string",
+                    "description": "Board scope: 'workspace' or 'global'.",
+                    "enum": ["workspace", "global"]
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Message text to post."
+                },
+                "sender": {
+                    "type": "string",
+                    "description": "Sender name/identifier (default: 'agent')."
+                },
+                "target_agent": {
+                    "type": "string",
+                    "description": "Optional target agent name for directed messages."
+                }
+            },
+            "required": ["scope", "text"]
+        })
+    }
+
+    fn execute(&self, args: &Value) -> Result<String, String> {
+        let scope = args
+            .get("scope")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'scope' argument".to_string())?;
+        let text = args
+            .get("text")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'text' argument".to_string())?;
+        let sender = args
+            .get("sender")
+            .and_then(|v| v.as_str())
+            .unwrap_or("agent");
+        let target_agent = args
+            .get("target_agent")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+
+        let msg = crate::persist::BoardMessage {
+            id,
+            sender: sender.to_string(),
+            timestamp,
+            text: text.to_string(),
+            target_agent,
+        };
+
+        if scope == "workspace" {
+            self.board_store
+                .append_workspace_message(msg)
+                .map_err(|e| e.to_string())?;
+        } else {
+            self.board_store
+                .append_global_message(msg)
+                .map_err(|e| e.to_string())?;
+        }
+
+        Ok(format!("posted message {id} to {scope} board"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use {super::*, tempfile::TempDir};
@@ -674,5 +837,27 @@ mod tests {
             !marker.exists(),
             "detached grandchild continued running after timeout"
         );
+    }
+
+    #[test]
+    fn board_tools_post_and_read() {
+        let tmp = TempDir::new().unwrap();
+        let store = crate::persist::BoardStore {
+            workspace_root: tmp.path().to_path_buf(),
+            global_path:    tmp.path().join("global.json"),
+        };
+        let post_tool = PostBoardTool::new(store.clone());
+        let read_tool = ReadBoardTool::new(store);
+
+        let res = post_tool
+            .execute(&json!({"scope": "workspace", "text": "hello workspace"}))
+            .unwrap();
+        assert!(res.contains("posted message"));
+
+        let res = read_tool.execute(&json!({"scope": "workspace"})).unwrap();
+        let msgs: Vec<crate::persist::BoardMessage> = serde_json::from_str(&res).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].text, "hello workspace");
+        assert_eq!(msgs[0].sender, "agent");
     }
 }

@@ -12,6 +12,7 @@ pub enum Panel {
     Skills,
     Automations,
     Scratchpad,
+    Board,
 }
 
 /// Which side panels are currently visible. Only the workspace starts open;
@@ -23,6 +24,7 @@ pub struct PanelVisibility {
     pub skills:      bool,
     pub automations: bool,
     pub scratchpad:  bool,
+    pub board:       bool,
 }
 
 impl Default for PanelVisibility {
@@ -33,6 +35,7 @@ impl Default for PanelVisibility {
             skills:      false,
             automations: false,
             scratchpad:  false,
+            board:       false,
         }
     }
 }
@@ -46,6 +49,7 @@ impl PanelVisibility {
             Panel::Skills => self.skills,
             Panel::Automations => self.automations,
             Panel::Scratchpad => self.scratchpad,
+            Panel::Board => self.board,
         }
     }
 
@@ -57,6 +61,7 @@ impl PanelVisibility {
             Panel::Skills => self.skills = !self.skills,
             Panel::Automations => self.automations = !self.automations,
             Panel::Scratchpad => self.scratchpad = !self.scratchpad,
+            Panel::Board => self.board = !self.board,
         }
     }
 }
@@ -90,6 +95,7 @@ mod tests {
                 skills:      true,
                 automations: true,
                 scratchpad:  true,
+                board:       false,
             };
             v.toggle(panel);
             assert!(!v.is_visible(panel));
@@ -106,6 +112,7 @@ mod tests {
             skills:      true,
             automations: true,
             scratchpad:  true,
+            board:       false,
         };
         v.toggle(Panel::Workspace);
         assert!(!v.is_visible(Panel::Workspace));

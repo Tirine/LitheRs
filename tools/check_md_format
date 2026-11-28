@@ -1,0 +1,5 @@
+#!/bin/sh
+# Check Markdown formatting using mdformat pinned in tools/requirements-format.txt.
+set -eu
+cd "$(dirname "$0")/.."
+find . -type f -name '*.md' -not -path './.*' -exec python3 -m mdformat --check --wrap 80 {} +

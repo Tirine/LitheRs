@@ -22,10 +22,10 @@ curl http://127.0.0.1:31592/v1/models
 ```
 
 The admin dashboard/status endpoints (`/v1/admin/`, `/v1/admin/status`,
-`/v1/admin/signatures`) and the Prometheus scrape endpoint (`/metrics`)
-require the `Authorization: Bearer <admin_token>` header; they are disabled
-when `admin_token` is unset. Point a Prometheus scraper at `/metrics` with
-that bearer token; the text format is 0.0.4.
+`/v1/admin/signatures`) and the Prometheus scrape endpoint (`/metrics`) require
+the `Authorization: Bearer <admin_token>` header; they are disabled when
+`admin_token` is unset. Point a Prometheus scraper at `/metrics` with that
+bearer token; the text format is 0.0.4.
 
 ## Config-first behavior
 
@@ -55,8 +55,8 @@ The repo pins a nightly toolchain (`rust-toolchain.toml`). Native release build:
 cargo build --release
 ```
 
-This builds `lithe-proxy`, `lithe-ui` (egui desktop app), and
-`mcp-echo-server`. To build only the server:
+This builds `lithe-proxy`, `lithe-ui` (egui desktop app), and `mcp-echo-server`.
+To build only the server:
 
 ```sh
 cargo build --release --bin lithe-proxy
@@ -75,8 +75,8 @@ cargo build --release --target aarch64-unknown-linux-gnu --bin lithe-proxy
 
 The `lithe-ui` binary links winit/glow; on Linux it needs X11/Wayland dev
 packages (pkg-config, libxkbcommon-dev, libwayland-dev, libx11-dev,
-libxrandr-dev, libxi-dev, libxcursor-dev, libgl1-mesa-dev, libegl1-mesa-dev).
-It is built for the host platform rather than cross-compiled.
+libxrandr-dev, libxi-dev, libxcursor-dev, libgl1-mesa-dev, libegl1-mesa-dev). It
+is built for the host platform rather than cross-compiled.
 
 ## systemd
 
@@ -109,9 +109,9 @@ WantedBy=multi-user.target
 ```
 
 Point `limits_state_path` and `signatures_state_path` at writable paths under
-`/var/lib/lithe` (e.g. `/var/lib/lithe/lithe-limits.state.json`). Because
-reload is file-poll based, no `SIGHUP` handling exists; edit the config file and
-the proxy picks the change up within ~2 seconds.
+`/var/lib/lithe` (e.g. `/var/lib/lithe/lithe-limits.state.json`). Because reload
+is file-poll based, no `SIGHUP` handling exists; edit the config file and the
+proxy picks the change up within ~2 seconds.
 
 ## Docker
 
@@ -126,8 +126,8 @@ docker run -d --name lithe-proxy \
   lithe-proxy
 ```
 
-The image runs as a non-root user with working directory `/data`; mount a
-volume there for the persisted limiter/signature state files. The config file is
+The image runs as a non-root user with working directory `/data`; mount a volume
+there for the persisted limiter/signature state files. The config file is
 mounted read-only at `/etc/lithe/config.json` (the default command line). Use
 `docker-compose.example.yml` for a ready-made compose file:
 

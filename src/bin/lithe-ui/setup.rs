@@ -134,6 +134,7 @@ impl LitheApp {
                 next_scan_at: std::time::Instant::now(),
                 ..Default::default()
             },
+            board_state: panels::BoardPanelState::default(),
         };
 
         app.spawn_background_tickers();

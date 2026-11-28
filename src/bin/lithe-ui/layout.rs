@@ -1,12 +1,13 @@
 use {crate::*, lithe_rs::proxy::panels};
 
 /// Left side panels in fixed display order, with their egui panel ids (M17).
-const LEFT_PANELS: [(panels::Panel, &str); 5] = [
+const LEFT_PANELS: [(panels::Panel, &str); 6] = [
     (panels::Panel::Sessions, "sessions_panel"),
     (panels::Panel::Workspace, "workspace_panel"),
     (panels::Panel::Skills, "skills_panel"),
     (panels::Panel::Automations, "automations_panel"),
     (panels::Panel::Scratchpad, "scratchpad_panel"),
+    (panels::Panel::Board, "board_panel"),
 ];
 
 impl LitheApp {
@@ -40,6 +41,7 @@ impl LitheApp {
             panels::Panel::Skills,
             panels::Panel::Automations,
             panels::Panel::Scratchpad,
+            panels::Panel::Board,
         ]
         .iter()
         .filter(|p| self.panel_visibility.is_visible(**p))
@@ -75,6 +77,7 @@ impl LitheApp {
                         panels::Panel::Skills => self.skills_panel(ui),
                         panels::Panel::Automations => self.automations_panel(ui),
                         panels::Panel::Scratchpad => self.scratchpad_panel(ui),
+                        panels::Panel::Board => self.board_panel(ui),
                     }
                 });
         }
