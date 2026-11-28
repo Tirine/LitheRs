@@ -93,6 +93,12 @@ pub struct BoardMessage {
     /// Recipient agent ids; empty means broadcast to everyone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub target_agents: Vec<String>,
+    /// True when the sender expects a reply to this message (a request).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect_reply:  Option<bool>,
+    /// Id of the message this message answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to:      Option<u64>,
 }
 
 /// Board storage for workspace and global communication.
@@ -251,6 +257,8 @@ mod tests {
             timestamp: id as i64,
             text: format!("msg {id}"),
             target_agents: targets.iter().map(|s| s.to_string()).collect(),
+            expect_reply: None,
+            reply_to: None,
         }
     }
 

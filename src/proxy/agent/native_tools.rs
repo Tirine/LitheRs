@@ -496,31 +496,35 @@ impl Tool for BoardTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "description": "Action: 'read', 'post', or 'search'.",
-                    "enum": ["read", "post", "search"]
+                    "description": "read | post | search | wait",
+                    "enum": ["read", "post", "search", "wait"]
                 },
                 "scope": {
                     "type": "string",
-                    "description": "Board: 'workspace' or 'global'.",
+                    "description": "'workspace' | 'global'",
                     "enum": ["workspace", "global"]
+                },
+                "agent_id": {
+                    "type": "string",
+                    "description": "Board identity (wait)."
                 },
                 "query": {
                     "type": "string",
-                    "description": "Text to search for in message text (search)."
+                    "description": "Search text (search)."
                 },
                 "since_id": {
                     "type": "integer",
-                    "description": "Only messages with id greater than this (read).",
+                    "description": "Min id to include (read).",
                     "minimum": 0
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Max messages to return (default 50).",
+                    "description": "Max messages (default 50).",
                     "minimum": 1
                 },
                 "text": {
                     "type": "string",
-                    "description": "Text to post (post)."
+                    "description": "Post text (post)."
                 },
                 "sender": {
                     "type": "string",
@@ -529,7 +533,24 @@ impl Tool for BoardTool {
                 "target_agents": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Recipient agent ids; empty or absent broadcasts to everyone."
+                    "description": "Recipients; empty = broadcast."
+                },
+                "expect_reply": {
+                    "type": "boolean",
+                    "description": "Expect a reply (post)."
+                },
+                "reply_to": {
+                    "type": "integer",
+                    "description": "Answer this message id (post)."
+                },
+                "timeout_secs": {
+                    "type": "integer",
+                    "description": "Wait seconds (default 120).",
+                    "minimum": 1
+                },
+                "replies_only": {
+                    "type": "boolean",
+                    "description": "Only replies (wait)."
                 }
             },
             "required": ["action", "scope"]
@@ -586,12 +607,16 @@ impl Tool for BoardTool {
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_secs() as i64;
+                let expect_reply = args.get("expect_reply").and_then(|v| v.as_bool());
+                let reply_to = args.get("reply_to").and_then(|v| v.as_u64());
                 let msg = crate::persist::BoardMessage {
                     id,
                     sender: sender.to_string(),
                     timestamp,
                     text: text.to_string(),
                     target_agents,
+                    expect_reply,
+                    reply_to,
                 };
                 if scope == "workspace" {
                     self.board_store
@@ -619,11 +644,88 @@ impl Tool for BoardTool {
                 let limited: Vec<_> = matched.into_iter().rev().take(limit).collect();
                 Ok(serde_json::to_string(&limited).unwrap_or_default())
             },
+            "wait" => {
+                // Non-blocking single check (the cancellable override does the
+                // full poll); used when the tool is invoked without a token.
+                let agent_id = args
+                    .get("agent_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
+                let unread = self
+                    .board_store
+                    .unread_targeted(agent_id)
+                    .map_err(|e| e.to_string())?;
+                if unread.is_empty() {
+                    Ok("no targeted messages yet".to_string())
+                } else {
+                    let limited: Vec<crate::persist::BoardMessage> =
+                        unread.into_iter().map(|(_, m)| m).collect();
+                    self.board_store
+                        .mark_targeted_read(agent_id)
+                        .map_err(|e| e.to_string())?;
+                    Ok(serde_json::to_string(&limited).unwrap_or_default())
+                }
+            },
             other => {
                 Err(format!(
-                    "unknown action '{other}': expected read, post, or search"
+                    "unknown action '{other}': expected read, post, search, or wait"
                 ))
             },
+        }
+    }
+
+    fn execute_cancellable(
+        &self,
+        args: &Value,
+        cancel: &Option<CancellationToken>,
+    ) -> Result<String, String> {
+        let Some(action) = args.get("action").and_then(|v| v.as_str()) else {
+            return self.execute(args);
+        };
+        if action != "wait" {
+            return self.execute(args);
+        }
+        let agent_id = args
+            .get("agent_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
+        let scope = args.get("scope").and_then(|v| v.as_str());
+        let replies_only = args
+            .get("replies_only")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let timeout_secs = args
+            .get("timeout_secs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(120);
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+        loop {
+            if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                return Err("Agent cancelled while waiting for messages".to_string());
+            }
+            let unread = self
+                .board_store
+                .unread_targeted(agent_id)
+                .map_err(|e| e.to_string())?;
+            let matched: Vec<crate::persist::BoardMessage> = unread
+                .into_iter()
+                .filter(|(board, m)| {
+                    scope.is_none_or(|s| s == board) && (!replies_only || m.reply_to.is_some())
+                })
+                .map(|(_, m)| m)
+                .collect();
+            if !matched.is_empty() {
+                self.board_store
+                    .mark_targeted_read(agent_id)
+                    .map_err(|e| e.to_string())?;
+                return Ok(serde_json::to_string(&matched).unwrap_or_default());
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "timed out after {timeout_secs}s waiting for targeted messages"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(250));
         }
     }
 }
@@ -642,6 +744,57 @@ impl FileClaimTool {
     fn list_claims_text(&self) -> String {
         serde_json::to_string_pretty(&self.claim_store.list()).unwrap_or_default()
     }
+
+    /// Block until `path` is claimable for `agent_id` (or the timeout
+    /// elapses), then claim it. Pass `queue` to reserve a place behind the
+    /// current holder instead of failing while waiting. Polls every 250ms;
+    /// the cancellation token stops the wait promptly.
+    fn wait_for_claim(
+        &self,
+        args: &Value,
+        cancel: &Option<CancellationToken>,
+    ) -> Result<String, String> {
+        let path = args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'path' argument".to_string())?;
+        let agent_id = args
+            .get("agent_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
+        validate_path(self.claim_store.workspace_root(), path)?;
+        let queue = args.get("queue").and_then(|v| v.as_bool()).unwrap_or(true);
+        let timeout_secs = args
+            .get("timeout_secs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(120);
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+        let mut enqueued = false;
+        loop {
+            if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                return Err("Agent cancelled while waiting for claim".to_string());
+            }
+            match self
+                .claim_store
+                .claim_queueable(path, agent_id, queue && !enqueued)?
+            {
+                super::claims::ClaimOutcome::Acquired => {
+                    return Ok(format!(
+                        "claimed '{path}' for {agent_id}.\nCurrent claims:\n{}",
+                        self.list_claims_text()
+                    ));
+                },
+                super::claims::ClaimOutcome::Queued => enqueued = true,
+                super::claims::ClaimOutcome::Conflict => {},
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "timed out after {timeout_secs}s waiting for claim on '{path}'"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
 }
 
 impl Tool for FileClaimTool {
@@ -655,16 +808,25 @@ impl Tool for FileClaimTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "description": "Action: 'claim', 'release', or 'list'.",
-                    "enum": ["claim", "release", "list"]
+                    "description": "claim | release | list | queue | wait",
+                    "enum": ["claim", "release", "list", "queue", "wait"]
                 },
                 "path": {
                     "type": "string",
-                    "description": "Workspace-relative path (claim/release)."
+                    "description": "Relative path (claim/release/wait)."
                 },
                 "agent_id": {
                     "type": "string",
-                    "description": "Your agent identity (claim/release)."
+                    "description": "Agent identity (claim/release/wait)."
+                },
+                "queue": {
+                    "type": "boolean",
+                    "description": "Queue behind holder (claim)."
+                },
+                "timeout_secs": {
+                    "type": "integer",
+                    "description": "Wait seconds (default 120).",
+                    "minimum": 1
                 }
             },
             "required": ["action"]
@@ -686,15 +848,32 @@ impl Tool for FileClaimTool {
                     .get("agent_id")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
+                let queue = args.get("queue").and_then(|v| v.as_bool()).unwrap_or(false);
                 validate_path(self.claim_store.workspace_root(), path)?;
-                match self.claim_store.claim(path, agent_id)? {
-                    true => {
+                match self.claim_store.claim_queueable(path, agent_id, queue)? {
+                    super::claims::ClaimOutcome::Acquired => {
                         Ok(format!(
                             "claimed '{path}' for {agent_id}.\nCurrent claims:\n{}",
                             self.list_claims_text()
                         ))
                     },
-                    false => {
+                    super::claims::ClaimOutcome::Queued => {
+                        let queue = self.claim_store.queue(path);
+                        let position = queue
+                            .iter()
+                            .position(|p| p.agent_id == agent_id)
+                            .map(|i| i + 1)
+                            .unwrap_or(queue.len() + 1);
+                        Ok(format!(
+                            "queued '{}' behind {} (position {}).\nYou will get the claim when \
+                             the holder releases it.\nCurrent claims:\n{}",
+                            path,
+                            self.claim_store.holder(path).unwrap_or_default(),
+                            position,
+                            self.list_claims_text()
+                        ))
+                    },
+                    super::claims::ClaimOutcome::Conflict => {
                         Err(format!(
                             "'{}' is already claimed by {}",
                             path,
@@ -713,10 +892,14 @@ impl Tool for FileClaimTool {
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
                 validate_path(self.claim_store.workspace_root(), path)?;
+                let handed_to = self.claim_store.queue(path).into_iter().next();
                 match self.claim_store.release(path, agent_id)? {
                     true => {
+                        let handoff = handed_to
+                            .map(|p| format!(" Handed to {}.", p.agent_id))
+                            .unwrap_or_default();
                         Ok(format!(
-                            "released '{path}' from {agent_id}.\nCurrent claims:\n{}",
+                            "released '{path}' from {agent_id}.{handoff}\nCurrent claims:\n{}",
                             self.list_claims_text()
                         ))
                     },
@@ -729,12 +912,31 @@ impl Tool for FileClaimTool {
                 }
             },
             "list" => Ok(self.list_claims_text()),
+            "queue" => {
+                let queues = self.claim_store.queue_all();
+                Ok(serde_json::to_string_pretty(&queues).unwrap_or_default())
+            },
+            "wait" => self.wait_for_claim(args, &None),
             other => {
                 Err(format!(
-                    "unknown action '{other}': expected claim, release, or list"
+                    "unknown action '{other}': expected claim, release, list, queue, or wait"
                 ))
             },
         }
+    }
+
+    fn execute_cancellable(
+        &self,
+        args: &Value,
+        cancel: &Option<CancellationToken>,
+    ) -> Result<String, String> {
+        let Some(action) = args.get("action").and_then(|v| v.as_str()) else {
+            return self.execute(args);
+        };
+        if action != "wait" {
+            return self.execute(args);
+        }
+        self.wait_for_claim(args, cancel)
     }
 }
 
