@@ -14,17 +14,19 @@ claim, so always claim before editing and release when done.
 - Claim a file before editing it (via `write_file` or any tool that changes
   it), and keep the claim until your edits are finished.
 - Do not claim files you only read: reads never conflict.
-- If `claim_file` reports the path is already claimed by another agent, do
-  not edit it. Post a note on the workspace board or wait and retry.
+- If `file_claim` (action `claim`) reports the path is already claimed by
+  another agent, do not edit it. Post a note on the workspace board or wait
+  and retry.
 
 ## 2. Tools
 
-- `claim_file` — arguments `path` (workspace-relative) and `agent_id` (your
-  identity). Returns success when the claim is granted or you already hold it.
-- `release_file` — arguments `path` and `agent_id`. Releases only your own
-  claim; releasing someone else's claim is an error.
-- `list_claims` — lists every current claim (path, owner, time). Use it to
-  check who holds a file before asking about it.
+- `file_claim` — one tool with an `action` field: `claim`, `release`, or
+  `list`. Always pass `agent_id` (your identity) and `path` for claim/release.
+  - `claim` succeeds when the claim is granted or you already hold it.
+  - `release` releases only your own claim; releasing someone else's claim is
+    an error.
+  - `list` returns every current claim (path, owner, time). Use it to check
+    who holds a file before asking about it.
 
 ## 3. Agent identity
 
@@ -36,8 +38,8 @@ claim, so always claim before editing and release when done.
 
 - Release a claim as soon as your edit is staged or applied, so a stale lock
   never blocks other agents.
-- After a crash or stop, a claim may remain. `list_claims` reveals stale
-  owners; if you are the only agent, claim the file again (claiming your own
-  held path is idempotent) and release it to clean up.
+- After a crash or stop, a claim may remain. `file_claim` (action `list`)
+  reveals stale owners; if you are the only agent, claim the file again
+  (claiming your own held path is idempotent) and release it to clean up.
 - Prefer claiming whole files over directories; directory claims are legal
   but over-broad.

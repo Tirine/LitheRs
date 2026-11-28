@@ -2860,15 +2860,17 @@ tool/skill definitions, and compaction frequency.
         and skill instructions in a typical agent turn.
         Measured via the real UI registry (10 tools): the serialized tool array
         costs ~3,980 B ≈ 995 tokens per request, resent on every agent
-        iteration. Headers add nothing else (body is model/messages/tools plus
+        iteration. Later merges (80.2.3) brought the registry to 7 tools and
+        ~3,046 B ≈ 760 tokens per request. Headers add nothing else (body is model/messages/tools plus
         optional overrides). Skill instructions are conditional: ~330–420
         tokens each, only when activated. The agent-identity system message is
         ~15 tokens, only for named agents.
   - [x] 80.1.2 Profile token-consumption patterns to identify the largest
         "invisible" context consumers.
         Tool definitions are the only large invisible static cost (≈995
-        tokens/request); largest are post_board (~140), read_board (~131),
-        search (~126), claim_file (~102). Conversation history dominates total
+        tokens/request); largest were post_board (~140), read_board (~131),
+        search (~126), claim_file (~102). Merging boards and claims (80.2.3)
+        removed ~455 B of fixed overhead. Conversation history dominates total
         usage but is inherent. Compaction stays disabled by config choice; the
         static overhead was the actionable target.
 - [x] 80.2 — Optimization Strategies
@@ -2881,6 +2883,13 @@ tool/skill definitions, and compaction frequency.
         Result: 3,980 → 3,501 B (≈995 → ≈875 tokens/request). Schema
         structure (`type`/`required`/`enum`/`minimum`) intentionally
         untouched; only prose was shortened.
+  - [x] 80.2.3 Merge per-domain tools into single entry points with action
+        enums (boards: read/post/search; claims: claim/release/list).
+        Merged 5 tools into 2 (`board`, `file_claim`) without dropping any
+        parameter guidance; each merged schema keeps all previously exposed
+        arguments. Result: 3,501 → 3,046 B (≈875 → ≈760 tokens/request)
+        for the 7-tool registry. The payload budget guard in
+        `tests/unit/ui/harness.rs` now asserts a 3,200 B ceiling.
   - [x] 80.2.2 Implement partial/incremental compaction or on-demand tool/skill
         loading (e.g., expose only tools needed for the current turn).
         On-demand tool selection is delivered by Phase 79 agent profiles

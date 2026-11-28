@@ -460,102 +460,67 @@ fn collect_descendants(root: u32) -> Vec<u32> {
     descendants
 }
 
-/// Tool: read messages from a communication board (workspace or global).
-pub struct ReadBoardTool {
+/// Tool: read, post, or search messages on a communication board (workspace
+/// or global). One entry point per domain keeps the tool payload small; the
+/// `action` field selects the operation.
+pub struct BoardTool {
     board_store: crate::persist::BoardStore,
 }
 
-impl ReadBoardTool {
+impl BoardTool {
     pub fn new(board_store: crate::persist::BoardStore) -> Self { Self { board_store } }
+
+    fn load(&self, scope: &str) -> Result<Vec<crate::persist::BoardMessage>, String> {
+        if scope == "workspace" {
+            self.board_store
+                .read_workspace_messages()
+                .map_err(|e| e.to_string())
+        } else {
+            self.board_store
+                .read_global_messages()
+                .map_err(|e| e.to_string())
+        }
+    }
 }
 
-impl Tool for ReadBoardTool {
-    fn name(&self) -> &str { "read_board" }
+impl Tool for BoardTool {
+    fn name(&self) -> &str { "board" }
 
-    fn description(&self) -> &str { "Read messages from a workspace or global board." }
+    fn description(&self) -> &str {
+        "Read, post, or search messages on a workspace or global board."
+    }
 
     fn parameters_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
+                "action": {
+                    "type": "string",
+                    "description": "Action: 'read', 'post', or 'search'.",
+                    "enum": ["read", "post", "search"]
+                },
                 "scope": {
                     "type": "string",
                     "description": "Board: 'workspace' or 'global'.",
                     "enum": ["workspace", "global"]
                 },
+                "query": {
+                    "type": "string",
+                    "description": "Text to search for in message text (search)."
+                },
                 "since_id": {
                     "type": "integer",
-                    "description": "Only messages with id greater than this.",
+                    "description": "Only messages with id greater than this (read).",
                     "minimum": 0
                 },
                 "limit": {
                     "type": "integer",
                     "description": "Max messages to return (default 50).",
                     "minimum": 1
-                }
-            },
-            "required": ["scope"]
-        })
-    }
-
-    fn execute(&self, args: &Value) -> Result<String, String> {
-        let scope = args
-            .get("scope")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| "missing 'scope' argument".to_string())?;
-        let since_id = args.get("since_id").and_then(|v| v.as_u64());
-        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
-
-        let messages = if scope == "workspace" {
-            self.board_store
-                .read_workspace_messages()
-                .map_err(|e| e.to_string())?
-        } else {
-            self.board_store
-                .read_global_messages()
-                .map_err(|e| e.to_string())?
-        };
-
-        let messages = if let Some(since) = since_id {
-            messages
-                .into_iter()
-                .filter(|m| m.id > since)
-                .collect::<Vec<_>>()
-        } else {
-            messages
-        };
-
-        let limited: Vec<_> = messages.into_iter().rev().take(limit).collect();
-        Ok(serde_json::to_string(&limited).unwrap_or_default())
-    }
-}
-
-/// Tool: post a message to a communication board (workspace or global).
-pub struct PostBoardTool {
-    board_store: crate::persist::BoardStore,
-}
-
-impl PostBoardTool {
-    pub fn new(board_store: crate::persist::BoardStore) -> Self { Self { board_store } }
-}
-
-impl Tool for PostBoardTool {
-    fn name(&self) -> &str { "post_board" }
-
-    fn description(&self) -> &str { "Post a message to a workspace or global board." }
-
-    fn parameters_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "scope": {
-                    "type": "string",
-                    "description": "Board: 'workspace' or 'global'.",
-                    "enum": ["workspace", "global"]
                 },
                 "text": {
                     "type": "string",
-                    "description": "Text to post."
+                    "description": "Text to post (post)."
                 },
                 "sender": {
                     "type": "string",
@@ -566,187 +531,186 @@ impl Tool for PostBoardTool {
                     "description": "Send directly to this agent (optional)."
                 }
             },
-            "required": ["scope", "text"]
+            "required": ["action", "scope"]
         })
     }
 
     fn execute(&self, args: &Value) -> Result<String, String> {
+        let action = args
+            .get("action")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'action' argument".to_string())?;
         let scope = args
             .get("scope")
             .and_then(|v| v.as_str())
             .ok_or_else(|| "missing 'scope' argument".to_string())?;
-        let text = args
-            .get("text")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| "missing 'text' argument".to_string())?;
-        let sender = args
-            .get("sender")
-            .and_then(|v| v.as_str())
-            .unwrap_or("agent");
-        let target_agent = args
-            .get("target_agent")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-
-        let id = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as u64;
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as i64;
-
-        let msg = crate::persist::BoardMessage {
-            id,
-            sender: sender.to_string(),
-            timestamp,
-            text: text.to_string(),
-            target_agent,
-        };
-
-        if scope == "workspace" {
-            self.board_store
-                .append_workspace_message(msg)
-                .map_err(|e| e.to_string())?;
-        } else {
-            self.board_store
-                .append_global_message(msg)
-                .map_err(|e| e.to_string())?;
-        }
-
-        Ok(format!("posted message {id} to {scope} board"))
-    }
-}
-
-/// Tool: claim a file for exclusive (advisory) editing by an agent (Phase 78).
-pub struct ClaimFileTool {
-    claim_store: super::claims::ClaimStore,
-}
-
-impl ClaimFileTool {
-    pub fn new(claim_store: super::claims::ClaimStore) -> Self { Self { claim_store } }
-}
-
-impl Tool for ClaimFileTool {
-    fn name(&self) -> &str { "claim_file" }
-
-    fn description(&self) -> &str {
-        "Claim a file before editing to prevent concurrent edits (advisory)."
-    }
-
-    fn parameters_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Workspace-relative path to claim."
-                },
-                "agent_id": {
-                    "type": "string",
-                    "description": "Your agent identity."
-                }
+        match action {
+            "read" => {
+                let since_id = args.get("since_id").and_then(|v| v.as_u64());
+                let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                let messages = if let Some(since) = since_id {
+                    self.load(scope)?
+                        .into_iter()
+                        .filter(|m| m.id > since)
+                        .collect::<Vec<_>>()
+                } else {
+                    self.load(scope)?
+                };
+                let limited: Vec<_> = messages.into_iter().rev().take(limit).collect();
+                Ok(serde_json::to_string(&limited).unwrap_or_default())
             },
-            "required": ["path", "agent_id"]
-        })
-    }
-
-    fn execute(&self, args: &Value) -> Result<String, String> {
-        let path = args
-            .get("path")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| "missing 'path' argument".to_string())?;
-        let agent_id = args
-            .get("agent_id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
-        validate_path(self.claim_store.workspace_root(), path)?;
-        match self.claim_store.claim(path, agent_id)? {
-            true => Ok(format!("claimed '{path}' for {agent_id}")),
-            false => {
+            "post" => {
+                let text = args
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing 'text' argument".to_string())?;
+                let sender = args
+                    .get("sender")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("agent");
+                let target_agent = args
+                    .get("target_agent")
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
+                let id = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos() as u64;
+                let timestamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let msg = crate::persist::BoardMessage {
+                    id,
+                    sender: sender.to_string(),
+                    timestamp,
+                    text: text.to_string(),
+                    target_agent,
+                };
+                if scope == "workspace" {
+                    self.board_store
+                        .append_workspace_message(msg)
+                        .map_err(|e| e.to_string())?;
+                } else {
+                    self.board_store
+                        .append_global_message(msg)
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(format!("posted message {id} to {scope} board"))
+            },
+            "search" => {
+                let query = args
+                    .get("query")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing 'query' argument".to_string())?;
+                let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+                let needle = query.to_lowercase();
+                let matched: Vec<_> = self
+                    .load(scope)?
+                    .into_iter()
+                    .filter(|m| m.text.to_lowercase().contains(&needle))
+                    .collect();
+                let limited: Vec<_> = matched.into_iter().rev().take(limit).collect();
+                Ok(serde_json::to_string(&limited).unwrap_or_default())
+            },
+            other => {
                 Err(format!(
-                    "'{}' is already claimed by {}",
-                    path,
-                    self.claim_store.holder(path).unwrap_or_default()
+                    "unknown action '{other}': expected read, post, or search"
                 ))
             },
         }
     }
 }
 
-/// Tool: release a previously claimed file (Phase 78).
-pub struct ReleaseFileTool {
+/// Tool: claim, release, or list advisory file claims (Phase 78). One entry
+/// point keeps the tool payload small; the `action` field selects the op.
+pub struct FileClaimTool {
     claim_store: super::claims::ClaimStore,
 }
 
-impl ReleaseFileTool {
+impl FileClaimTool {
     pub fn new(claim_store: super::claims::ClaimStore) -> Self { Self { claim_store } }
 }
 
-impl Tool for ReleaseFileTool {
-    fn name(&self) -> &str { "release_file" }
+impl Tool for FileClaimTool {
+    fn name(&self) -> &str { "file_claim" }
 
-    fn description(&self) -> &str { "Release a file claim so others can edit it again." }
+    fn description(&self) -> &str { "Claim, release, or list advisory file claims." }
 
     fn parameters_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
+                "action": {
+                    "type": "string",
+                    "description": "Action: 'claim', 'release', or 'list'.",
+                    "enum": ["claim", "release", "list"]
+                },
                 "path": {
                     "type": "string",
-                    "description": "Workspace-relative path to release."
+                    "description": "Workspace-relative path (claim/release)."
                 },
                 "agent_id": {
                     "type": "string",
-                    "description": "Your agent identity."
+                    "description": "Your agent identity (claim/release)."
                 }
             },
-            "required": ["path", "agent_id"]
+            "required": ["action"]
         })
     }
 
     fn execute(&self, args: &Value) -> Result<String, String> {
-        let path = args
-            .get("path")
+        let action = args
+            .get("action")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| "missing 'path' argument".to_string())?;
-        let agent_id = args
-            .get("agent_id")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
-        validate_path(self.claim_store.workspace_root(), path)?;
-        match self.claim_store.release(path, agent_id)? {
-            true => Ok(format!("released '{path}' from {agent_id}")),
-            false => Ok(format!("no claim on '{path}' to release")),
+            .ok_or_else(|| "missing 'action' argument".to_string())?;
+        match action {
+            "claim" => {
+                let path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing 'path' argument".to_string())?;
+                let agent_id = args
+                    .get("agent_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
+                validate_path(self.claim_store.workspace_root(), path)?;
+                match self.claim_store.claim(path, agent_id)? {
+                    true => Ok(format!("claimed '{path}' for {agent_id}")),
+                    false => {
+                        Err(format!(
+                            "'{}' is already claimed by {}",
+                            path,
+                            self.claim_store.holder(path).unwrap_or_default()
+                        ))
+                    },
+                }
+            },
+            "release" => {
+                let path = args
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing 'path' argument".to_string())?;
+                let agent_id = args
+                    .get("agent_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
+                validate_path(self.claim_store.workspace_root(), path)?;
+                match self.claim_store.release(path, agent_id)? {
+                    true => Ok(format!("released '{path}' from {agent_id}")),
+                    false => Ok(format!("no claim on '{path}' to release")),
+                }
+            },
+            "list" => {
+                let claims = self.claim_store.list();
+                Ok(serde_json::to_string_pretty(&claims).unwrap_or_default())
+            },
+            other => {
+                Err(format!(
+                    "unknown action '{other}': expected claim, release, or list"
+                ))
+            },
         }
-    }
-}
-
-/// Tool: list all current file claims (audit) (Phase 78).
-pub struct ListClaimsTool {
-    claim_store: super::claims::ClaimStore,
-}
-
-impl ListClaimsTool {
-    pub fn new(claim_store: super::claims::ClaimStore) -> Self { Self { claim_store } }
-}
-
-impl Tool for ListClaimsTool {
-    fn name(&self) -> &str { "list_claims" }
-
-    fn description(&self) -> &str { "List current file claims (path, owner, time)." }
-
-    fn parameters_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {}
-        })
-    }
-
-    fn execute(&self, _args: &Value) -> Result<String, String> {
-        let claims = self.claim_store.list();
-        Ok(serde_json::to_string_pretty(&claims).unwrap_or_default())
     }
 }
 
@@ -959,100 +923,114 @@ mod tests {
     }
 
     #[test]
-    fn board_tools_post_and_read() {
+    fn board_tools_post_read_and_search() {
         let tmp = TempDir::new().unwrap();
         let store = crate::persist::BoardStore {
             workspace_root: tmp.path().to_path_buf(),
             global_path:    tmp.path().join("global.json"),
         };
-        let post_tool = PostBoardTool::new(store.clone());
-        let read_tool = ReadBoardTool::new(store);
+        let tool = BoardTool::new(store);
 
-        let res = post_tool
-            .execute(&json!({"scope": "workspace", "text": "hello workspace"}))
+        let res = tool
+            .execute(&json!({"action": "post", "scope": "workspace", "text": "hello workspace"}))
             .unwrap();
         assert!(res.contains("posted message"));
 
-        let res = read_tool.execute(&json!({"scope": "workspace"})).unwrap();
+        let res = tool
+            .execute(&json!({"action": "read", "scope": "workspace"}))
+            .unwrap();
         let msgs: Vec<crate::persist::BoardMessage> = serde_json::from_str(&res).unwrap();
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].text, "hello workspace");
         assert_eq!(msgs[0].sender, "agent");
+
+        // Search is case-insensitive and finds posts by text.
+        let res = tool
+            .execute(&json!({"action": "search", "scope": "workspace", "query": "HELLO"}))
+            .unwrap();
+        let msgs: Vec<crate::persist::BoardMessage> = serde_json::from_str(&res).unwrap();
+        assert_eq!(msgs.len(), 1);
+
+        let res = tool
+            .execute(&json!({"action": "search", "scope": "workspace", "query": "nomatch"}))
+            .unwrap();
+        let msgs: Vec<crate::persist::BoardMessage> = serde_json::from_str(&res).unwrap();
+        assert!(msgs.is_empty());
+
+        // Unknown actions and missing required args are rejected.
+        let err = tool
+            .execute(&json!({"action": "bogus", "scope": "workspace"}))
+            .unwrap_err();
+        assert!(err.contains("unknown action"), "{err}");
+        assert!(tool.execute(&json!({"action": "read"})).is_err());
     }
 
     #[test]
-    fn claim_file_tools_roundtrip() {
+    fn file_claim_tools_roundtrip() {
         let tmp = TempDir::new().unwrap();
         let store = crate::proxy::agent::claims::ClaimStore::new(tmp.path().to_path_buf());
-        let claim_tool = ClaimFileTool::new(store.clone());
-        let release_tool = ReleaseFileTool::new(store.clone());
-        let list_tool = ListClaimsTool::new(store);
+        let tool = FileClaimTool::new(store);
 
-        let res = claim_tool
-            .execute(&json!({"path": "src/main.rs", "agent_id": "agent-a"}))
+        let res = tool
+            .execute(&json!({"action": "claim", "path": "src/main.rs", "agent_id": "agent-a"}))
             .unwrap();
         assert!(res.contains("claimed"));
 
         let claims: Vec<crate::proxy::agent::claims::Claim> =
-            serde_json::from_str(&list_tool.execute(&json!({})).unwrap()).unwrap();
+            serde_json::from_str(&tool.execute(&json!({"action": "list"})).unwrap()).unwrap();
         assert_eq!(claims.len(), 1);
         assert_eq!(claims[0].path, "src/main.rs");
         assert_eq!(claims[0].agent_id, "agent-a");
 
-        let res = release_tool
-            .execute(&json!({"path": "src/main.rs", "agent_id": "agent-a"}))
+        let res = tool
+            .execute(&json!({"action": "release", "path": "src/main.rs", "agent_id": "agent-a"}))
             .unwrap();
         assert!(res.contains("released"));
 
         let claims: Vec<crate::proxy::agent::claims::Claim> =
-            serde_json::from_str(&list_tool.execute(&json!({})).unwrap()).unwrap();
+            serde_json::from_str(&tool.execute(&json!({"action": "list"})).unwrap()).unwrap();
         assert!(claims.is_empty());
     }
 
     #[test]
-    fn claim_file_conflict_is_reported() {
+    fn file_claim_conflict_is_reported() {
         let tmp = TempDir::new().unwrap();
         let store = crate::proxy::agent::claims::ClaimStore::new(tmp.path().to_path_buf());
-        let claim_tool = ClaimFileTool::new(store.clone());
+        let tool = FileClaimTool::new(store);
 
-        claim_tool
-            .execute(&json!({"path": "a.txt", "agent_id": "agent-a"}))
+        tool.execute(&json!({"action": "claim", "path": "a.txt", "agent_id": "agent-a"}))
             .unwrap();
-        let err = claim_tool
-            .execute(&json!({"path": "a.txt", "agent_id": "agent-b"}))
+        let err = tool
+            .execute(&json!({"action": "claim", "path": "a.txt", "agent_id": "agent-b"}))
             .unwrap_err();
         assert!(err.contains("already claimed"), "{err}");
     }
 
     #[test]
-    fn claim_file_rejects_unsafe_paths() {
+    fn file_claim_rejects_unsafe_paths() {
         let tmp = TempDir::new().unwrap();
         let store = crate::proxy::agent::claims::ClaimStore::new(tmp.path().to_path_buf());
-        let claim_tool = ClaimFileTool::new(store);
+        let tool = FileClaimTool::new(store);
         assert!(
-            claim_tool
-                .execute(&json!({"path": "../escape", "agent_id": "a"}))
+            tool.execute(&json!({"action": "claim", "path": "../escape", "agent_id": "a"}))
                 .is_err()
         );
         assert!(
-            claim_tool
-                .execute(&json!({"path": "/etc/passwd", "agent_id": "a"}))
+            tool.execute(&json!({"action": "claim", "path": "/etc/passwd", "agent_id": "a"}))
                 .is_err()
         );
     }
 
     #[test]
-    fn release_file_denied_when_not_owner() {
+    fn file_claim_release_denied_when_not_owner() {
         let tmp = TempDir::new().unwrap();
         let store = crate::proxy::agent::claims::ClaimStore::new(tmp.path().to_path_buf());
-        let claim_tool = ClaimFileTool::new(store.clone());
-        let release_tool = ReleaseFileTool::new(store);
+        let tool = FileClaimTool::new(store);
 
-        claim_tool
-            .execute(&json!({"path": "a.txt", "agent_id": "agent-a"}))
+        tool.execute(&json!({"action": "claim", "path": "a.txt", "agent_id": "agent-a"}))
             .unwrap();
-        let err = release_tool
-            .execute(&json!({"path": "a.txt", "agent_id": "agent-b"}))
+        let err = tool
+            .execute(&json!({"action": "release", "path": "a.txt", "agent_id": "agent-b"}))
             .unwrap_err();
         assert!(err.contains("claimed by another"), "{err}");
     }

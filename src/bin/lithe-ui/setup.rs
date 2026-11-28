@@ -235,22 +235,13 @@ impl LitheApp {
 
         let board_store = lithe_rs::persist::BoardStore::new(workspace_root.clone());
         agent_state.register(Arc::new(
-            lithe_rs::proxy::agent::native_tools::ReadBoardTool::new(board_store.clone()),
-        ));
-        agent_state.register(Arc::new(
-            lithe_rs::proxy::agent::native_tools::PostBoardTool::new(board_store),
+            lithe_rs::proxy::agent::native_tools::BoardTool::new(board_store),
         ));
 
         // Phase 78: advisory file claiming.
         let claim_store = lithe_rs::proxy::agent::ClaimStore::new(workspace_root.clone());
         agent_state.register(Arc::new(
-            lithe_rs::proxy::agent::native_tools::ClaimFileTool::new(claim_store.clone()),
-        ));
-        agent_state.register(Arc::new(
-            lithe_rs::proxy::agent::native_tools::ReleaseFileTool::new(claim_store.clone()),
-        ));
-        agent_state.register(Arc::new(
-            lithe_rs::proxy::agent::native_tools::ListClaimsTool::new(claim_store),
+            lithe_rs::proxy::agent::native_tools::FileClaimTool::new(claim_store),
         ));
 
         let skills = load_skills_from_dir(std::path::Path::new("skills"));

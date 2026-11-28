@@ -254,6 +254,10 @@ mod tests {
         assert_eq!(super::ToolKind::of("search"), Search);
         assert_eq!(super::ToolKind::of("run_command"), Command);
         assert_eq!(super::ToolKind::of("list_dir"), List);
+        // Merged board/claim tools are not file-touching; they must fall back
+        // to Generic rather than colliding with read/write prefixes.
+        assert_eq!(super::ToolKind::of("board"), Generic);
+        assert_eq!(super::ToolKind::of("file_claim"), Generic);
         assert_eq!(super::ToolKind::of("mcp_some_tool"), Generic);
         assert_eq!(super::ToolKind::of("unknown"), Generic);
     }

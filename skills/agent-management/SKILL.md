@@ -21,7 +21,7 @@ edited in the Agents window (toolbar → Manage…).
   agent.
 - **Identity** — the agent id is also the `agent_id` used for advisory file
   claims (Phase 78). A run with a named agent knows its id and should pass it
-  to `claim_file` / `release_file`.
+  to `file_claim` (action `claim` / `release`).
 
 ## 2. Selection
 
