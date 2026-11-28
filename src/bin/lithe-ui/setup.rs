@@ -63,6 +63,10 @@ impl LitheApp {
             .map(|id| store.load_scratchpad(id))
             .unwrap_or_default();
 
+        let agents = AgentStore::new(PathBuf::from(&config.session_dir))
+            .load()
+            .unwrap_or_default();
+
         let mut app = Self {
             state: boot.state.clone(),
             session: ChatSession::new(shared),
@@ -135,6 +139,10 @@ impl LitheApp {
                 ..Default::default()
             },
             board_state: panels::BoardPanelState::default(),
+            agents,
+            selected_agent: None,
+            agent_config_open: false,
+            agent_draft: AgentDraft::new(),
         };
 
         app.spawn_background_tickers();
@@ -201,7 +209,7 @@ impl LitheApp {
         }
     }
 
-    /// Register the built-in tools and load skills from `.agents/skills/`.
+    /// Register the built-in tools and load skills from `skills/`.
     pub(crate) fn setup_agent_state(
         allowed_run_commands: Option<Vec<String>>,
         run_command_timeout_secs: u64,
@@ -245,22 +253,9 @@ impl LitheApp {
             lithe_rs::proxy::agent::native_tools::ListClaimsTool::new(claim_store),
         ));
 
-        let mut skills = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(".agents/skills/") {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let skill_md = path.join("SKILL.md");
-                if skill_md.exists()
-                    && let Ok(skill) = lithe_rs::proxy::agent::load_skill_from_path(&skill_md)
-                {
-                    let skill = Arc::new(skill) as Arc<dyn Skill>;
-                    agent_state.register_skill(skill.clone());
-                    skills.push(skill);
-                }
-            }
+        let skills = load_skills_from_dir(std::path::Path::new("skills"));
+        for skill in &skills {
+            agent_state.register_skill(skill.clone());
         }
         (agent_state, skills)
     }
@@ -378,6 +373,28 @@ impl LitheApp {
         let path = ui_state::ui_state_path(std::path::Path::new(&self.session_dir));
         log_io_error("save_ui_state", ui_state::save_ui_state(&path, &state));
     }
+}
+
+/// Load every skill from `dir`: one subdirectory per skill holding a
+/// `SKILL.md`. Unreadable or invalid entries are skipped.
+pub(crate) fn load_skills_from_dir(dir: &std::path::Path) -> Vec<Arc<dyn Skill>> {
+    let mut skills = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return skills;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let skill_md = path.join("SKILL.md");
+        if skill_md.exists()
+            && let Ok(skill) = lithe_rs::proxy::agent::load_skill_from_path(&skill_md)
+        {
+            skills.push(Arc::new(skill) as Arc<dyn Skill>);
+        }
+    }
+    skills
 }
 
 /// Reload `cache` from `path` when the file's mtime changed since the cached

@@ -5,8 +5,10 @@ pub(crate) use {
         config::Config,
         proxy::{
             agent::{
+                AgentDefinition,
                 AgentEvent,
                 AgentState,
+                AgentStore,
                 FieldKind,
                 FormField,
                 FormModel,
@@ -41,6 +43,7 @@ pub(crate) use {
     },
 };
 mod agent;
+mod agents;
 mod conversation;
 mod editor;
 mod input;
@@ -53,6 +56,7 @@ mod util;
 
 pub(crate) use {
     types::{
+        AgentDraft,
         AgentOutcome,
         AutomationDraft,
         Message,
@@ -704,6 +708,14 @@ struct LitheApp {
     workspace:                     WorkspaceState,
     /// Board state for workspace/global communication boards.
     board_state:                   panels::BoardPanelState,
+    /// Named agent profiles (Phase 79).
+    agents:                        Vec<AgentDefinition>,
+    /// Id of the agent used for agent-mode runs; `None` = the implicit default.
+    selected_agent:                Option<String>,
+    /// Whether the agent-config window is open.
+    agent_config_open:             bool,
+    /// Draft being edited in the agent-config window.
+    agent_draft:                   AgentDraft,
 }
 
 impl eframe::App for LitheApp {

@@ -416,7 +416,9 @@ mode, a user prompt runs an autonomous tool-calling loop over the same
 in-process proxy pipeline: the model calls tools whose results are fed back
 until it answers or the iteration cap is reached. The toolset covers file
 read/write, command execution, workspace git-status/search, MCP servers, and
-skills. Tool paths are anchored to the working directory the UI was launched
+skills. Agent skills load from `skills/` (one subdirectory per skill
+holding a `SKILL.md`). Tool paths are anchored to the working directory the
+UI was launched
 from; absolute paths and `..` traversal are rejected. Stop aborts the loop.
 
 The per-turn iteration cap is configurable via `max_agent_iterations` (default

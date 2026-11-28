@@ -77,3 +77,21 @@ fn harness_drives_real_ui_idle_render() {
     harness.run_steps(5);
     // The harness ran the real UI code for 5 frames without panicking.
 }
+
+#[test]
+fn load_skills_from_dir_reads_only_valid_skill_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("good")).unwrap();
+    std::fs::write(
+        dir.path().join("good/SKILL.md"),
+        "---\nname: good-skill\ndescription: A good skill.\n---\nDo things well.",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("bad")).unwrap();
+    std::fs::write(dir.path().join("bad/SKILL.md"), "no frontmatter").unwrap();
+    std::fs::write(dir.path().join("stray.txt"), "x").unwrap();
+
+    let skills = super::setup::load_skills_from_dir(dir.path());
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].name(), "good-skill");
+}

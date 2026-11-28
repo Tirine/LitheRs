@@ -1,3 +1,4 @@
+pub mod agent_def;
 pub mod agent_loop;
 pub mod claims;
 pub mod events;
@@ -13,6 +14,7 @@ pub mod tool;
 pub mod workspace_tree;
 
 pub use {
+    agent_def::{AgentDefinition, AgentStore},
     agent_loop::{AgentLoop, AgentRunError},
     claims::{Claim, ClaimStore},
     events::{

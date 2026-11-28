@@ -107,5 +107,9 @@ impl LitheApp {
             self.input_area(ui);
             self.send_later_form(ui);
         });
+
+        if self.agent_config_open {
+            self.agent_config_window(ui.ctx());
+        }
     }
 }

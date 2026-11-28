@@ -2810,25 +2810,28 @@ Move from a single implicit "Agent" mode to an explicit "Agent Picker" where the
 user can define, configure, and switch between named agents (each with its own
 model, tool-set, and skill-set).
 
-- [ ] 79.1 — Define Agent Data Model
-  - [ ] 79.1.1 Add `AgentDefinition` struct: ID, display name, model/provider,
+- [x] 79.1 — Define Agent Data Model
+  - [x] 79.1.1 Add `AgentDefinition` struct: ID, display name, model/provider,
         set of skills to load, and custom system prompt.
-  - [ ] 79.1.2 Implement `AgentStore` to persist these definitions in the
+  - [x] 79.1.2 Implement `AgentStore` to persist these definitions in the
         session directory.
-- [ ] 79.2 — Agent Selection UI
-  - [ ] 79.2.1 Add an Agent Selector dropdown/dialog to the toolbar in "Agent"
+- [x] 79.2 — Agent Selection UI
+  - [x] 79.2.1 Add an Agent Selector dropdown/dialog to the toolbar in "Agent"
         mode to choose the current active agent.
-  - [ ] 79.2.2 Add an Agent Configuration pane (triggered from the selector) to
+  - [x] 79.2.2 Add an Agent Configuration pane (triggered from the selector) to
         create/edit agent definitions (e.g., toggle active skills, change model/
         system prompt).
-- [ ] 79.3 — Wiring and Verification
-  - [ ] 79.3.1 Update `AgentLoop` (in `src/proxy/agent/agent_loop.rs`) to
+- [x] 79.3 — Wiring and Verification
+  - [x] 79.3.1 Update `AgentLoop` (in `src/proxy/agent/agent_loop.rs`) to
         instantiate a new run with the chosen agent's full tool/skill/prompt set.
-  - [ ] 79.3.2 Add skill/agent-management documentation via a new
+  - [x] 79.3.2 Add skill/agent-management documentation via a new
         `agent-management` skill.
-  - [ ] 79.3.3 Tests: round-trip agent persistence, correct tool/skill loading
-        per definition. Manual smoke: verify switching agents changes the effective
+  - [x] 79.3.3 Tests: round-trip agent persistence, correct tool/skill loading
+        per definition.
+  - [ ] 79.3.4 Manual smoke: verify switching agents changes the effective
         toolset (e.g., one agent has file-tools, another does not).
+  - [x] 79.3.5 Separate coding-agent skills (`.agents/skills/`) from lithe-ui
+        agent skills (`skills/`); the UI loads only `skills/`.
 
 ## Phase 80 — Context Optimization & Efficiency Investigation
 

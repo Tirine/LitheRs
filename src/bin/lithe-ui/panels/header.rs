@@ -59,6 +59,30 @@ impl LitheApp {
             if self.mode != mode_before {
                 self.persist_ui_state();
             }
+            if self.mode == Mode::Agent {
+                ui.label("Agent:");
+                let selected_name = self.selected_agent_name();
+                egui::ComboBox::from_id_salt("agent_picker")
+                    .selected_text(selected_name)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(self.selected_agent.is_none(), "Default")
+                            .clicked()
+                        {
+                            self.selected_agent = None;
+                        }
+                        for agent in &self.agents {
+                            let selected =
+                                self.selected_agent.as_deref() == Some(agent.id.as_str());
+                            if ui.selectable_label(selected, &agent.name).clicked() {
+                                self.selected_agent = Some(agent.id.clone());
+                            }
+                        }
+                    });
+                if ui.button("Manage…").clicked() {
+                    self.agent_config_open = !self.agent_config_open;
+                }
+            }
             toolbar_group_gap(ui);
             if ui
                 .checkbox(&mut self.show_tool_calls, "Tool calls")

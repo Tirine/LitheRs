@@ -30,6 +30,9 @@ pub struct AgentRunOptions {
     /// Per-run cancellation token; cancelling it stops blocking tools (e.g.
     /// `run_command`) promptly. `None` spawns a fresh, uncancelled token.
     pub cancel:           Option<tokio_util::sync::CancellationToken>,
+    /// Identity used for advisory file claims (Phase 78). `None` = the
+    /// default implicit agent identity.
+    pub agent_id:         Option<String>,
 }
 
 impl ChatSession {
@@ -119,6 +122,9 @@ impl ChatSession {
             let mut messages = messages;
             let mut agent = AgentLoop::new(state, agent_state, model, max_iterations);
             agent = agent.with_reasoning_effort(options.reasoning_effort);
+            if let Some(agent_id) = options.agent_id {
+                agent = agent.with_agent_id(agent_id);
+            }
             if let Some(events) = options.events {
                 agent = agent.with_events(events);
             }

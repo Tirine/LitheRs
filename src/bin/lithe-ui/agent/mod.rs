@@ -126,9 +126,23 @@ impl LitheApp {
     }
 
     /// Start an agent run against `messages` with the shared plumbing: event
-    /// channel, cancellation token, and active-abort tracking (M1).
-    fn spawn_agent_run(&mut self, messages: Vec<Value>) {
-        let model = self.effective_model();
+    /// channel, cancellation token, and active-abort tracking (M1). When a
+    /// named agent is selected (Phase 79), its model override, skills, tools,
+    /// system prompt, and claim identity are applied to the run.
+    fn spawn_agent_run(&mut self, mut messages: Vec<Value>) {
+        let mut model = self.effective_model();
+        let mut run_state = self.agent_state.lock().unwrap().clone();
+        let mut agent_id = None;
+        if let Some(def) = self.selected_agent_def() {
+            def.apply_to(&mut run_state);
+            agent_id = Some(def.id.clone());
+            if let Some(m) = &def.model {
+                model = m.clone();
+            }
+            if let Some(prompt) = &def.system_prompt {
+                messages.insert(0, json!({"role": "system", "content": prompt}));
+            }
+        }
         self.active_run_session = self.current_session_id.clone();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.timeline.events.clear();
@@ -139,15 +153,16 @@ impl LitheApp {
         self.active_steer_tx = Some(steer_tx);
         let abort = self.session.run_agent_on_with_events(
             &self.runtime.handle().clone(),
-            Arc::new(self.agent_state.lock().unwrap().clone()),
+            Arc::new(run_state),
             messages,
             model,
             self.max_agent_iterations,
             AgentRunOptions {
-                events:           Some(tx),
+                events: Some(tx),
                 reasoning_effort: self.reasoning_effort.clone(),
-                cancel:           Some(cancel),
-                steer:            Some(steer_rx),
+                cancel: Some(cancel),
+                steer: Some(steer_rx),
+                agent_id,
             },
         );
         self.active_abort = Some(abort);

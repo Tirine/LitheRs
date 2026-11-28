@@ -197,3 +197,98 @@ impl AutomationDraft {
         }
     }
 }
+
+/// Draft for the agent-config editor; built into an `AgentDefinition` on
+/// save (Phase 79).
+#[derive(Clone)]
+pub(crate) struct AgentDraft {
+    /// Id of the agent being edited; `None` = a new agent.
+    pub(crate) editing_id:    Option<String>,
+    pub(crate) name:          String,
+    /// Empty = use the UI's current model selection.
+    pub(crate) model:         String,
+    /// True = expose every registered tool (`None` in the saved definition).
+    pub(crate) use_all_tools: bool,
+    /// Selected tool names when `use_all_tools` is false.
+    pub(crate) tools:         HashSet<String>,
+    /// Selected skill names.
+    pub(crate) skills:        HashSet<String>,
+    pub(crate) system_prompt: String,
+}
+
+impl AgentDraft {
+    pub(crate) fn new() -> Self {
+        Self {
+            editing_id:    None,
+            name:          String::new(),
+            model:         String::new(),
+            use_all_tools: true,
+            tools:         HashSet::new(),
+            skills:        HashSet::new(),
+            system_prompt: String::new(),
+        }
+    }
+
+    /// Load a draft from an existing definition.
+    pub(crate) fn from_definition(def: &lithe_rs::proxy::agent::AgentDefinition) -> Self {
+        let tools = def.tools.clone().unwrap_or_default();
+        Self {
+            editing_id:    Some(def.id.clone()),
+            name:          def.name.clone(),
+            model:         def.model.clone().unwrap_or_default(),
+            use_all_tools: def.tools.is_none(),
+            tools:         tools.into_iter().collect(),
+            skills:        def.skills.iter().cloned().collect(),
+            system_prompt: def.system_prompt.clone().unwrap_or_default(),
+        }
+    }
+
+    /// Build the definition this draft describes. The id is kept when
+    /// editing; otherwise a fresh id is derived from the name.
+    pub(crate) fn to_definition(&self) -> lithe_rs::proxy::agent::AgentDefinition {
+        let id = self
+            .editing_id
+            .clone()
+            .unwrap_or_else(|| agent_id_from_name(&self.name));
+        let mut tools = self.tools.iter().cloned().collect::<Vec<_>>();
+        tools.sort();
+        let mut skills = self.skills.iter().cloned().collect::<Vec<_>>();
+        skills.sort();
+        lithe_rs::proxy::agent::AgentDefinition {
+            id,
+            name: self.name.trim().to_string(),
+            model: (!self.model.trim().is_empty()).then(|| self.model.trim().to_string()),
+            skills,
+            tools: if self.use_all_tools {
+                None
+            } else {
+                Some(tools)
+            },
+            system_prompt: (!self.system_prompt.trim().is_empty())
+                .then(|| self.system_prompt.trim().to_string()),
+        }
+    }
+}
+
+/// Derive a stable agent id from a display name: lowercase, spaces to
+/// hyphens, and a short numeric suffix so two same-named agents stay distinct.
+fn agent_id_from_name(name: &str) -> String {
+    let base = name
+        .trim()
+        .to_lowercase()
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+        .trim_matches('-')
+        .to_string();
+    if base.is_empty() {
+        format!("agent-{}", now_unix_millis())
+    } else {
+        format!("{base}-{}", now_unix_millis() % 100_000)
+    }
+}
+
+fn now_unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
