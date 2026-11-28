@@ -2980,6 +2980,41 @@ Verification (2026-11-28): `cargo fmt --check`, `cargo clippy --all-targets
 (72), `cargo test --bin lithe-ui` (112 passed; only the 3 pre-existing font
 snapshot failures), `tools_payload_stays_under_budget` passes unchanged.
 
+## Phase 82 — Embedded container expansion: `HybridString` & `StackBuf` (2026-11-28)
+
+Goal: add two stack-first primitives to `src/utils/` to cut heap allocation in
+hot UI paths and wire them into the queued-message list and per-frame labels.
+
+- [x] 82.1 — `utils::string::HybridString<N>` (`src/utils/string.rs`): inline
+      `[u8; N]` storage spilling to heap `String` beyond `N`; whole-chunk
+      writes keep UTF-8 valid; `N == 0` is heap-only. New budget
+      `ui::QUEUE_MESSAGE_INLINE_BYTES` (192). 12 unit tests.
+- [x] 82.2 — `utils::buf::StackBuf<N>` (`src/utils/buf.rs`): fixed stack
+      buffer implementing `fmt::Write`; overflow chunks dropped whole (never
+      splits a multi-byte character). 7 unit tests.
+- [x] 82.3 — Wire the user queue to
+      `HybridDeque<HybridString<192>, 16>`: push sites (submit/steer/
+      automation), drain via `into_string`, render via `as_str`.
+- [x] 82.4 — Replace per-frame `format!` label allocations with `StackBuf` in
+      `conversation.rs` (search counter, summarize preview, paging header,
+      code-lang label, Tools/Pending collapsing headers, queued label,
+      reasoning summary header); `chat_input_hint` returns `Cow` (no
+      allocation when nothing is queued).
+- [x] 82.5 — Budget guardrail updated for the new queue element type; F5
+      bench entries for `HybridString` and `StackBuf`.
+
+Verification (2026-11-28): fmt/clippy clean; `cargo test --lib` 494 (475
+prior + 19 new); integration 72; UI bin 112 passed + same 3 pre-existing font
+snapshot failures. F5: `HybridString<256>` inline push 208 ns vs std `String`
+260 ns (allocation-free); `StackBuf<32>` label write 2.0 ns vs `format!`
+9.0 ns. Resident container footprint 19,416 → 22,488 B (still < 32 KiB
+guardrail).
+
+Not built (documented candidates): `HybridSet` (sibling of `HybridMap`; the
+current `HashSet` uses are small session/UI state), `BitSet` flags for fixed
+universes, string interning for repeated model/tool identifiers — revisit when
+profiling points at them.
+
 ## Review follow-ups (2026-11-21 code review verdict)
 
 Goal: address findings from the read-only full review of everything since the
