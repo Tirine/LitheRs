@@ -2951,6 +2951,35 @@ tool/skill definitions, and compaction frequency.
         font-dependent snapshot diffs), `cargo clippy --all-targets -D
 warnings`, `cargo fmt --check`.
 
+## Phase 81 — Session-scoped settings (2026-11-28)
+
+Goal: each session stores its own configuration snapshot — mode, model,
+reasoning effort, selected agent, active skills, scratchpad-in-context — and
+restores it on switch. Global `ui_state.json` remains the fallback for sessions
+that were never customized. Automations stay global (time-based scheduled runs)
+and are intentionally outside the snapshot.
+
+- [x] 81.1 — Store layer: `SessionSettings` snapshot inside `SessionData`
+      (`src/proxy/session_store.rs`); load/save preserve messages and
+      scratchpad and bump `updated`; legacy files load without settings; unset
+      fields are skipped on disk. 5 store tests.
+- [x] 81.2 — Validator: `is_valid_reasoning_effort` in
+      `src/proxy/ui_state.rs` (shared with UI-state validation).
+- [x] 81.3 — UI module `src/bin/lithe-ui/session_settings.rs`: capture,
+      sanitize (drop stale models/agents/efforts/skills), apply, persist.
+      3 module tests.
+- [x] 81.4 — Wiring: boot restore (`setup.rs`); persist-before-switch and
+      apply-on-load (`conversation.rs`); persist on model/mode/agent/effort
+      changes (`panels/header.rs`) and on skill toggles (`panels/skills.rs`).
+- [ ] 81.5 — Manual smoke: create two sessions, set different mode/model/
+      effort/agent/skills, switch between them; confirm each restores, and a
+      fresh never-customized session keeps the global defaults.
+
+Verification (2026-11-28): `cargo fmt --check`, `cargo clippy --all-targets
+-- -D warnings`, `cargo test --lib` (475), `cargo test --test integration`
+(72), `cargo test --bin lithe-ui` (112 passed; only the 3 pre-existing font
+snapshot failures), `tools_payload_stays_under_budget` passes unchanged.
+
 ## Review follow-ups (2026-11-21 code review verdict)
 
 Goal: address findings from the read-only full review of everything since the
@@ -3224,13 +3253,14 @@ Gate verdicts from the data:
   improve adherence. Implement only if skill style/compliance drift becomes a
   measurable problem.
 
-## Session-scoped settings — improvement idea (2026-11-22)
+## Session-scoped settings — resolved (2026-11-28)
 
-- Make all settings per-session instead of global: mode (chat vs agent), model
-  selection, reasoning effort, active skills, automations, and similar UI state.
-  Sessions would carry their own configuration snapshot and restore it on
-  switch. Not MVP-critical and large in scope; defer until after the current
-  backlog. (Current behavior: settings are global across sessions.)
+- Delivered as Phase 81: each session carries its own configuration snapshot
+  (mode, model, reasoning effort, selected agent, active skills,
+  scratchpad-in-context) stored inside `SessionData`, restored on switch and at
+  boot. Global `ui_state.json` stays the fallback default for never-customized
+  sessions. Automations remain intentionally global (time-based scheduled runs).
+  Remaining manual-smoke item: 81.5.
 
 ## File Claims on Board — resolved (2026-11-28)
 
