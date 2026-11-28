@@ -233,6 +233,18 @@ impl LitheApp {
             lithe_rs::proxy::agent::native_tools::PostBoardTool::new(board_store),
         ));
 
+        // Phase 78: advisory file claiming.
+        let claim_store = lithe_rs::proxy::agent::ClaimStore::new(workspace_root.clone());
+        agent_state.register(Arc::new(
+            lithe_rs::proxy::agent::native_tools::ClaimFileTool::new(claim_store.clone()),
+        ));
+        agent_state.register(Arc::new(
+            lithe_rs::proxy::agent::native_tools::ReleaseFileTool::new(claim_store.clone()),
+        ));
+        agent_state.register(Arc::new(
+            lithe_rs::proxy::agent::native_tools::ListClaimsTool::new(claim_store),
+        ));
+
         let mut skills = Vec::new();
         if let Ok(entries) = std::fs::read_dir(".agents/skills/") {
             for entry in entries.flatten() {

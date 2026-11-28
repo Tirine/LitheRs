@@ -631,6 +631,142 @@ impl Tool for PostBoardTool {
     }
 }
 
+/// Tool: claim a file for exclusive (advisory) editing by an agent (Phase 78).
+pub struct ClaimFileTool {
+    claim_store: super::claims::ClaimStore,
+}
+
+impl ClaimFileTool {
+    pub fn new(claim_store: super::claims::ClaimStore) -> Self { Self { claim_store } }
+}
+
+impl Tool for ClaimFileTool {
+    fn name(&self) -> &str { "claim_file" }
+
+    fn description(&self) -> &str {
+        "Claim a workspace file before editing it, preventing other agents from editing it \
+         concurrently (advisory lock)."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Workspace-relative path of the file to claim."
+                },
+                "agent_id": {
+                    "type": "string",
+                    "description": "Your agent identity."
+                }
+            },
+            "required": ["path", "agent_id"]
+        })
+    }
+
+    fn execute(&self, args: &Value) -> Result<String, String> {
+        let path = args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'path' argument".to_string())?;
+        let agent_id = args
+            .get("agent_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
+        validate_path(self.claim_store.workspace_root(), path)?;
+        match self.claim_store.claim(path, agent_id)? {
+            true => Ok(format!("claimed '{path}' for {agent_id}")),
+            false => {
+                Err(format!(
+                    "'{}' is already claimed by {}",
+                    path,
+                    self.claim_store.holder(path).unwrap_or_default()
+                ))
+            },
+        }
+    }
+}
+
+/// Tool: release a previously claimed file (Phase 78).
+pub struct ReleaseFileTool {
+    claim_store: super::claims::ClaimStore,
+}
+
+impl ReleaseFileTool {
+    pub fn new(claim_store: super::claims::ClaimStore) -> Self { Self { claim_store } }
+}
+
+impl Tool for ReleaseFileTool {
+    fn name(&self) -> &str { "release_file" }
+
+    fn description(&self) -> &str {
+        "Release a file claim, allowing other agents to edit the file again (advisory lock)."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Workspace-relative path of the file to release."
+                },
+                "agent_id": {
+                    "type": "string",
+                    "description": "Your agent identity."
+                }
+            },
+            "required": ["path", "agent_id"]
+        })
+    }
+
+    fn execute(&self, args: &Value) -> Result<String, String> {
+        let path = args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'path' argument".to_string())?;
+        let agent_id = args
+            .get("agent_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "missing 'agent_id' argument".to_string())?;
+        validate_path(self.claim_store.workspace_root(), path)?;
+        match self.claim_store.release(path, agent_id)? {
+            true => Ok(format!("released '{path}' from {agent_id}")),
+            false => Ok(format!("no claim on '{path}' to release")),
+        }
+    }
+}
+
+/// Tool: list all current file claims (audit) (Phase 78).
+pub struct ListClaimsTool {
+    claim_store: super::claims::ClaimStore,
+}
+
+impl ListClaimsTool {
+    pub fn new(claim_store: super::claims::ClaimStore) -> Self { Self { claim_store } }
+}
+
+impl Tool for ListClaimsTool {
+    fn name(&self) -> &str { "list_claims" }
+
+    fn description(&self) -> &str {
+        "List all currently claimed files, their owners, and claim times."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {}
+        })
+    }
+
+    fn execute(&self, _args: &Value) -> Result<String, String> {
+        let claims = self.claim_store.list();
+        Ok(serde_json::to_string_pretty(&claims).unwrap_or_default())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use {super::*, tempfile::TempDir};
@@ -859,5 +995,82 @@ mod tests {
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].text, "hello workspace");
         assert_eq!(msgs[0].sender, "agent");
+    }
+
+    #[test]
+    fn claim_file_tools_roundtrip() {
+        let tmp = TempDir::new().unwrap();
+        let store = crate::proxy::agent::claims::ClaimStore::new(tmp.path().to_path_buf());
+        let claim_tool = ClaimFileTool::new(store.clone());
+        let release_tool = ReleaseFileTool::new(store.clone());
+        let list_tool = ListClaimsTool::new(store);
+
+        let res = claim_tool
+            .execute(&json!({"path": "src/main.rs", "agent_id": "agent-a"}))
+            .unwrap();
+        assert!(res.contains("claimed"));
+
+        let claims: Vec<crate::proxy::agent::claims::Claim> =
+            serde_json::from_str(&list_tool.execute(&json!({})).unwrap()).unwrap();
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].path, "src/main.rs");
+        assert_eq!(claims[0].agent_id, "agent-a");
+
+        let res = release_tool
+            .execute(&json!({"path": "src/main.rs", "agent_id": "agent-a"}))
+            .unwrap();
+        assert!(res.contains("released"));
+
+        let claims: Vec<crate::proxy::agent::claims::Claim> =
+            serde_json::from_str(&list_tool.execute(&json!({})).unwrap()).unwrap();
+        assert!(claims.is_empty());
+    }
+
+    #[test]
+    fn claim_file_conflict_is_reported() {
+        let tmp = TempDir::new().unwrap();
+        let store = crate::proxy::agent::claims::ClaimStore::new(tmp.path().to_path_buf());
+        let claim_tool = ClaimFileTool::new(store.clone());
+
+        claim_tool
+            .execute(&json!({"path": "a.txt", "agent_id": "agent-a"}))
+            .unwrap();
+        let err = claim_tool
+            .execute(&json!({"path": "a.txt", "agent_id": "agent-b"}))
+            .unwrap_err();
+        assert!(err.contains("already claimed"), "{err}");
+    }
+
+    #[test]
+    fn claim_file_rejects_unsafe_paths() {
+        let tmp = TempDir::new().unwrap();
+        let store = crate::proxy::agent::claims::ClaimStore::new(tmp.path().to_path_buf());
+        let claim_tool = ClaimFileTool::new(store);
+        assert!(
+            claim_tool
+                .execute(&json!({"path": "../escape", "agent_id": "a"}))
+                .is_err()
+        );
+        assert!(
+            claim_tool
+                .execute(&json!({"path": "/etc/passwd", "agent_id": "a"}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn release_file_denied_when_not_owner() {
+        let tmp = TempDir::new().unwrap();
+        let store = crate::proxy::agent::claims::ClaimStore::new(tmp.path().to_path_buf());
+        let claim_tool = ClaimFileTool::new(store.clone());
+        let release_tool = ReleaseFileTool::new(store);
+
+        claim_tool
+            .execute(&json!({"path": "a.txt", "agent_id": "agent-a"}))
+            .unwrap();
+        let err = release_tool
+            .execute(&json!({"path": "a.txt", "agent_id": "agent-b"}))
+            .unwrap_err();
+        assert!(err.contains("claimed by another"), "{err}");
     }
 }

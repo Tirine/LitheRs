@@ -48,6 +48,9 @@ impl std::fmt::Display for AgentRunError {
 
 impl std::error::Error for AgentRunError {}
 
+/// Default agent identity used when no explicit id is set.
+pub const DEFAULT_AGENT_ID: &str = "default";
+
 /// Manages the autonomous agent loop (Observe -> Think -> Act -> Observe).
 pub struct AgentLoop {
     state:            Arc<AppState>,
@@ -62,6 +65,9 @@ pub struct AgentLoop {
     /// Per-run reasoning-effort override; `None` lets the proxy's per-model
     /// config injection apply.
     reasoning_effort: Option<String>,
+    /// Identity used for advisory file claims (Phase 78). `default` is the
+    /// implicit single-agent fallback before named agents exist (Phase 79).
+    agent_id:         String,
 }
 
 /// Build the request body for the agent loop's chat-completions call: the
@@ -115,6 +121,18 @@ fn should_prepend_skill_instructions(
         })
 }
 
+/// The system message announcing the agent's identity for advisory file
+/// claims, or `None` for the default implicit identity. Named agents (Phase
+/// 79) set a real id and need to know it; the single implicit agent does not.
+fn agent_identity_message(agent_id: &str) -> Option<Value> {
+    (agent_id != DEFAULT_AGENT_ID).then(|| {
+        json!({"role": "system", "content": format!(
+            "Your agent ID is '{}'. Use it as agent_id when claiming or releasing files.",
+            agent_id
+        )})
+    })
+}
+
 /// Append any pending steering messages as user messages before the next
 /// iteration's request. Messages arrive through `steer` (Alt+Enter in the UI)
 /// and are consumed in arrival order.
@@ -145,7 +163,14 @@ impl AgentLoop {
             events: None,
             steer: None,
             reasoning_effort: None,
+            agent_id: DEFAULT_AGENT_ID.to_string(),
         }
+    }
+
+    /// Set the identity used for advisory file claims (Phase 78).
+    pub fn with_agent_id(mut self, agent_id: impl Into<String>) -> Self {
+        self.agent_id = agent_id.into();
+        self
     }
 
     /// Set a per-run reasoning-effort override injected into every request body
@@ -224,6 +249,11 @@ impl AgentLoop {
                 0,
                 json!({"role": "system", "content": format!("[Skills] {}", skill_instructions)}),
             );
+        }
+
+        // Inform the agent of its identity for advisory file claims.
+        if let Some(identity) = agent_identity_message(&self.agent_id) {
+            messages.insert(0, identity);
         }
 
         for _iteration in 0..self.max_iterations {
@@ -358,7 +388,12 @@ impl AgentLoop {
 #[cfg(test)]
 mod tests {
     use {
-        super::{build_agent_body, drain_steer_messages, should_prepend_skill_instructions},
+        super::{
+            agent_identity_message,
+            build_agent_body,
+            drain_steer_messages,
+            should_prepend_skill_instructions,
+        },
         crate::config::SkillOverride,
         serde_json::json,
     };
@@ -431,6 +466,20 @@ mod tests {
         let mut messages = vec![json!({"role": "user", "content": "original"})];
         drain_steer_messages(&mut Some(rx), &mut messages);
         assert_eq!(messages.len(), 1);
+    }
+
+    #[test]
+    fn agent_identity_message_none_for_default_id() {
+        assert!(agent_identity_message(super::DEFAULT_AGENT_ID).is_none());
+    }
+
+    #[test]
+    fn agent_identity_message_injects_named_agent_id() {
+        let msg = agent_identity_message("builder").unwrap();
+        assert_eq!(msg["role"], "system");
+        let content = msg["content"].as_str().unwrap();
+        assert!(content.contains("builder"), "{content}");
+        assert!(content.contains("agent_id"), "{content}");
     }
 
     #[test]

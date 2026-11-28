@@ -2787,19 +2787,20 @@ distinct from session chat history and the Agent Events timeline.
 
 ## Phase 78 — Agent File Claiming (via `write_file`)
 
-_(in need of review and analysing)_ Goal: Implement an advisory locking system
-to prevent concurrent agent edits on the same file, inspired by the epi_atlas
-lock system. This is a separate phase from the communication boards.
+_(implementation complete; manual smoke pending)_ Goal: Implement an advisory
+locking system to prevent concurrent agent edits on the same file, inspired by
+the epi_atlas lock system. This is a separate phase from the communication
+boards.
 
-- [ ] 78.1 — Design Claiming Protocol
-  - [ ] 78.1.1 Define identity and lock-file format (`<agent-id>.lock`).
-- [ ] 78.2 — Implement `write_file`-based locking
-  - [ ] 78.2.1 Add agent tools to claim/release a path.
-  - [ ] 78.2.2 Implement atomic file claiming using `write_file` and lock files.
-  - [ ] 78.2.3 Create `file-claiming` skill to document the claim/release tools
+- [x] 78.1 — Design Claiming Protocol
+  - [x] 78.1.1 Define identity and lock-file format (`<agent-id>.lock`).
+- [x] 78.2 — Implement `write_file`-based locking
+  - [x] 78.2.1 Add agent tools to claim/release a path.
+  - [x] 78.2.2 Implement atomic file claiming using `write_file` and lock files.
+  - [x] 78.2.3 Create `file-claiming` skill to document the claim/release tools
         and protocol for agents.
-- [ ] 78.3 — Verify locking and concurrency
-  - [ ] 78.3.1 Tests for claim, release, and audit.
+- [x] 78.3 — Verify locking and concurrency
+  - [x] 78.3.1 Tests for claim, release, and audit.
   - [ ] 78.3.2 Manual verification of claim conflicts and concurrent edits.
 
 ## Phase 79 — Agent Handling and Selection in the UI

@@ -1,4 +1,5 @@
 pub mod agent_loop;
+pub mod claims;
 pub mod events;
 pub mod file_tools;
 pub mod form;
@@ -13,6 +14,7 @@ pub mod workspace_tree;
 
 pub use {
     agent_loop::{AgentLoop, AgentRunError},
+    claims::{Claim, ClaimStore},
     events::{
         AgentEvent,
         ToolKind,
@@ -26,7 +28,16 @@ pub use {
     file_tools::{ReadFileTool, WriteFileTool},
     form::{FieldKind, FormField, FormModel},
     mcp::{McpClient, McpTool, McpToolSpec},
-    native_tools::{ListDirTool, PostBoardTool, ReadBoardTool, RunCommandTool, SearchTool},
+    native_tools::{
+        ClaimFileTool,
+        ListClaimsTool,
+        ListDirTool,
+        PostBoardTool,
+        ReadBoardTool,
+        ReleaseFileTool,
+        RunCommandTool,
+        SearchTool,
+    },
     pending_edits::{PendingEdit, PendingEdits},
     registry::{AgentState, ToolRegistry},
     skill::{BasicSkill, Skill, load_skill_from_path, parse_skill_markdown},
