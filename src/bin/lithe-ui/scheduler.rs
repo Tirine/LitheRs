@@ -20,7 +20,7 @@ impl LitheApp {
         let Some(prompt) = self.queue.pop_front() else {
             return;
         };
-        self.run_turn(prompt);
+        self.run_turn(prompt.into_string());
     }
 
     /// Schedule the current input to be sent later. Returns a status string.
@@ -221,7 +221,8 @@ impl LitheApp {
         // busy, defer to the send queue (drained when the current turn
         // finishes). When idle, an automation always sends immediately.
         if self.loading {
-            self.queue.push_back(run.prompt);
+            self.queue
+                .push_back(lithe_rs::utils::string::HybridString::from(run.prompt));
         } else {
             self.run_turn(run.prompt);
         }

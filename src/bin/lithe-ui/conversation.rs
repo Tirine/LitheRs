@@ -1,4 +1,4 @@
-use crate::*;
+use {crate::*, std::fmt::Write as _};
 
 /// Markdown heading font sizes: levels 1/2 get distinct sizes, 3+ share one.
 const HEADING_SIZE_LEVEL_1: f32 = 20.0;
@@ -254,7 +254,9 @@ impl LitheApp {
             }
             if !self.search.results.is_empty() {
                 let cur = self.search.current_match.unwrap_or(0);
-                ui.label(format!("{}/{}", cur + 1, self.search.results.len()));
+                let mut buf = lithe_rs::utils::buf::StackBuf::<32>::new();
+                write!(buf, "{}/{}", cur + 1, self.search.results.len()).unwrap();
+                ui.label(buf.as_str());
                 if ui.small_button("↑").clicked() {
                     self.step_search(-1);
                 }
@@ -306,10 +308,14 @@ impl LitheApp {
                 if let Some((preview, _turns)) = self.summarize_preview {
                     ui.add_space(4.0);
                     ui.group(|ui| {
-                        ui.label(format!(
+                        let mut buf = lithe_rs::utils::buf::StackBuf::<96>::new();
+                        write!(
+                            buf,
                             "Preview: Head: {} msgs | Summarized: {} msgs | Retained: {} msgs",
                             preview.head, preview.history, preview.tail
-                        ));
+                        )
+                        .unwrap();
+                        ui.label(buf.as_str());
                         ui.horizontal(|ui| {
                             if preview.history == 0 {
                                 ui.weak("nothing to summarize");
@@ -398,19 +404,21 @@ impl LitheApp {
                     self.messages.len(),
                 );
             }
-            if self.messages.len() > self.visible
-                && ui
-                    .button(format!(
-                        "See older… ({} more)",
-                        self.messages.len() - self.visible
-                    ))
-                    .clicked()
-            {
-                self.visible = lithe_rs::proxy::paging::page_more(
-                    self.visible,
-                    self.show_more_increment,
-                    self.messages.len(),
-                );
+            if self.messages.len() > self.visible {
+                let mut buf = lithe_rs::utils::buf::StackBuf::<64>::new();
+                write!(
+                    buf,
+                    "See older… ({} more)",
+                    self.messages.len() - self.visible
+                )
+                .unwrap();
+                if ui.button(buf.as_str()).clicked() {
+                    self.visible = lithe_rs::proxy::paging::page_more(
+                        self.visible,
+                        self.show_more_increment,
+                        self.messages.len(),
+                    );
+                }
             }
             ui.separator();
             if ui.button("Summarize").clicked() {
@@ -554,7 +562,9 @@ impl LitheApp {
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
                                     let label = if lang.is_empty() { "text" } else { lang };
-                                    ui.weak(format!("lang: {label}"));
+                                    let mut buf = lithe_rs::utils::buf::StackBuf::<40>::new();
+                                    write!(buf, "lang: {label}").unwrap();
+                                    ui.weak(buf.as_str());
                                     if ui.button("Copy").clicked() {
                                         ui.ctx().copy_text(code.clone());
                                     }
@@ -624,7 +634,9 @@ impl LitheApp {
         msg: &Message,
         actions: &mut MessageActions,
     ) {
-        ui.collapsing(format!("Tools ({})", msg.tool_calls.len()), |ui| {
+        let mut buf = lithe_rs::utils::buf::StackBuf::<32>::new();
+        write!(buf, "Tools ({})", msg.tool_calls.len()).unwrap();
+        ui.collapsing(buf.as_str(), |ui| {
             for (call_idx, call) in msg.tool_calls.iter().enumerate() {
                 let id = call["id"].as_str().unwrap_or("");
                 let name = call["function"]["name"].as_str().unwrap_or("?");
@@ -680,10 +692,14 @@ impl LitheApp {
         if self.loading {
             if !self.queue.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.label(format!(
+                    let mut buf = lithe_rs::utils::buf::StackBuf::<96>::new();
+                    write!(
+                        buf,
                         "⏳ Queued: {} message(s) waiting for current turn to finish",
                         self.queue.len()
-                    ));
+                    )
+                    .unwrap();
+                    ui.label(buf.as_str());
                 });
             }
         } else {
@@ -756,46 +772,50 @@ impl LitheApp {
     pub(crate) fn pending_sends_view(&mut self, ui: &mut egui::Ui) {
         // Pending sends (send-later) and user queue overview.
         if !self.pending.list.is_empty() || !self.queue.is_empty() {
-            ui.collapsing(
-                format!("Pending ({})", self.pending.list.len() + self.queue.len()),
-                |ui| {
-                    let due = lithe_rs::proxy::scheduler::now_secs();
-                    let mut to_cancel: Option<String> = None;
+            let mut buf = lithe_rs::utils::buf::StackBuf::<32>::new();
+            write!(
+                buf,
+                "Pending ({})",
+                self.pending.list.len() + self.queue.len()
+            )
+            .unwrap();
+            ui.collapsing(buf.as_str(), |ui| {
+                let due = lithe_rs::proxy::scheduler::now_secs();
+                let mut to_cancel: Option<String> = None;
 
-                    for send in &self.pending.list {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(lithe_rs::proxy::scheduler::format_utc(send.due_at_secs));
-                            let overdue = send.due_at_secs <= due;
-                            ui.label(format!(
-                                "{}{}",
-                                if overdue { "⚠ " } else { "" },
-                                send.message
-                            ));
-                            if ui.small_button("Cancel").clicked() {
-                                to_cancel = Some(send.id.clone());
-                            }
-                        });
-                    }
-                    if let Some(id) = to_cancel {
-                        self.cancel_pending_send(&id);
-                    }
+                for send in &self.pending.list {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(lithe_rs::proxy::scheduler::format_utc(send.due_at_secs));
+                        let overdue = send.due_at_secs <= due;
+                        ui.label(format!(
+                            "{}{}",
+                            if overdue { "⚠ " } else { "" },
+                            send.message
+                        ));
+                        if ui.small_button("Cancel").clicked() {
+                            to_cancel = Some(send.id.clone());
+                        }
+                    });
+                }
+                if let Some(id) = to_cancel {
+                    self.cancel_pending_send(&id);
+                }
 
-                    // User queue.
-                    let mut queue_to_cancel: Option<usize> = None;
-                    for (i, prompt) in self.queue.iter().enumerate() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("Queued:");
-                            ui.label(prompt);
-                            if ui.small_button("Cancel").clicked() {
-                                queue_to_cancel = Some(i);
-                            }
-                        });
-                    }
-                    if let Some(index) = queue_to_cancel {
-                        self.queue.remove(index);
-                    }
-                },
-            );
+                // User queue.
+                let mut queue_to_cancel: Option<usize> = None;
+                for (i, prompt) in self.queue.iter().enumerate() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Queued:");
+                        ui.label(prompt.as_str());
+                        if ui.small_button("Cancel").clicked() {
+                            queue_to_cancel = Some(i);
+                        }
+                    });
+                }
+                if let Some(index) = queue_to_cancel {
+                    self.queue.remove(index);
+                }
+            });
         }
     }
 }
@@ -896,10 +916,12 @@ fn render_reasoning_block(
     );
     state.set_open(open);
 
+    let mut header_buf = lithe_rs::utils::buf::StackBuf::<256>::new();
     let header = if is_streaming {
-        "Thinking…".to_string()
+        "Thinking…"
     } else {
-        format!("Thinking · {}", reasoning_summary(reasoning))
+        write!(header_buf, "Thinking · {}", reasoning_summary(reasoning)).unwrap();
+        header_buf.as_str()
     };
     let header_resp = state.show_header(ui, |ui| {
         ui.strong(header);

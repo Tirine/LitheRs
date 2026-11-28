@@ -599,7 +599,9 @@ struct LitheApp {
     /// run is active. The spinner shows only while viewing this session.
     active_run_session:            Option<String>,
     queue: lithe_rs::utils::deque::HybridDeque<
-        String,
+        lithe_rs::utils::string::HybridString<
+            { lithe_rs::utils::budgets::ui::QUEUE_MESSAGE_INLINE_BYTES },
+        >,
         { lithe_rs::utils::budgets::ui::PENDING_QUEUE },
     >,
     visible:                       usize,

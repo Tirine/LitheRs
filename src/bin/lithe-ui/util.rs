@@ -144,12 +144,12 @@ pub(crate) fn truncate_chars(s: &str, max: usize) -> std::borrow::Cow<'_, str> {
 /// (57.7.2): when messages are queued behind the running turn, the count is
 /// part of the hint instead of a separate transient label. Alt+Enter steers
 /// a running agent (2026-11-22).
-pub(crate) fn chat_input_hint(queued: usize) -> String {
+pub(crate) fn chat_input_hint(queued: usize) -> std::borrow::Cow<'static, str> {
     let base = "Type a message… (Enter send, Alt+Enter steer, Shift+Enter newline)";
     if queued == 0 {
-        base.to_string()
+        std::borrow::Cow::Borrowed(base)
     } else {
-        format!("{base} — {queued} queued")
+        std::borrow::Cow::Owned(format!("{base} — {queued} queued"))
     }
 }
 

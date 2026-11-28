@@ -10,7 +10,8 @@ impl LitheApp {
             return;
         }
         self.input.clear();
-        self.queue.push_back(prompt);
+        self.queue
+            .push_back(lithe_rs::utils::string::HybridString::from(prompt));
         self.drain_queue();
     }
 
@@ -24,7 +25,8 @@ impl LitheApp {
         }
         self.input.clear();
         let Some(tx) = self.active_steer_tx.clone() else {
-            self.queue.push_back(prompt);
+            self.queue
+                .push_back(lithe_rs::utils::string::HybridString::from(prompt));
             self.drain_queue();
             return;
         };
