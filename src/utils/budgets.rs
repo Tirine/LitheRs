@@ -29,6 +29,9 @@ pub mod proxy {
 pub mod ui {
     /// Depth of the queued-send list in the UI toolbar.
     pub const PENDING_QUEUE: usize = 16;
+    /// Inline bytes per queued message before a `HybridString` spills to the
+    /// heap (192 B holds a typical short prompt; longer prompts spill).
+    pub const QUEUE_MESSAGE_INLINE_BYTES: usize = 192;
     /// Message-index search results.
     pub const SEARCH_RESULTS: usize = 64;
     /// In-flight agent tool calls (started, not yet finished) keyed by call id.

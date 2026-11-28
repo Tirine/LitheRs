@@ -7,6 +7,7 @@
 //! generated-style aliases rather than raw numbers.
 //!
 //! - [`arena`] — `Arena` (fixed-capacity bump allocator).
+//! - [`buf`] — `StackBuf` (fixed stack `fmt::Write` buffer).
 //! - [`deque`] — `FixedDeque` and `HybridDeque`.
 //! - [`heap`] — `FixedHeap` (fixed-capacity max-heap).
 //! - [`intrusive_list`] — `IntrusiveList` (fixed-capacity intrusive
@@ -14,14 +15,17 @@
 //! - [`map`] — `FixedMap` and `HybridMap`.
 //! - [`object_pool`] — `ObjectPool` (fixed-capacity object pool).
 //! - [`ring_buffer`] — `RingBuffer` (fixed; reject or overwrite on full).
+//! - [`string`] — `HybridString` (inline small string, heap spill).
 //! - [`vec`] — `FixedVec` and `HybridVec`.
 
 pub mod arena;
 pub mod budgets;
+pub mod buf;
 pub mod deque;
 pub mod heap;
 pub mod intrusive_list;
 pub mod map;
 pub mod object_pool;
 pub mod ring_buffer;
+pub mod string;
 pub mod vec;

@@ -16,12 +16,14 @@ use {
         limiter::{Limiter, Limits, RateLimit},
         utils::{
             arena::Arena,
+            buf::StackBuf,
             deque::{FixedDeque, HybridDeque},
             heap::FixedHeap,
             intrusive_list::IntrusiveList,
             map::{FixedMap, HybridMap},
             object_pool::ObjectPool,
             ring_buffer::RingBuffer,
+            string::HybridString,
             vec::{FixedVec, HybridVec},
         },
     },
@@ -472,6 +474,55 @@ fn bench_intrusive_list_push_pop(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_string_hybrid_inline_push(c: &mut Criterion) {
+    const PAYLOAD: &str = "abc";
+    let mut group = c.benchmark_group("string/hybrid_inline_push_str");
+    group.bench_function("HybridString<256>", |b| {
+        b.iter_batched(
+            HybridString::<256>::new,
+            |mut s| {
+                for _ in 0..N {
+                    s.push_str(black_box(PAYLOAD));
+                }
+                black_box(s.len())
+            },
+            BatchSize::SmallInput,
+        )
+    });
+    group.bench_function("std String", |b| {
+        b.iter_batched(
+            String::new,
+            |mut s| {
+                for _ in 0..N {
+                    s.push_str(black_box(PAYLOAD));
+                }
+                black_box(s.len())
+            },
+            BatchSize::SmallInput,
+        )
+    });
+    group.finish();
+}
+
+fn bench_buf_stack_write_label(c: &mut Criterion) {
+    use std::fmt::Write as _;
+    let mut group = c.benchmark_group("buf/stack_write_label");
+    group.bench_function("StackBuf<32>", |b| {
+        b.iter_batched(
+            StackBuf::<32>::new,
+            |mut buf| {
+                write!(buf, "{}/{}", 1, 64).unwrap();
+                black_box(buf.len())
+            },
+            BatchSize::SmallInput,
+        )
+    });
+    group.bench_function("format! String", |b| {
+        b.iter(|| black_box(format!("{}/{}", 1, 64)))
+    });
+    group.finish();
+}
+
 fn bench_limiter_hot_path(c: &mut Criterion) {
     const OPS: usize = 64;
     let limits = Limits {
@@ -515,6 +566,8 @@ fn main() {
     bench_object_pool_alloc_dealloc(&mut c);
     bench_heap_fixed_push_pop(&mut c);
     bench_intrusive_list_push_pop(&mut c);
+    bench_string_hybrid_inline_push(&mut c);
+    bench_buf_stack_write_label(&mut c);
     bench_limiter_hot_path(&mut c);
     c.final_summary();
 }
