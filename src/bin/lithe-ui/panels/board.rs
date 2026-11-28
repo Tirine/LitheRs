@@ -87,6 +87,8 @@ impl LitheApp {
                     timestamp,
                     text,
                     target_agents: Vec::new(),
+                    expect_reply: None,
+                    reply_to: None,
                 };
                 let _ = match self.board_state.scope {
                     BoardScope::Workspace => store.append_workspace_message(msg),
