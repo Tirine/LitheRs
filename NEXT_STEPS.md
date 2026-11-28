@@ -3012,8 +3012,8 @@ guardrail).
 
 Not built (documented candidates): `HybridSet` (sibling of `HybridMap`; the
 current `HashSet` uses are small session/UI state), `BitSet` flags for fixed
-universes, string interning for repeated model/tool identifiers — revisit when
-profiling points at them.
+universes, string interning for repeated model/tool identifiers — see
+“Embedded container candidates (2026-11-28)” for triggers before building.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
@@ -3287,6 +3287,28 @@ Gate verdicts from the data:
   turn (e.g. "Active skill communication-instructions apply to this reply") may
   improve adherence. Implement only if skill style/compliance drift becomes a
   measurable problem.
+
+## Embedded container candidates (2026-11-28)
+
+Deferred from Phase 82 (review of `src/utils/`). Not built yet — add each only
+when a concrete use appears and profiling or a budget justifies it (YAGNI).
+
+- `HybridSet<K, const N: usize>` — sibling of `HybridMap` (inline up to `N`,
+  spill to `std::collections::HashSet`). Current `HashSet` uses are small
+  session/UI state (`expanded_thinking`, `expanded_tool_results`,
+  `AgentDraft` tools/skills, router dedup). Reach for it when one of these
+  grows past a dozen entries in steady state or shows up in an allocation
+  profile.
+- `BitSet` for fixed universes ≤ 64 — a `u64` bitmap with per-bit presence
+  queries beats `Vec<bool>`/`HashSet` in size and cache behavior. Candidate
+  universes: panel-visibility toggles, model/provider capability flags. Add
+  as a const-generic `BitSet<const N: usize>` with a `u64`-array backend if a
+  concrete flags field appears.
+- String interner for repeated identifiers — model names, tool names, board
+  agent IDs repeat across sessions and messages. An interner mapping
+  `&str → u32` plus a global pool would cut duplicates and speed up
+  comparisons, at the cost of global state and lifecycle management. Only
+  worth it if profiling shows these strings dominating memory or compares.
 
 ## Session-scoped settings — resolved (2026-11-28)
 
