@@ -129,6 +129,7 @@ impl LitheApp {
         if self.current_session_id.as_deref() == Some(id) {
             return;
         }
+        self.persist_session_settings();
         self.save_history();
         self.messages = self.store.load(id).into_iter().map(Message::from).collect();
         self.mark_messages_changed();
@@ -138,6 +139,9 @@ impl LitheApp {
         self.scratchpad = self.store.load_scratchpad(id);
         self.scratchpad_dirty = false;
         self.clear_search();
+        if let Some(settings) = self.store.load_settings(id) {
+            self.apply_session_settings(settings);
+        }
     }
 
     /// Recompute which messages match the search query.

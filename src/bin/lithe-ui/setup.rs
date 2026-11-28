@@ -146,6 +146,14 @@ impl LitheApp {
         };
 
         app.spawn_background_tickers();
+
+        // Restore the boot session's own settings snapshot (mode, model,
+        // effort, agent, skills) on top of the global defaults.
+        if let Some(id) = &app.current_session_id
+            && let Some(settings) = app.store.load_settings(id)
+        {
+            app.apply_session_settings(settings);
+        }
         app
     }
 

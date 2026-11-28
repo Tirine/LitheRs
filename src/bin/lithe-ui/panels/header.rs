@@ -38,6 +38,7 @@ impl LitheApp {
             ui.heading("Lithe UI");
             toolbar_group_gap(ui);
             ui.label("Model:");
+            let model_before = self.model.clone();
             egui::ComboBox::from_id_salt("model_picker")
                 .selected_text(&self.model)
                 .show_ui(ui, |ui| {
@@ -45,6 +46,9 @@ impl LitheApp {
                         ui.selectable_value(&mut self.model, m.clone(), m);
                     }
                 });
+            if self.model != model_before {
+                self.persist_session_settings();
+            }
             ui.label("Mode:");
             let mode_before = self.mode;
             egui::ComboBox::from_id_salt("mode_picker")
@@ -58,10 +62,12 @@ impl LitheApp {
                 });
             if self.mode != mode_before {
                 self.persist_ui_state();
+                self.persist_session_settings();
             }
             if self.mode == Mode::Agent {
                 ui.label("Agent:");
                 let selected_name = self.selected_agent_name();
+                let agent_before = self.selected_agent.clone();
                 egui::ComboBox::from_id_salt("agent_picker")
                     .selected_text(selected_name)
                     .show_ui(ui, |ui| {
@@ -79,6 +85,9 @@ impl LitheApp {
                             }
                         }
                     });
+                if self.selected_agent != agent_before {
+                    self.persist_session_settings();
+                }
                 if ui.button("Manage…").clicked() {
                     self.agent_config_open = !self.agent_config_open;
                 }
@@ -138,6 +147,7 @@ impl LitheApp {
                 if new_effort != self.reasoning_effort {
                     self.reasoning_effort = new_effort;
                     self.persist_ui_state();
+                    self.persist_session_settings();
                 }
             }
             if self.loading {

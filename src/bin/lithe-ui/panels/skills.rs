@@ -10,6 +10,7 @@ impl LitheApp {
             .auto_shrink([false, true])
             .max_height(ui.available_height())
             .show(ui, |ui| {
+                let mut skills_changed = false;
                 {
                     let mut agent_state = self.agent_state.lock().unwrap();
                     for skill in &self.skills {
@@ -17,6 +18,7 @@ impl LitheApp {
                             .active_skills()
                             .contains(&skill.name().to_string());
                         if ui.checkbox(&mut active, skill.name()).changed() {
+                            skills_changed = true;
                             if active {
                                 agent_state.activate_skill(skill.name());
                             } else {
@@ -24,6 +26,10 @@ impl LitheApp {
                             }
                         }
                     }
+                }
+                if skills_changed {
+                    // Keep each session's skill selection in its own snapshot.
+                    self.persist_session_settings();
                 }
                 ui.separator();
                 ui.collapsing("Skill overrides", |ui| {
