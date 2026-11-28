@@ -68,6 +68,9 @@ pub struct AgentLoop {
     /// Identity used for advisory file claims (Phase 78). `default` is the
     /// implicit single-agent fallback before named agents exist (Phase 79).
     agent_id:         String,
+    /// Board store used to surface unread targeted messages after each tool
+    /// round; `None` disables the notification.
+    board_store:      Option<crate::persist::BoardStore>,
 }
 
 /// Build the request body for the agent loop's chat-completions call: the
@@ -133,6 +136,35 @@ fn agent_identity_message(agent_id: &str) -> Option<Value> {
     })
 }
 
+/// Append a system notice about unread targeted board messages, if any, and
+/// mark them read. Called after each tool-call round so the agent never misses
+/// a direct message. Broadcast messages never trigger a notice.
+fn notify_targeted_unread(
+    board: Option<&crate::persist::BoardStore>,
+    agent_id: &str,
+    messages: &mut Vec<Value>,
+) {
+    let Some(board) = board else {
+        return;
+    };
+    let Ok(unread) = board.unread_targeted(agent_id) else {
+        return;
+    };
+    if unread.is_empty() {
+        return;
+    }
+    let lines: Vec<String> = unread
+        .iter()
+        .map(|(scope, m)| format!("[{scope}] {}: {}", m.sender, m.text))
+        .collect();
+    let notice = format!(
+        "You have unread targeted messages on the board:\n{}",
+        lines.join("\n")
+    );
+    messages.push(json!({ "role": "system", "content": notice }));
+    let _ = board.mark_targeted_read(agent_id);
+}
+
 /// Append any pending steering messages as user messages before the next
 /// iteration's request. Messages arrive through `steer` (Alt+Enter in the UI)
 /// and are consumed in arrival order.
@@ -164,6 +196,7 @@ impl AgentLoop {
             steer: None,
             reasoning_effort: None,
             agent_id: DEFAULT_AGENT_ID.to_string(),
+            board_store: None,
         }
     }
 
@@ -178,6 +211,13 @@ impl AgentLoop {
     /// proxy's per-model config apply. `none` explicitly disables thinking.
     pub fn with_reasoning_effort(mut self, effort: Option<String>) -> Self {
         self.reasoning_effort = effort;
+        self
+    }
+
+    /// Attach the board store used to surface unread targeted messages after
+    /// each tool round.
+    pub fn with_board_store(mut self, board_store: crate::persist::BoardStore) -> Self {
+        self.board_store = Some(board_store);
         self
     }
 
@@ -373,6 +413,10 @@ impl AgentLoop {
                 // Push tool result message to history
                 messages.push(tool_result_message(&call.id, &tool_result));
             }
+
+            // Surface unread targeted board messages after this tool round so
+            // the agent sees direct messages before its next think step.
+            notify_targeted_unread(self.board_store.as_ref(), &self.agent_id, messages);
         }
 
         self.emit(AgentEvent::AgentCapReached {
@@ -392,11 +436,57 @@ mod tests {
             agent_identity_message,
             build_agent_body,
             drain_steer_messages,
+            notify_targeted_unread,
             should_prepend_skill_instructions,
         },
         crate::config::SkillOverride,
-        serde_json::json,
+        serde_json::{Value, json},
+        tempfile::TempDir,
     };
+
+    #[test]
+    fn notify_targeted_unread_appends_notice_and_marks_read() {
+        let tmp = TempDir::new().unwrap();
+        let board = crate::persist::BoardStore {
+            workspace_root: tmp.path().to_path_buf(),
+            global_path:    tmp.path().join("global.json"),
+        };
+        board
+            .append_workspace_message(crate::persist::BoardMessage {
+                id:            1,
+                sender:        "alice".to_string(),
+                timestamp:     1,
+                text:          "hello a".to_string(),
+                target_agents: vec!["a".to_string()],
+            })
+            .unwrap();
+
+        let mut messages: Vec<Value> = vec![];
+        notify_targeted_unread(Some(&board), "a", &mut messages);
+        assert_eq!(messages.len(), 1);
+        let content = messages[0]["content"].as_str().unwrap();
+        assert!(content.contains("unread targeted messages"), "{content}");
+        assert!(content.contains("hello a"), "{content}");
+
+        // Notified once: a second call appends nothing.
+        notify_targeted_unread(Some(&board), "a", &mut messages);
+        assert_eq!(messages.len(), 1);
+    }
+
+    #[test]
+    fn notify_targeted_unread_noop_without_board_or_messages() {
+        let mut messages: Vec<Value> = vec![];
+        notify_targeted_unread(None, "a", &mut messages);
+        assert!(messages.is_empty());
+
+        let tmp = TempDir::new().unwrap();
+        let board = crate::persist::BoardStore {
+            workspace_root: tmp.path().to_path_buf(),
+            global_path:    tmp.path().join("global.json"),
+        };
+        notify_targeted_unread(Some(&board), "a", &mut messages);
+        assert!(messages.is_empty());
+    }
 
     #[test]
     fn build_agent_body_injects_reasoning_effort_when_set() {

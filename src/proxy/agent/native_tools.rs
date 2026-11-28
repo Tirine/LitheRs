@@ -526,9 +526,10 @@ impl Tool for BoardTool {
                     "type": "string",
                     "description": "Sender (default 'agent')."
                 },
-                "target_agent": {
-                    "type": "string",
-                    "description": "Send directly to this agent (optional)."
+                "target_agents": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Recipient agent ids; empty or absent broadcasts to everyone."
                 }
             },
             "required": ["action", "scope"]
@@ -568,10 +569,15 @@ impl Tool for BoardTool {
                     .get("sender")
                     .and_then(|v| v.as_str())
                     .unwrap_or("agent");
-                let target_agent = args
-                    .get("target_agent")
-                    .and_then(|v| v.as_str())
-                    .map(String::from);
+                let target_agents: Vec<String> = args
+                    .get("target_agents")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let id = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
@@ -585,7 +591,7 @@ impl Tool for BoardTool {
                     sender: sender.to_string(),
                     timestamp,
                     text: text.to_string(),
-                    target_agent,
+                    target_agents,
                 };
                 if scope == "workspace" {
                     self.board_store
@@ -974,6 +980,26 @@ mod tests {
             .unwrap();
         let msgs: Vec<crate::persist::BoardMessage> = serde_json::from_str(&res).unwrap();
         assert!(msgs.is_empty());
+
+        // Multiple recipients: post to two agents and verify both are stored.
+        let res = tool
+            .execute(&json!({
+                "action": "post",
+                "scope": "workspace",
+                "text": "hi alpha",
+                "target_agents": ["alpha", "beta"]
+            }))
+            .unwrap();
+        assert!(res.contains("posted message"));
+        let res = tool
+            .execute(&json!({"action": "read", "scope": "workspace"}))
+            .unwrap();
+        let msgs: Vec<crate::persist::BoardMessage> = serde_json::from_str(&res).unwrap();
+        let m = msgs.iter().find(|m| m.text == "hi alpha").unwrap();
+        assert_eq!(
+            m.target_agents,
+            vec!["alpha".to_string(), "beta".to_string()]
+        );
 
         // Unknown actions and missing required args are rejected.
         let err = tool

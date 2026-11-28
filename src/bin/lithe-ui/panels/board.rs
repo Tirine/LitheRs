@@ -52,8 +52,8 @@ impl LitheApp {
                         ui.horizontal(|ui| {
                             ui.strong(&m.sender);
                             ui.small(format!("[{}]", m.id));
-                            if let Some(target) = &m.target_agent {
-                                ui.small(format!("-> {}", target));
+                            for target in &m.target_agents {
+                                ui.small(format!("-> {target}"));
                             }
                         });
                         ui.label(&m.text);
@@ -86,7 +86,7 @@ impl LitheApp {
                     sender: "user".to_string(),
                     timestamp,
                     text,
-                    target_agent: None,
+                    target_agents: Vec::new(),
                 };
                 let _ = match self.board_state.scope {
                     BoardScope::Workspace => store.append_workspace_message(msg),

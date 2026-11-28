@@ -163,6 +163,9 @@ impl LitheApp {
                 cancel: Some(cancel),
                 steer: Some(steer_rx),
                 agent_id,
+                board_store: Some(lithe_rs::persist::BoardStore::new(
+                    self.workspace.root.clone(),
+                )),
             },
         );
         self.active_abort = Some(abort);

@@ -86,12 +86,13 @@ pub fn spawn_signature_writer(
 /// Board message for workspace and global communication.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BoardMessage {
-    pub id:           u64,
-    pub sender:       String,
-    pub timestamp:    i64,
-    pub text:         String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_agent: Option<String>,
+    pub id:            u64,
+    pub sender:        String,
+    pub timestamp:     i64,
+    pub text:          String,
+    /// Recipient agent ids; empty means broadcast to everyone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_agents: Vec<String>,
 }
 
 /// Board storage for workspace and global communication.
@@ -152,5 +153,170 @@ impl BoardStore {
         std::fs::write(&tmp, serde_json::to_vec_pretty(&messages)?)?;
         std::fs::rename(&tmp, &self.global_path)?;
         Ok(())
+    }
+
+    /// Messages on either board targeted at `agent_id` with id above the
+    /// agent's read watermark, sorted by id (deterministic). The `String` is
+    /// the scope label ("workspace"/"global").
+    pub fn unread_targeted(&self, agent_id: &str) -> anyhow::Result<Vec<(String, BoardMessage)>> {
+        let mut out = Vec::new();
+        for (scope, path, read_path) in self.board_files() {
+            if !path.exists() {
+                continue;
+            }
+            let messages: Vec<BoardMessage> =
+                serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+            let mark = read_marks(&read_path).get(agent_id).copied().unwrap_or(0);
+            for m in messages {
+                if m.target_agents.iter().any(|t| t == agent_id) && m.id > mark {
+                    out.push((scope.clone(), m));
+                }
+            }
+        }
+        out.sort_by_key(|(_, m)| m.id);
+        Ok(out)
+    }
+
+    /// Advance the agent's read watermark on each board to the highest id of
+    /// messages targeted at that agent. Broadcast messages never advance the
+    /// watermark, so a later-arriving targeted message is never skipped.
+    pub fn mark_targeted_read(&self, agent_id: &str) -> anyhow::Result<()> {
+        for (_, path, read_path) in self.board_files() {
+            if !path.exists() {
+                continue;
+            }
+            let messages: Vec<BoardMessage> =
+                serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+            let Some(max_targeted) = messages
+                .iter()
+                .filter(|m| m.target_agents.iter().any(|t| t == agent_id))
+                .map(|m| m.id)
+                .max()
+            else {
+                continue;
+            };
+            let mut marks = read_marks(&read_path);
+            let entry = marks.entry(agent_id.to_string()).or_insert(0);
+            *entry = (*entry).max(max_targeted);
+            write_marks(&read_path, &marks)?;
+        }
+        Ok(())
+    }
+
+    /// The (scope label, board file, read-marks file) triple for both boards.
+    fn board_files(&self) -> [(String, PathBuf, PathBuf); 2] {
+        let ws_dir = self.workspace_root.join(".lithe_boards");
+        [
+            (
+                "workspace".to_string(),
+                ws_dir.join("workspace_board.json"),
+                ws_dir.join("workspace_read_state.json"),
+            ),
+            (
+                "global".to_string(),
+                self.global_path.clone(),
+                PathBuf::from(format!("{}_read_state", self.global_path.display())),
+            ),
+        ]
+    }
+}
+
+/// Load a board's per-agent read watermark map; a missing file yields empty.
+fn read_marks(path: &Path) -> HashMap<String, u64> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Atomically write a board's per-agent read watermark map (temp + rename).
+fn write_marks(path: &Path, marks: &HashMap<String, u64>) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(marks)?)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use {super::*, tempfile::TempDir};
+
+    fn board_message(id: u64, sender: &str, targets: &[&str]) -> BoardMessage {
+        BoardMessage {
+            id,
+            sender: sender.to_string(),
+            timestamp: id as i64,
+            text: format!("msg {id}"),
+            target_agents: targets.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn store(tmp: &TempDir) -> BoardStore {
+        BoardStore {
+            workspace_root: tmp.path().to_path_buf(),
+            global_path:    tmp.path().join("global.json"),
+        }
+    }
+
+    #[test]
+    fn unread_targeted_reports_only_recipient_messages() {
+        let tmp = TempDir::new().unwrap();
+        let s = store(&tmp);
+        s.append_workspace_message(board_message(1, "alice", &["a"]))
+            .unwrap();
+        s.append_workspace_message(board_message(2, "alice", &[]))
+            .unwrap();
+
+        let unread = s.unread_targeted("a").unwrap();
+        assert_eq!(unread.len(), 1);
+        assert_eq!(unread[0].0, "workspace");
+        assert_eq!(unread[0].1.id, 1);
+        // A non-recipient sees nothing; broadcast is not targeted.
+        assert!(s.unread_targeted("b").unwrap().is_empty());
+    }
+
+    #[test]
+    fn targeted_read_is_per_agent_and_covers_both_boards() {
+        let tmp = TempDir::new().unwrap();
+        let s = store(&tmp);
+        s.append_workspace_message(board_message(1, "alice", &["a", "b"]))
+            .unwrap();
+        s.append_global_message(board_message(3, "bob", &["a"]))
+            .unwrap();
+
+        assert_eq!(s.unread_targeted("a").unwrap().len(), 2);
+        assert_eq!(s.unread_targeted("b").unwrap().len(), 1);
+
+        s.mark_targeted_read("a").unwrap();
+        assert!(s.unread_targeted("a").unwrap().is_empty());
+        // b's own unread message is unaffected.
+        assert_eq!(s.unread_targeted("b").unwrap().len(), 1);
+        // Marking again is a no-op.
+        s.mark_targeted_read("a").unwrap();
+        assert!(s.unread_targeted("a").unwrap().is_empty());
+    }
+
+    #[test]
+    fn watermark_never_skips_later_targeted_message() {
+        let tmp = TempDir::new().unwrap();
+        let s = store(&tmp);
+        // Targeted id 5, then a broadcast with a higher id, then another
+        // targeted message appended later with a lower id. The watermark must
+        // follow targeted messages, not the overall max, or id 7 would be
+        // skipped.
+        s.append_workspace_message(board_message(5, "a", &["x"]))
+            .unwrap();
+        s.append_workspace_message(board_message(10, "a", &[]))
+            .unwrap();
+        s.mark_targeted_read("x").unwrap();
+        s.append_workspace_message(board_message(7, "b", &["x"]))
+            .unwrap();
+
+        let unread = s.unread_targeted("x").unwrap();
+        assert_eq!(unread.len(), 1);
+        assert_eq!(unread[0].1.id, 7);
     }
 }

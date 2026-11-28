@@ -2800,6 +2800,15 @@ distinct from session chat history and the Agent Events timeline.
   - [x] 77.4.2 Manual smoke: have two agent runs exchange a workspace note;
         confirm another workspace cannot see it, then exchange a global note and
         confirm it remains visible after switching workspaces.
+- [x] 77.5 — Targeted messages & unread notifications (2026-11-28)
+  - [x] 77.5.1 `board` post accepts `target_agents` (array of recipient agent
+        ids; empty or absent broadcasts). `BoardMessage` stores the array; the
+        UI board panel lists every recipient.
+  - [x] 77.5.2 Per-agent read watermarks per board (workspace + global). The
+        agent loop checks for unread targeted messages after each tool-call
+        round, appends a system notice naming sender and text, and marks them
+        read. Broadcast messages never advance a watermark, so a later-arriving
+        targeted message is never skipped. Tests: persist board watermark suite + `notify_targeted_unread_appends_notice_and_marks_read`.
 
 ## Phase 78 — Agent File Claiming (via `write_file`)
 
