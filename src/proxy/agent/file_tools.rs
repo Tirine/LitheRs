@@ -67,7 +67,7 @@ impl Tool for ReadFileTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Relative path to the file to read."
+                    "description": "Relative path to the file."
                 }
             },
             "required": ["path"]
@@ -125,11 +125,11 @@ impl Tool for WriteFileTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Relative path to the file to write."
+                    "description": "Relative path to the file."
                 },
                 "content": {
                     "type": "string",
-                    "description": "Text content to write into the file."
+                    "description": "Text to write."
                 }
             },
             "required": ["path", "content"]

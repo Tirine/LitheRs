@@ -2876,9 +2876,11 @@ tool/skill definitions, and compaction frequency.
         unnecessary JSON schema fields) without breaking model tool-calling
         capability.
         Trimmed verbose descriptions across all native tools (files, search,
-        list, run_command, boards, claims). Result: 3,980 → 3,623 B (≈995 →
-        ≈905 tokens/request). Schema structure (`type`/`required`/`enum`/
-        `minimum`) intentionally untouched; only prose was shortened.
+        list, run_command, boards, claims), then a second pass removed
+        remaining filler (rule-04 style) and an empty `required` array.
+        Result: 3,980 → 3,501 B (≈995 → ≈875 tokens/request). Schema
+        structure (`type`/`required`/`enum`/`minimum`) intentionally
+        untouched; only prose was shortened.
   - [x] 80.2.2 Implement partial/incremental compaction or on-demand tool/skill
         loading (e.g., expose only tools needed for the current turn).
         On-demand tool selection is delivered by Phase 79 agent profiles

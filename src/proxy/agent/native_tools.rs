@@ -86,9 +86,7 @@ impl ListDirTool {
 impl Tool for ListDirTool {
     fn name(&self) -> &str { "list_dir" }
 
-    fn description(&self) -> &str {
-        "List files/directories under the workspace root, up to a depth."
-    }
+    fn description(&self) -> &str { "List files/directories under the workspace root." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -103,8 +101,7 @@ impl Tool for ListDirTool {
                     "description": "Recursion depth (default 2).",
                     "minimum": 0
                 }
-            },
-            "required": []
+            }
         })
     }
 
@@ -133,9 +130,7 @@ impl SearchTool {
 impl Tool for SearchTool {
     fn name(&self) -> &str { "search" }
 
-    fn description(&self) -> &str {
-        "Search workspace file contents with a regex; results are capped."
-    }
+    fn description(&self) -> &str { "Search workspace file contents with a regex." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -269,9 +264,7 @@ impl RunCommandTool {
 impl Tool for RunCommandTool {
     fn name(&self) -> &str { "run_command" }
 
-    fn description(&self) -> &str {
-        "Run a shell command in the workspace root; output is captured."
-    }
+    fn description(&self) -> &str { "Run a shell command in the workspace root." }
 
     fn parameters_schema(&self) -> Value {
         json!({
@@ -279,7 +272,7 @@ impl Tool for RunCommandTool {
             "properties": {
                 "command": {
                     "type": "string",
-                    "description": "Shell command to run."
+                    "description": "Command to run."
                 },
                 "timeout_secs": {
                     "type": "integer",
@@ -562,7 +555,7 @@ impl Tool for PostBoardTool {
                 },
                 "text": {
                     "type": "string",
-                    "description": "Message text to post."
+                    "description": "Text to post."
                 },
                 "sender": {
                     "type": "string",
