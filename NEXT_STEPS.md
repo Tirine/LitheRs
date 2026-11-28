@@ -3015,6 +3015,79 @@ current `HashSet` uses are small session/UI state), `BitSet` flags for fixed
 universes, string interning for repeated model/tool identifiers — see
 “Embedded container candidates (2026-11-28)” for triggers before building.
 
+## Phase 83 — Mix-model routing investigation & fixes (2026-11-28)
+
+Goal: harden mix-mode model selection against concurrency races and
+inconsistent fit checks found while tracing the mix dataflow (src/router.rs,
+src/proxy/mod.rs, src/proxy/reserve.rs). Items 2 (small-context-window-first
+pick), 3 (probe without `fits_context`), and 5 (explicit-model buffering) from
+that review are intended behavior and are not tracked here.
+
+- [ ] 83.1 — Retry `reserve` across candidates instead of falling through.
+      In `Router::select` (src/router.rs:813-829) and `Router::select_any`
+      (src/router.rs:971-986), a failed `reserve(&pick, …)` falls straight to
+      the unlimited fallback or `Blocked`, even when other limited candidates
+      still have headroom. Reorder candidates by load ranking, try `reserve`
+      on each, and only fall through when none succeeds.
+- [ ] 83.2 — Post-buffer fit re-check. When `buffer_eligible` triggers
+      (src/proxy/mod.rs:703-742), the rebuilt body is forwarded without the
+      `fits_any_mix_response(rebuilt_tokens)` guard the compaction path uses;
+      a summary plus preserved tail that still exceeds every response window
+      either errors upstream or blocks until `max_wait_secs`. Apply the same
+      re-check and fall back to the original body on miss.
+- [ ] 83.3 — Decouple the round-robin cursors. `ANY_CURSOR` is shared by
+      `pick_least_loaded` and the unlimited fallback (src/router.rs:971-1006)
+      and advances even when `reserve` fails, so reselection can skew across
+      list boundaries. Use distinct cursor keys per path, or freeze the cursor
+      on failed reserves, and add a test asserting fair cycling under mixed
+      limited/unlimited availability.
+- [ ] 83.4 — Align the output-reserve cap. Both `estimate_tokens` and
+      `estimate_conversation_tokens` clamp the `max_tokens` contribution via
+      `reserve.min(4096)` (src/proxy/mod.rs:437-456); requests declaring a
+      larger output budget are underestimated. Document the cap or raise it to
+      the configured per-model ceiling, and note the chars/4 heuristic in the
+      config docs.
+- [ ] 83.5 — Audit all `while` loops across the codebase and list any that
+      are de facto range `for` loops as conversion subtasks below; run the
+      focused unit tests after each conversion.
+  - [ ] 83.5.0 — Look through the whole codebase and add findings to this list
+  - [ ] 83.5.1 — `find_sse_event_end`
+        (src/proxy/sse.rs:37-53 → `data.windows(2)` + `enumerate()`)
+  - [ ] 83.5.2 — `ObjectPool::new`/`clear` (src/utils/object_pool.rs:21-27,
+        105-120)
+  - [ ] 83.5.3 — `IntrusiveList::new` (src/utils/intrusive_list.rs:35-41)
+  - [ ] 83.5.4 — `locate_skill_overrides` (src/proxy/config_edit.rs:84-267,
+        higher risk)
+- [ ] 83.6 — Overengineered-vs-builtin audit: flag hand-rolled logic with a
+      std or maintained-crate equivalent.
+  - [ ] 83.6.0 — Look through the whole codebase and add findings to this list
+  - [ ] 83.6.1 — `locate_skill_overrides`
+        is a hand-rolled JSONC scanner (src/proxy/config_edit.rs:84-267) —
+        evaluate a maintained JSONC parser instead of keeping custom
+        comment/string/nesting state. The unused-container question is tracked
+        separately in 83.7.
+- [x] 83.7 — Keep the standalone fixed containers (`Arena`, `ObjectPool`,
+      `FixedHeap`, `RingBuffer`, `IntrusiveList`) as reusable library surface
+      for other projects; no removal (decided 2026-11-28). Adoption scan
+      done the same day: only `RingBuffer` has a current fit here —
+      `TimelineState.events` (`src/bin/lithe-ui/main.rs:385-395`) appends an
+      `AgentEvent` per frame with no cap, so a `RingBuffer<AgentEvent, N>`
+      in overwrite mode bounds session memory to the last N events.
+      `ObjectPool`/`FixedHeap`/`Arena`/`IntrusiveList` have no grounded
+      hot-path site (no priority-queue need, no std `LinkedList`, no
+      bump-allocation consumer); revisit when one appears. The written
+      record names no original consumers; the single recorded candidate
+      (`RingBuffer` for the SSE reassembly tail) was removed as dead in U4
+      and is not resurrected. Adjacent finding: `select`/`select_any`
+      rebuild `cooled_down_keys`/`relay_failed_keys` `HashSet` per request
+      (src/router.rs:345-349, 437-441) — a caching candidate, not a
+      fixed-container job.
+- [ ] 83.8 — Adopt `RingBuffer` for the agent-event timeline: pick `N`
+      (budgets.rs const), replace `TimelineState.events` `VecDeque` with
+      `RingBuffer<AgentEvent, N>` overwrite mode, confirm timeline rendering
+      and raw/details views tolerate eviction, and add a unit test asserting
+      the last-N retention boundary.
+
 ## Review follow-ups (2026-11-21 code review verdict)
 
 Goal: address findings from the read-only full review of everything since the
