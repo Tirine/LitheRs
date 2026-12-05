@@ -1,5 +1,5 @@
 use {
-    crate::utils::deque::{FixedDeque, HybridDeque},
+    crate::deque::{FixedDeque, HybridDeque},
     std::collections::VecDeque,
 };
 

@@ -143,5 +143,5 @@ impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for ObjectPool<T, N> {
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/object_pool.rs");
+    include!("../tests/unit/object_pool.rs");
 }

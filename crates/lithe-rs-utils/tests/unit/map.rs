@@ -1,5 +1,5 @@
 use {
-    crate::utils::map::{FixedMap, HybridMap},
+    crate::map::{FixedMap, HybridMap},
     std::collections::HashMap as StdMap,
 };
 

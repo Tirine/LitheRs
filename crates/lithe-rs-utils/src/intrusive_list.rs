@@ -312,5 +312,5 @@ impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for IntrusiveList<T, N>
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/intrusive_list.rs");
+    include!("../tests/unit/intrusive_list.rs");
 }

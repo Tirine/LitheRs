@@ -1,20 +1,8 @@
-//! Build-time budget manifest: the fixed set of stack-resident objects.
-//!
-//! Single source of truth for inline capacities. Each named object lives
-//! here; setting its cap to `0` makes it heap-only (the alias resolves to
-//! the plain heap type). The actual sizes of the resident container structs
-//! are asserted in `tests/unit/budgets.rs` to stay within a documented
-//! per-call stack budget.
+//! Proxy/UI budget extensions on top of the generic `lithe-rs-utils`
+//! manifest. The generic spill constants are re-exported from the crate so
+//! `crate::utils::budgets::spill_capacity` continues to resolve.
 
-/// Spill growth factor, as a percentage of the inline capacity, used when a
-/// hybrid container first moves its contents to the heap (200 = 2× inline).
-pub const SPILL_GROWTH_PERCENT: usize = 200;
-
-/// Heap capacity reserved when a hybrid container spills, derived from the
-/// configured [`SPILL_GROWTH_PERCENT`].
-pub const fn spill_capacity(inline_capacity: usize) -> usize {
-    inline_capacity * SPILL_GROWTH_PERCENT / 100
-}
+pub use lithe_rs_utils::budgets::{SPILL_GROWTH_PERCENT, spill_capacity};
 
 pub mod proxy {
     /// Event ring per sliding rate-limit window (requests + tokens).

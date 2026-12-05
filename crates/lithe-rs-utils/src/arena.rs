@@ -79,5 +79,5 @@ impl<T: std::fmt::Debug, const N: usize> std::fmt::Debug for Arena<T, N> {
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/arena.rs");
+    include!("../tests/unit/arena.rs");
 }

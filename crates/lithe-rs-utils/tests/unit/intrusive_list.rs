@@ -1,5 +1,5 @@
 use {
-    crate::utils::intrusive_list::IntrusiveList,
+    crate::intrusive_list::IntrusiveList,
     std::collections::{HashMap, VecDeque},
 };
 

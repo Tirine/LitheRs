@@ -8,4 +8,7 @@ conf*.json
 .lithe_sessions/
 
 test*
+!crates/lithe-rs-utils/tests/
+!crates/lithe-rs-utils/tests/unit/
+!crates/lithe-rs-utils/tests/unit/*
 .aider*

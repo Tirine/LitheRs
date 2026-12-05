@@ -1,5 +1,5 @@
 use {
-    crate::utils::vec::{FixedVec, HybridVec},
+    crate::vec::{FixedVec, HybridVec},
     std::vec::Vec as StdVec,
 };
 

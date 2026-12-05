@@ -1,4 +1,4 @@
-use crate::utils::ring_buffer::RingBuffer;
+use crate::ring_buffer::RingBuffer;
 
 #[test]
 fn ring_buffer_push_reject_policy() {

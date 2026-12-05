@@ -6,7 +6,7 @@
 //! - `HybridVec<T, const N: usize>` uses stack storage while `len <= N`,
 //!   spilling to `std::vec::Vec<T>` on the heap when `len > N`. When `N == 0`,
 //!   it acts as a heap-only vector. Spill growth follows
-//!   [`crate::utils::budgets::spill_capacity`].
+//!   [`crate::budgets::spill_capacity`].
 //!
 //! Tradeoff: hybrid containers always carry their inline `[MaybeUninit<T>; N]`
 //! storage, even after spilling. Struct size is fixed by `N` and independent of
@@ -242,7 +242,7 @@ impl<T, const N: usize> HybridVec<T, N> {
             },
         };
         if let Some((inline, value)) = spilled {
-            let mut v = std::vec::Vec::with_capacity(crate::utils::budgets::spill_capacity(N));
+            let mut v = std::vec::Vec::with_capacity(crate::budgets::spill_capacity(N));
             v.extend(inline);
             v.push(value);
             self.state = HybridState::Spill(v);
@@ -378,5 +378,5 @@ impl<'a, T, const N: usize> IntoIterator for &'a mut HybridVec<T, N> {
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/vec.rs");
+    include!("../tests/unit/vec.rs");
 }

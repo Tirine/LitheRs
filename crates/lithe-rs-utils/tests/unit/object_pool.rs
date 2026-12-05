@@ -1,4 +1,4 @@
-use crate::utils::object_pool::ObjectPool;
+use crate::object_pool::ObjectPool;
 
 #[test]
 fn object_pool_basic_operations() {

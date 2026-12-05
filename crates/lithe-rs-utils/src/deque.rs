@@ -7,7 +7,7 @@
 //! - `HybridDeque<T, const N: usize>` uses stack storage while `len <= N`,
 //!   spilling to `std::collections::VecDeque<T>` on the heap when `len > N`.
 //!   When `N == 0`, it acts as a heap-only deque. Spill growth follows
-//!   [`crate::utils::budgets::spill_capacity`].
+//!   [`crate::budgets::spill_capacity`].
 //!
 //! Tradeoff: hybrid containers always carry their inline `[MaybeUninit<T>; N]`
 //! storage, even after spilling. Struct size is fixed by `N` and independent of
@@ -347,8 +347,7 @@ impl<T, const N: usize> HybridDeque<T, N> {
                 match fd.push_back(value) {
                     Ok(()) => {},
                     Err(val) => {
-                        let mut vd =
-                            VecDeque::with_capacity(crate::utils::budgets::spill_capacity(N));
+                        let mut vd = VecDeque::with_capacity(crate::budgets::spill_capacity(N));
                         while let Some(v) = fd.pop_front() {
                             vd.push_back(v);
                         }
@@ -371,8 +370,7 @@ impl<T, const N: usize> HybridDeque<T, N> {
                 match fd.push_front(value) {
                     Ok(()) => {},
                     Err(val) => {
-                        let mut vd =
-                            VecDeque::with_capacity(crate::utils::budgets::spill_capacity(N));
+                        let mut vd = VecDeque::with_capacity(crate::budgets::spill_capacity(N));
                         while let Some(v) = fd.pop_front() {
                             vd.push_back(v);
                         }
@@ -575,5 +573,5 @@ impl<'a, T, const N: usize> IntoIterator for &'a mut HybridDeque<T, N> {
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/deque.rs");
+    include!("../tests/unit/deque.rs");
 }

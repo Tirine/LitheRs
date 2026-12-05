@@ -3,7 +3,11 @@ name = "lithe-rs"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["crates/lithe-rs-utils"]
+
 [dependencies]
+lithe-rs-utils = { path = "crates/lithe-rs-utils" }
 anyhow = "1.0.104"
 axum = "0.8.9"
 bytes = "1.12.2"
@@ -40,7 +44,7 @@ name = "mcp-echo-server"
 path = "src/bin/mcp-echo-server.rs"
 
 [[bench]]
-name = "utils_containers"
+name = "limiter"
 harness = false
 test = false
 

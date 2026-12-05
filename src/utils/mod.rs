@@ -1,31 +1,27 @@
-//! Build-time budget manifest and embedded-friendly containers.
+//! Facade over the standalone `lithe-rs-utils` crate (Phase 85).
 //!
-//! This module hosts the dual-backed containers from the U-series plan:
-//! inline (stack) storage up to a per-object capacity declared in
-//! [`budgets`], spilling to the heap beyond it. Each submodule documents its
-//! overflow policy. The manifest is the only source of capacities; use the
-//! generated-style aliases rather than raw numbers.
+//! The embedded-friendly containers live in the reusable `lithe-rs-utils`
+//! crate (`crates/lithe-rs-utils`); this module re-exports them so existing
+//! `crate::utils::…` paths keep working, and adds the proxy/UI-specific
+//! budget manifest that is not part of the reusable crate.
 //!
-//! - [`arena`] — `Arena` (fixed-capacity bump allocator).
-//! - [`buf`] — `StackBuf` (fixed stack `fmt::Write` buffer).
-//! - [`deque`] — `FixedDeque` and `HybridDeque`.
-//! - [`heap`] — `FixedHeap` (fixed-capacity max-heap).
-//! - [`intrusive_list`] — `IntrusiveList` (fixed-capacity intrusive
-//!   doubly-linked list).
-//! - [`map`] — `FixedMap` and `HybridMap`.
-//! - [`object_pool`] — `ObjectPool` (fixed-capacity object pool).
-//! - [`ring_buffer`] — `RingBuffer` (fixed; reject or overwrite on full).
-//! - [`string`] — `HybridString` (inline small string, heap spill).
-//! - [`vec`] — `FixedVec` and `HybridVec`.
+//! - [`budgets`] — proxy/UI budget extensions plus the crate's generic spill
+//!   constants.
+//! - All container modules (`:arena`, `buf`, `deque`, `heap`, `intrusive_list`,
+//!   `map`, `object_pool`, `ring_buffer`, `string`, `vec`) come from
+//!   `lithe_rs_utils`.
 
-pub mod arena;
+pub use lithe_rs_utils::{
+    arena,
+    buf,
+    deque,
+    heap,
+    intrusive_list,
+    map,
+    object_pool,
+    ring_buffer,
+    string,
+    vec,
+};
+
 pub mod budgets;
-pub mod buf;
-pub mod deque;
-pub mod heap;
-pub mod intrusive_list;
-pub mod map;
-pub mod object_pool;
-pub mod ring_buffer;
-pub mod string;
-pub mod vec;

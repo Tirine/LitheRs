@@ -35,3 +35,29 @@ configurable via `budgets::SPILL_GROWTH_PERCENT`.
 - [x] U4 — Port `SlidingWindow` (rate limiter).
 - [x] U5 — `HybridMap`/`FixedMap` (dual-backed map).
 - [x] U6 — `FixedHeap`, `ObjectPool`, `Arena`, `IntrusiveList`.
+
+## Reuse path (Phase 85)
+
+The embedded-friendly containers ship as the standalone crate
+`lithe-rs-utils` (workspace member `crates/lithe-rs-utils`, version 0.1.0,
+std-only, no runtime dependencies). Other projects depend on the crate without
+pulling in the proxy stack:
+
+```toml
+[dependencies]
+lithe-rs-utils = { path = "../LitheRs/crates/lithe-rs-utils" } # or git = ...
+```
+
+Consumers declare their own capacities; only the generic spill constants come
+from the crate:
+
+```rust
+use lithe_rs_utils::budgets::{SPILL_GROWTH_PERCENT, spill_capacity};
+
+// Application-specific budgets stay in the consumer.
+const SEARCH_RESULTS: usize = 64;
+```
+
+Run the crate's gates from the repo root:
+`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
+&& cargo test --workspace --lib`.

@@ -2462,6 +2462,7 @@ dependencies = [
  "ignore",
  "laxjson",
  "libc",
+ "lithe-rs-utils",
  "notify",
  "notify-rust",
  "opentelemetry",
@@ -2479,6 +2480,14 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "lithe-rs-utils"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "serde_json",
 ]
 
 [[package]]

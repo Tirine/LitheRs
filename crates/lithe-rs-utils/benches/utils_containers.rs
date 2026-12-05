@@ -12,25 +12,22 @@
 
 use {
     criterion::{BatchSize, Criterion},
-    lithe_rs::{
-        limiter::{Limiter, Limits, RateLimit},
-        utils::{
-            arena::Arena,
-            buf::StackBuf,
-            deque::{FixedDeque, HybridDeque},
-            heap::FixedHeap,
-            intrusive_list::IntrusiveList,
-            map::{FixedMap, HybridMap},
-            object_pool::ObjectPool,
-            ring_buffer::RingBuffer,
-            string::HybridString,
-            vec::{FixedVec, HybridVec},
-        },
+    lithe_rs_utils::{
+        arena::Arena,
+        buf::StackBuf,
+        deque::{FixedDeque, HybridDeque},
+        heap::FixedHeap,
+        intrusive_list::IntrusiveList,
+        map::{FixedMap, HybridMap},
+        object_pool::ObjectPool,
+        ring_buffer::RingBuffer,
+        string::HybridString,
+        vec::{FixedVec, HybridVec},
     },
     std::{
         collections::{BinaryHeap, HashMap, LinkedList, VecDeque},
         hint::black_box,
-        time::{Duration, Instant},
+        time::Duration,
     },
 };
 
@@ -101,7 +98,6 @@ fn report_struct_sizes() {
         size_of::<IntrusiveList<u64, N>>()
     );
     println!("Arena<u64, {N}>             {}", size_of::<Arena<u64, N>>());
-    println!("Limiter                    {}", size_of::<Limiter>());
     println!("=================================================\n");
 }
 
@@ -523,32 +519,6 @@ fn bench_buf_stack_write_label(c: &mut Criterion) {
     group.finish();
 }
 
-fn bench_limiter_hot_path(c: &mut Criterion) {
-    const OPS: usize = 64;
-    let limits = Limits {
-        requests: vec![RateLimit {
-            value: 100_000,
-            time:  60.0,
-        }],
-        tokens:   vec![],
-    };
-    c.benchmark_group("limiter/record_request_and_availability")
-        .bench_function("Limiter", |b| {
-            b.iter_batched(
-                || Limiter::new(limits.clone()),
-                |mut l| {
-                    for i in 0..OPS {
-                        let now = Instant::now() + Duration::from_millis(i as u64);
-                        black_box(l.availability(now, 100, 600.0));
-                        l.record_request(now);
-                    }
-                    black_box(l)
-                },
-                BatchSize::SmallInput,
-            )
-        });
-}
-
 fn main() {
     report_struct_sizes();
     let mut c = Criterion::default()
@@ -568,6 +538,5 @@ fn main() {
     bench_intrusive_list_push_pop(&mut c);
     bench_string_hybrid_inline_push(&mut c);
     bench_buf_stack_write_label(&mut c);
-    bench_limiter_hot_path(&mut c);
     c.final_summary();
 }

@@ -181,5 +181,5 @@ impl<T: Ord, const N: usize> IntoIterator for FixedHeap<T, N> {
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/heap.rs");
+    include!("../tests/unit/heap.rs");
 }

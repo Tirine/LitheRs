@@ -3153,18 +3153,18 @@ the module is self-contained and `std`-only (only imports `std`/`core`), but it
 ships inside the `lithe-rs` crate, so a dependency pulls axum/reqwest/eframe/
 tokio and the whole proxy.
 
-- [ ] 85.1 — Create the standalone crate: `crates/lithe-rs-utils/` (workspace
+- [x] 85.1 — Create the standalone crate: `crates/lithe-rs-utils/` (workspace
       member) or a new repo. Move the 11 module files (`arena.rs`, `buf.rs`,
       `budgets.rs`, `deque.rs`, `heap.rs`, `intrusive_list.rs`, `map.rs`,
       `object_pool.rs`, `ring_buffer.rs`, `string.rs`, `vec.rs`, `mod.rs`).
       `Cargo.toml` with `edition = 2024`, no runtime `[dependencies]`
       (std-only), dev-deps only what the moved tests need.
-- [ ] 85.2 — Move the unit tests with the module: `tests/unit/{arena,budgets,
-    buf,deque,heap,intrusive_list,map,object_pool,ring_buffer,string,vec}.rs`
+- [x] 85.2 — Move the unit tests with the module: `tests/unit/{arena,budgets,
+  buf,deque,heap,intrusive_list,map,object_pool,ring_buffer,string,vec}.rs`
       and their `include!` stubs (paths become relative to the new crate).
       Verify `cargo test --lib` in the new crate runs the full container
       suite.
-- [ ] 85.3 — Split the budgets manifest: keep `SPILL_GROWTH_PERCENT` and
+- [x] 85.3 — Split the budgets manifest: keep `SPILL_GROWTH_PERCENT` and
       `spill_capacity` in the crate (generic); remove the proxy-specific
       `budgets::proxy` and `budgets::ui` submodules (LIMITER_*, queue,
       search, pending-tool constants) from the crate — those capacities are
@@ -3172,18 +3172,18 @@ tokio and the whole proxy.
       in the consumer (`lithe-rs` config code) instead. Add crate-level
       defaults or keep the `N`-only API; document that consumers declare
       their own budgets.
-- [ ] 85.4 — Re-point `lithe-rs`: depend on `lithe-rs-utils` via path (or
+- [x] 85.4 — Re-point `lithe-rs`: depend on `lithe-rs-utils` via path (or
       workspace member). Keep `pub mod utils` as a thin facade re-export
       (`pub use lithe_rs_utils::*;`) so the rest of the codebase does not
       churn; the `lithe-rs` budgets module feeds const-generic capacities as
       today. Move `benches/utils_containers.rs` into the new crate and point
       it at the standalone types.
-- [ ] 85.5 — Verification: run the full gates on `lithe-rs` (fmt, clippy
+- [x] 85.5 — Verification: run the full gates on `lithe-rs` (fmt, clippy
       `--all-targets -D warnings`, `cargo test --lib`, integration, UI bins)
       and the new crate (its own fmt/clippy/test + Miri scope `--lib`).
       Record the new crate's version and dependency line so ai-dev can
       consume it (`path =` or `git =`).
-- [ ] 85.6 — Document the reuse path: a short section (README or
+- [x] 85.6 — Document the reuse path: a short section (README or
       `UTILS_SESSION.md`) showing a consumer's `Cargo.toml` and its own
       budgets manifest.
 

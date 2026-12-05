@@ -6,7 +6,7 @@
 //! - `HybridMap<K, V, const N: usize>` uses stack storage while `len <= N`,
 //!   spilling to `std::collections::HashMap<K, V>` on the heap when `len > N`.
 //!   When `N == 0`, it acts as a heap-only map. Spill growth follows
-//!   [`crate::utils::budgets::spill_capacity`].
+//!   [`crate::budgets::spill_capacity`].
 //!
 //! Tradeoff: hybrid containers always carry their inline `[MaybeUninit<(K, V)>;
 //! N]` storage, even after spilling. Struct size is fixed by `N` and
@@ -311,7 +311,7 @@ impl<K: Eq + Hash, V, const N: usize> HybridMap<K, V, N> {
             HybridMapState::Spill(hm) => return hm.insert(key, value),
         };
         let (inline, k, v) = spilled.expect("spill carries the inline map and key");
-        let mut hm = HashMap::with_capacity(crate::utils::budgets::spill_capacity(N));
+        let mut hm = HashMap::with_capacity(crate::budgets::spill_capacity(N));
         for (ik, iv) in inline {
             hm.insert(ik, iv);
         }
@@ -362,5 +362,5 @@ impl<K: std::fmt::Debug, V: std::fmt::Debug, const N: usize> std::fmt::Debug
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/map.rs");
+    include!("../tests/unit/map.rs");
 }

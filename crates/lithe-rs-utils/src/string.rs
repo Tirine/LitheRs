@@ -4,7 +4,7 @@
 //! (`[u8; N]`) and spills to a heap `String` beyond that. When `N == 0` it
 //! acts as a heap-only string. Only whole, valid UTF-8 chunks are ever copied,
 //! so `as_str()` is always valid and never splits a multi-byte character.
-//! Spill growth follows [`crate::utils::budgets::spill_capacity`].
+//! Spill growth follows [`crate::budgets::spill_capacity`].
 //!
 //! Tradeoff: like the other hybrid containers, the inline `[u8; N]` storage is
 //! always carried, even after spilling; struct size is fixed by `N`.
@@ -82,7 +82,7 @@ impl<const N: usize> HybridString<N> {
                     buf[*len..*len + s.len()].copy_from_slice(s.as_bytes());
                     *len += s.len();
                 } else {
-                    let mut heap = String::with_capacity(crate::utils::budgets::spill_capacity(N));
+                    let mut heap = String::with_capacity(crate::budgets::spill_capacity(N));
                     // Safety: `buf[..len]` is valid UTF-8 (see `as_str`).
                     heap.push_str(unsafe { std::str::from_utf8_unchecked(&buf[..*len]) });
                     heap.push_str(s);
@@ -168,5 +168,5 @@ impl<const N: usize> PartialEq<HybridString<N>> for &str {
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/string.rs");
+    include!("../tests/unit/string.rs");
 }

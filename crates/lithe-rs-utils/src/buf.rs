@@ -64,5 +64,5 @@ impl<const N: usize> fmt::Write for StackBuf<N> {
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/buf.rs");
+    include!("../tests/unit/buf.rs");
 }

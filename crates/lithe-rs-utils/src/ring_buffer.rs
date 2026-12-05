@@ -237,5 +237,5 @@ impl<T, const N: usize> IntoIterator for RingBuffer<T, N> {
 
 #[cfg(test)]
 mod tests {
-    include!("../../tests/unit/ring_buffer.rs");
+    include!("../tests/unit/ring_buffer.rs");
 }

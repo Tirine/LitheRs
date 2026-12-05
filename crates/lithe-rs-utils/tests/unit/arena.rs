@@ -1,4 +1,4 @@
-use crate::utils::arena::Arena;
+use crate::arena::Arena;
 
 #[test]
 fn arena_basic_allocation() {

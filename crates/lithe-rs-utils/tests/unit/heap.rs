@@ -1,4 +1,4 @@
-use crate::utils::heap::FixedHeap;
+use crate::heap::FixedHeap;
 
 #[test]
 fn fixed_heap_basic_max_heap_operations() {
