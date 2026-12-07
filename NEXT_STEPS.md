@@ -3160,7 +3160,7 @@ tokio and the whole proxy.
       `Cargo.toml` with `edition = 2024`, no runtime `[dependencies]`
       (std-only), dev-deps only what the moved tests need.
 - [x] 85.2 — Move the unit tests with the module: `tests/unit/{arena,budgets,
-  buf,deque,heap,intrusive_list,map,object_pool,ring_buffer,string,vec}.rs`
+buf,deque,heap,intrusive_list,map,object_pool,ring_buffer,string,vec}.rs`
       and their `include!` stubs (paths become relative to the new crate).
       Verify `cargo test --lib` in the new crate runs the full container
       suite.
@@ -3186,6 +3186,63 @@ tokio and the whole proxy.
 - [x] 85.6 — Document the reuse path: a short section (README or
       `UTILS_SESSION.md`) showing a consumer's `Cargo.toml` and its own
       budgets manifest.
+
+## Phase 86 — Agent-facing partial compaction tool (2026-12-07)
+
+Goal: give the agent (and the UI) a first-class compaction mechanism that is
+separate from the proxy-side `needs_compaction_mix` auto-compaction. It should
+compact toward a goal context size (or percentage), keep the newest turns
+verbatim, and run more often in smaller slices instead of all-or-nothing
+summarization.
+
+### Reference findings (local inspection, 2026-12-07)
+
+- Zed: no agent-facing compaction tool or skill exists locally. Installed
+  extensions (`~/.local/share/zed/extensions/installed`) are language, theme,
+  and snippet packs only; no `SKILL.md` files. The remote Zed repo's
+  `crates/agent/src/tools/` also has no compact tool.
+- VS Code Copilot CLI plugin (`~/.vscode/agent-plugins/`) ships workflow skills
+  (commit, sync, review, merge, troubleshoot, …) and no compaction tool.
+- Mistral Vibe Code and Claude Dev (Cline, `@cline/core`) model compaction as
+  an internal LLM action, not as a tool the agent calls:
+  - `AutomaticCompactionLLMCallAction` (trigger `automatic`) versus
+    `ManualCompactionLLMCallAction` (trigger `manual`, exposed as an
+    `app_server/session/compact` RPC with optional user `instructions` and a
+    `summary` response).
+  - Identity fields: `compaction_id`, `attempt` (retry count), `turn_id`, and
+    `request ∈ {in_context, standalone}`.
+  - Threshold model: per-agent `auto_compact_threshold`, validated to
+    `minimum..maximum < context_window`, with a default derived from model
+    facts; compaction is always on.
+  - Failure/retry: `context_compaction_failed` events, attempt counters, and
+    lowered reasoning for compaction calls (lowest for standalone, a cap of
+    32000 tokens for in-context).
+  - Replacement: the summary replaces the message range (a full new message
+    list is committed), so tail retention is a planning decision, not a
+    consequence of the summarizer.
+- Neither product exposes a compact tool to the model; both treat it as a
+  control-plane action. We want the agent to be able to call it itself.
+
+### Tasks
+
+- [ ] 86.1 — Design the `compact_context` agent tool: JSON schema with a goal
+      (fraction of context or target token count), `keep_tail_turns`, and an
+      optional instruction override. Route it through the existing completion
+      path, flagged internally as compaction purpose.
+- [ ] 86.2 — Goal-based partial compaction in `plan_compaction`/`compact_history`:
+      accept a goal budget plus a verbatim tail reservation; compact older
+      messages in slices; chunk oversized messages into multiple calls instead
+      of truncating them; keep the newest N turns intact.
+- [ ] 86.3 — Separate the two mechanisms: agent-side compaction must be
+      independently enable/disable-able from the mix-mode auto-compaction
+      (`needs_compaction_mix`), and vice versa.
+- [ ] 86.4 — UI: expose a compact action and render compacted summaries in the
+      conversation history (like the reference `context_compacted` entry),
+      distinct from the existing summarize narration.
+- [ ] 86.5 — Verification: unit tests for the goal/partial planner edge cases
+      (empty history, window ≥ history, oversized single message chunking,
+      exact tail preservation); agent-loop smoke for the tool; UI harness
+      smoke for the compact button.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
