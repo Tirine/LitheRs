@@ -3187,20 +3187,21 @@ buf,deque,heap,intrusive_list,map,object_pool,ring_buffer,string,vec}.rs`
       `UTILS_SESSION.md`) showing a consumer's `Cargo.toml` and its own
       budgets manifest.
 
-## Phase 86 — Agent-facing partial compaction tool (2026-12-07)
+## Phase 86 — Agent-loop-requested compaction (2026-12-07)
 
-Goal: give the agent (and the UI) a first-class compaction mechanism that is
-separate from the proxy-side `needs_compaction_mix` auto-compaction. It should
-compact toward a goal context size (or percentage), keep the newest turns
-verbatim, and run more often in smaller slices instead of all-or-nothing
-summarization.
+Goal: let the agent loop request compaction of its own context. Today the loop
+only grows its message array — assistant turns and tool results are appended,
+and the whole history is re-sent to the proxy every iteration. Proxy-side
+auto-compaction only runs in mix mode with compactors configured, so explicit-
+model and agent sessions rise without bound. The loop must be able to request a
+compaction, receive a rebuilt context, and replace its own history with the
+result, so subsequent iterations send the reduced context.
 
 ### Reference findings (local inspection, 2026-12-07)
 
-- Zed: no agent-facing compaction tool or skill exists locally. Installed
-  extensions (`~/.local/share/zed/extensions/installed`) are language, theme,
-  and snippet packs only; no `SKILL.md` files. The remote Zed repo's
-  `crates/agent/src/tools/` also has no compact tool.
+- Zed: no agent-facing compaction tool or skill exists locally; the installed
+  extensions are language/theme/snippet packs only, and the Zed agent tool set
+  has no compact tool.
 - VS Code Copilot CLI plugin (`~/.vscode/agent-plugins/`) ships workflow skills
   (commit, sync, review, merge, troubleshoot, …) and no compaction tool.
 - Mistral Vibe Code and Claude Dev (Cline, `@cline/core`) model compaction as
@@ -3210,39 +3211,41 @@ summarization.
     `app_server/session/compact` RPC with optional user `instructions` and a
     `summary` response).
   - Identity fields: `compaction_id`, `attempt` (retry count), `turn_id`, and
-    `request ∈ {in_context, standalone}`.
+    `request ∈ {in_context, standalone}`; compaction calls run with lowered
+    reasoning (lowest for standalone, 32000-token cap for in-context).
   - Threshold model: per-agent `auto_compact_threshold`, validated to
     `minimum..maximum < context_window`, with a default derived from model
     facts; compaction is always on.
-  - Failure/retry: `context_compaction_failed` events, attempt counters, and
-    lowered reasoning for compaction calls (lowest for standalone, a cap of
-    32000 tokens for in-context).
   - Replacement: the summary replaces the message range (a full new message
     list is committed), so tail retention is a planning decision, not a
     consequence of the summarizer.
 - Neither product exposes a compact tool to the model; both treat it as a
-  control-plane action. We want the agent to be able to call it itself.
+  control-plane action. We want the agent loop to initiate the request itself.
 
 ### Tasks
 
-- [ ] 86.1 — Design the `compact_context` agent tool: JSON schema with a goal
-      (fraction of context or target token count), `keep_tail_turns`, and an
-      optional instruction override. Route it through the existing completion
-      path, flagged internally as compaction purpose.
-- [ ] 86.2 — Goal-based partial compaction in `plan_compaction`/`compact_history`:
-      accept a goal budget plus a verbatim tail reservation; compact older
-      messages in slices; chunk oversized messages into multiple calls instead
-      of truncating them; keep the newest N turns intact.
-- [ ] 86.3 — Separate the two mechanisms: agent-side compaction must be
-      independently enable/disable-able from the mix-mode auto-compaction
-      (`needs_compaction_mix`), and vice versa.
-- [ ] 86.4 — UI: expose a compact action and render compacted summaries in the
-      conversation history (like the reference `context_compacted` entry),
-      distinct from the existing summarize narration.
+- [ ] 86.1 — Compaction request path from the loop: the loop issues a
+      compaction request (triggered by a configured goal/threshold or by an
+      explicit `compact_context` agent tool). Flag the request as compaction
+      purpose and route it through the proxy's compactor-candidate machinery,
+      not through normal response routing.
+- [ ] 86.2 — Apply the rebuilt context back into the loop: the loop replaces
+      its `messages` array with the compaction result (summary + preserved
+      tail), so the next iteration sends the reduced context. Without this
+      step the loop's history keeps growing and any proxy-side rewrite is
+      undone on the next iteration.
+- [ ] 86.3 — Goal-based partial compaction in `plan_compaction`/`compact_history`:
+      accept a goal token count or fraction plus a verbatim tail reservation;
+      compact older messages in slices; chunk oversized messages into multiple
+      compaction calls instead of truncating them; keep the newest N turns
+      intact.
+- [ ] 86.4 — Independence from mix-mode auto-compaction: the loop-requested
+      path is enable/disable-able separately from `needs_compaction_mix`, and
+      vice versa.
 - [ ] 86.5 — Verification: unit tests for the goal/partial planner edge cases
       (empty history, window ≥ history, oversized single message chunking,
-      exact tail preservation); agent-loop smoke for the tool; UI harness
-      smoke for the compact button.
+      exact tail preservation); an agent-loop test asserting the message array
+      is replaced after a request; smoke for the tool if implemented.
 
 ## Review follow-ups (2026-11-21 code review verdict)
 
