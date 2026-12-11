@@ -53,9 +53,11 @@ pub struct Deployment {
     pub tool_calling:               bool,
     /// Minimum gap inserted between consecutive selections of this deployment.
     pub spacing:                    Duration,
-    /// Fallback `thought_signature` injected into echoed function calls that
-    /// lack a stored signature. `None` disables the fallback for this
-    /// deployment.
+    /// Whether Gemini `thought_signature` extensions are added to echoed
+    /// function calls for this deployment.
+    pub inject_thought_signatures:  bool,
+    /// Fallback signature used when no captured signature exists. `None`
+    /// disables the fallback for this deployment.
     pub fallback_thought_signature: Option<String>,
     /// Per-model reasoning effort (`none`/`minimal`/`low`/`medium`/`high`/
     /// `xhigh`) injected upstream as `reasoning_effort` when the client
@@ -153,6 +155,7 @@ impl Deployment {
             quota_group:                model.quota_group.clone(),
             context_window_tokens:      model.context_window_tokens,
             compaction_only:            model.compaction_only,
+            inject_thought_signatures:  model.inject_thought_signatures,
             fallback_thought_signature: model
                 .effective_fallback_thought_signature()
                 .map(str::to_string),

@@ -179,6 +179,7 @@ async fn send_once_inner(
             &mut upstream_body,
             &signatures,
             deployment.fallback_thought_signature.as_deref(),
+            deployment.inject_thought_signatures,
         )
     } else {
         (0, 0)

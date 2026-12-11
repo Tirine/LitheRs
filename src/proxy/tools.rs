@@ -99,7 +99,11 @@ pub(super) fn inject_thought_signatures(
     body: &mut Value,
     signatures: &HashMap<String, String>,
     fallback: Option<&str>,
+    enabled: bool,
 ) -> (usize, usize) {
+    if !enabled {
+        return (0, 0);
+    }
     let Some(messages) = body.get_mut("messages").and_then(|m| m.as_array_mut()) else {
         return (0, 0);
     };

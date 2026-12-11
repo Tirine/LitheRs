@@ -149,6 +149,7 @@
           "sleep_between_calls_secs": 0.5,
           "spacing_ratio": 0.25,
           "reasoning_effort": "high",
+          "inject_thought_signatures": true,
           "fallback_thought_signature": ""
         }
       ]

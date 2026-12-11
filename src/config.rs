@@ -362,6 +362,11 @@ pub struct UpstreamModel {
     /// `reasoning_efforts` list; unset falls back to provider, then default.
     #[serde(default)]
     pub reasoning_efforts:          Option<Vec<String>>,
+    /// Whether to inject Gemini `thought_signature` extensions into echoed
+    /// function calls for this model. Defaults to true for backward
+    /// compatibility; set false for providers that reject the extension.
+    #[serde(default = "default_true")]
+    pub inject_thought_signatures:  bool,
     /// Fallback `thought_signature` injected into echoed function calls that
     /// have no stored signature, so Gemini never rejects them with a 400.
     /// Unset uses a built-in skip-validation signature; "" disables the
@@ -372,6 +377,8 @@ pub struct UpstreamModel {
     #[serde(flatten)]
     pub extra:                      HashMap<String, serde_json::Value>,
 }
+
+fn default_true() -> bool { true }
 
 /// Built-in fallback signature. Google documents this value as accepted to
 /// skip thought-signature validation for calls that carry no real signature

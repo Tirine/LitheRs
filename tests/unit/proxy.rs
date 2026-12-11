@@ -429,7 +429,7 @@ fn inject_thought_signatures_patches_echoed_calls() {
         ]
     });
     let sigs = HashMap::from([("call_1".to_string(), "sig-1".to_string())]);
-    let (stored, fallback) = inject_thought_signatures(&mut body, &sigs, Some("fb-sig"));
+    let (stored, fallback) = inject_thought_signatures(&mut body, &sigs, Some("fb-sig"), true);
     // call_1 patched from stored sig; call_2 (inline) and call_3 patched
     // from fallback.
     assert_eq!(stored, 1);
@@ -453,6 +453,32 @@ fn inject_thought_signatures_patches_echoed_calls() {
 }
 
 #[test]
+fn thought_signature_injection_can_be_disabled_for_a_model() {
+    let mut body = json!({
+        "messages": [{
+            "role": "assistant",
+            "tool_calls": [{
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "bash", "arguments": "{}"}
+            }]
+        }]
+    });
+    let original = body.clone();
+    let signatures = HashMap::from([("call_1".to_string(), "gemini-signature".to_string())]);
+
+    let (stored, fallback) = inject_thought_signatures(
+        &mut body,
+        &signatures,
+        Some("fallback"),
+        false,
+    );
+
+    assert_eq!((stored, fallback), (0, 0));
+    assert_eq!(body, original);
+}
+
+#[test]
 fn inject_thought_signatures_patches_content_function_call_parts() {
     // Some clients express tool calls as `content` array parts typed
     // `function_call` instead of `tool_calls`; these must be patched too,
@@ -470,7 +496,7 @@ fn inject_thought_signatures_patches_content_function_call_parts() {
         ]
     });
     let sigs = HashMap::from([("call_1".to_string(), "sig-1".to_string())]);
-    let (stored, fallback) = inject_thought_signatures(&mut body, &sigs, Some("fb"));
+    let (stored, fallback) = inject_thought_signatures(&mut body, &sigs, Some("fb"), true);
     assert_eq!(stored, 1);
     assert_eq!(fallback, 1);
     let parts = body["messages"][0]["content"].as_array().unwrap();
@@ -495,7 +521,7 @@ fn inject_thought_signatures_matches_by_function_name() {
         ("call_1".to_string(), "sig-by-id".to_string()),
         ("fn:bash".to_string(), "sig-by-name".to_string()),
     ]);
-    let (stored, fallback) = inject_thought_signatures(&mut body, &sigs, Some("fb"));
+    let (stored, fallback) = inject_thought_signatures(&mut body, &sigs, Some("fb"), true);
     assert_eq!(stored, 1);
     assert_eq!(fallback, 0);
     assert_eq!(
@@ -516,7 +542,7 @@ fn inject_thought_signatures_no_fallback_leaves_unknown_untouched() {
         ]
     });
     let sigs = HashMap::new();
-    let (stored, fallback) = inject_thought_signatures(&mut body, &sigs, None);
+    let (stored, fallback) = inject_thought_signatures(&mut body, &sigs, None, true);
     assert_eq!((stored, fallback), (0, 0));
     assert!(
         body["messages"][0]["tool_calls"][0]
@@ -576,6 +602,7 @@ fn deployment_with_options(effort: Option<&str>, request_thinking: bool) -> Depl
         sleep_between_calls_secs:   None,
         reasoning_effort:           effort.map(str::to_string),
         reasoning_efforts:          None,
+        inject_thought_signatures: true,
         fallback_thought_signature: None,
         context_window_tokens:      None,
         compaction_only:            false,

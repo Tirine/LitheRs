@@ -263,6 +263,11 @@ Other fields:
   them with a 400. Unset uses Google's documented skip-validation value
   (`skip_thought_signature_validator`); set to `""` to disable the fallback
   (requests with unrepairable echoes are then steered away from Gemini).
+- `inject_thought_signatures` (default `true`): set to `false` to stop adding
+  Gemini `thought_signature` extensions to echoed function calls for this model.
+  Providers that reject unknown fields (e.g. Mistral returns 422 on the
+  extension) need this set to `false`. When `false`, the per-model
+  `fallback_thought_signature` is also ignored.
 - `api_key` (endpoint level): bearer token sent to the upstream when set.
 
 Top-level settings:

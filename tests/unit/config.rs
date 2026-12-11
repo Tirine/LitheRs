@@ -114,6 +114,7 @@ fn zero_value_limits_are_disabled() {
         sleep_between_calls_secs:   None,
         reasoning_effort:           None,
         reasoning_efforts:          None,
+        inject_thought_signatures: true,
         fallback_thought_signature: None,
         context_window_tokens:      None,
         compaction_only:            false,
@@ -574,6 +575,25 @@ fn phase62_flags_default_and_parse() {
     assert!(!cfg.inject_active_skill_instructions);
     assert!(!cfg.strict_request_validation);
     assert!(cfg.compact_tool_payloads);
+}
+
+#[test]
+fn per_model_thought_signature_injection_defaults_on_and_can_be_disabled() {
+    let defaulted = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m" } ] } ],
+            }"#,
+    );
+    assert!(defaulted.models[0].upstream_models[0].inject_thought_signatures);
+
+    let disabled = parse(
+        r#"{
+                "listen_addr": "127.0.0.1:0",
+                "models": [ { "id": "ep", "base_url": "u", "upstream_models": [ { "id": "m", "inject_thought_signatures": false } ] } ],
+            }"#,
+    );
+    assert!(!disabled.models[0].upstream_models[0].inject_thought_signatures);
 }
 
 #[test]

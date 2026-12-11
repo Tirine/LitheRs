@@ -105,6 +105,7 @@ mod tests {
                 sleep_between_calls_secs:   None,
                 reasoning_effort:           None,
                 reasoning_efforts:          None,
+                inject_thought_signatures:  true,
                 fallback_thought_signature: None,
                 context_window_tokens:      None,
                 compaction_only:            false,
