@@ -773,12 +773,14 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
             "handling chat completion request"
         );
         let start = Instant::now();
+        let deadline = start + Duration::from_secs(state.cfg().max_wait_secs);
         let response = match acquire_model(
             state,
             routed_model,
             estimated_tokens,
             only_capable,
             Duration::ZERO,
+            deadline,
         )
         .await
         {
@@ -798,6 +800,7 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
                         spacing_slept,
                         probe_waited,
                         sampled,
+                        deadline,
                     },
                 )
                 .await

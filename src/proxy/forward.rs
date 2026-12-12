@@ -485,6 +485,7 @@ pub(super) struct CompletionCtx<'a> {
     pub(super) spacing_slept:    Duration,
     pub(super) probe_waited:     bool,
     pub(super) sampled:          bool,
+    pub(super) deadline:         Instant,
 }
 
 pub(super) async fn forward_completion(
@@ -618,6 +619,7 @@ pub(super) async fn forward_completion(
                     ctx.estimated_tokens,
                     ctx.reselect.only_capable,
                     spacing_slept,
+                    ctx.deadline,
                 )
                 .await
                 {

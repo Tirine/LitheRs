@@ -27,15 +27,23 @@ pub(super) async fn acquire_model(
     estimated_tokens: u64,
     only_capable: bool,
     spacing_slept: Duration,
+    deadline: Instant,
 ) -> Result<(Arc<crate::router::Deployment>, bool, Duration), Box<Response>> {
     let span = tracing::info_span!(
         "model_selection",
         model = ?model,
         selected = tracing::field::Empty,
     );
-    acquire_model_inner(state, model, estimated_tokens, only_capable, spacing_slept)
-        .instrument(span)
-        .await
+    acquire_model_inner(
+        state,
+        model,
+        estimated_tokens,
+        only_capable,
+        spacing_slept,
+        deadline,
+    )
+    .instrument(span)
+    .await
 }
 
 async fn acquire_model_inner(
@@ -44,11 +52,22 @@ async fn acquire_model_inner(
     estimated_tokens: u64,
     only_capable: bool,
     mut spacing_slept: Duration,
+    deadline: Instant,
 ) -> Result<(Arc<crate::router::Deployment>, bool, Duration), Box<Response>> {
-    let deadline = Instant::now() + Duration::from_secs(state.cfg().max_wait_secs);
     let mut waited = Duration::ZERO;
     loop {
         let now = Instant::now();
+        if now >= deadline {
+            tracing::warn!(
+                model = ?model,
+                "all models blocked until the shared request deadline; returning 429"
+            );
+            return Err(Box::new(error_response_with_retry(
+                StatusCode::TOO_MANY_REQUESTS,
+                "all models are at their rate limits and the request deadline timed out",
+                Some(Duration::from_secs(1)),
+            )));
+        }
         let result = match model {
             Some(m) => state.router().select(m, now, estimated_tokens).await,
             None => {
