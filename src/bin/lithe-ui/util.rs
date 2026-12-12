@@ -23,7 +23,7 @@ pub(crate) const DEFAULT_MODEL: &str = "mix (default)";
 /// Upper bound on global search results shown at once.
 pub(crate) const MAX_GLOBAL_SEARCH_HITS: usize = 50;
 /// Upper bound on the in-memory agent-event ring buffer.
-pub(crate) const MAX_EVENT_LOG_LEN: usize = 500;
+pub(crate) const TIMELINE_EVENTS: usize = lithe_rs::utils::budgets::ui::TIMELINE_EVENTS;
 /// Vertical space reserved below the message list (input area + footer). This
 /// must cover the chat input's maximum grown height (see CHAT_INPUT_MAX_ROWS)
 /// plus its action buttons, so the input never pushes past the window bottom.

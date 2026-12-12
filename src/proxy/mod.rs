@@ -738,7 +738,21 @@ async fn chat_completions_inner(state: &Arc<AppState>, body: Value) -> Response 
                             body.clone()
                         }
                     } else {
-                        rebuilt
+                        let rebuilt_tokens = estimate_tokens(&rebuilt);
+                        let fits = match &routed_model {
+                            Some(m) => state.router().fits_model(m, rebuilt_tokens),
+                            None => state.router().fits_any_mix_response(rebuilt_tokens),
+                        };
+                        if fits {
+                            rebuilt
+                        } else {
+                            tracing::warn!(
+                                request_id,
+                                "buffer result still exceeds response context; forwarding \
+                                 original request"
+                            );
+                            body.clone()
+                        }
                     }
                 },
                 Err(_) => {

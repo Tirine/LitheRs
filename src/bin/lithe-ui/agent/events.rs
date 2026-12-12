@@ -119,10 +119,7 @@ impl LitheApp {
                 self.record_agent_tool_step(ev);
             }
             for ev in events {
-                self.timeline.events.push_back(ev);
-                if self.timeline.events.len() > MAX_EVENT_LOG_LEN {
-                    self.timeline.events.pop_front();
-                }
+                self.timeline.events.push_overwrite(ev);
             }
         }
     }

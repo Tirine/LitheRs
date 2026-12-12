@@ -187,3 +187,14 @@ fn chat_input_hint_includes_queue_count_when_waiting() {
         "hint should mention the queue, got {hint:?}"
     );
 }
+
+#[test]
+fn test_timeline_ring_buffer_retention() {
+    let mut ring: lithe_rs::utils::ring_buffer::RingBuffer<usize, 4> = lithe_rs::utils::ring_buffer::RingBuffer::new();
+    for i in 0..10 {
+        ring.push_overwrite(i);
+    }
+    assert_eq!(ring.len(), 4);
+    let collected: Vec<usize> = ring.iter().copied().collect();
+    assert_eq!(collected, vec![6, 7, 8, 9]);
+}

@@ -28,7 +28,7 @@ impl LitheApp {
     /// [`Self::render_text_with_references`] so file paths stay clickable.
     pub(crate) fn render_agent_events_raw(&mut self, ui: &mut egui::Ui) {
         let mut open_requested = Vec::new();
-        for event in &self.timeline.events {
+        for event in self.timeline.events.iter() {
             let mut request = None;
             self.render_text_with_references(ui, &event.raw_line(), &mut request);
             if let Some(r) = request {

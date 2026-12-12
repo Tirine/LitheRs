@@ -89,7 +89,6 @@ pub(crate) use {
         GIT_STAGED_COLOR,
         GIT_UNTRACKED_COLOR,
         GLOBAL_SEARCH_WIDTH,
-        MAX_EVENT_LOG_LEN,
         MAX_GLOBAL_SEARCH_HITS,
         MESSAGE_LIST_BOTTOM_RESERVE,
         MIN_CENTRAL_WIDTH,
@@ -108,6 +107,7 @@ pub(crate) use {
         SKILL_OVERRIDE_MAX_TOKENS_WIDTH,
         SKILL_OVERRIDE_MODEL_WIDTH,
         SKILL_OVERRIDE_TEMP_WIDTH,
+        TIMELINE_EVENTS,
         TIMELINE_RESULT_SNIPPET_LEN,
         TOOL_RESULT_SNIPPET_LEN,
         TOOL_TEST_NUMBER_WIDTH,
@@ -384,7 +384,7 @@ struct AutomationState {
 /// toggles, and the last run's outcome/history (M19).
 #[derive(Default)]
 struct TimelineState {
-    events:            VecDeque<AgentEvent>,
+    events:            lithe_rs::utils::ring_buffer::RingBuffer<AgentEvent, TIMELINE_EVENTS>,
     rx:                Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>>,
     show:              bool,
     raw:               bool,

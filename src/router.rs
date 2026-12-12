@@ -662,6 +662,16 @@ impl Router {
     /// (compaction then only triggers on context-cap overflow).
     pub fn compaction_threshold_tokens(&self) -> Option<u64> { self.compaction_threshold_tokens }
 
+    /// Whether any deployment serving `model` fits the given estimated token
+    /// count. Returns true if the model pool does not exist (unknown model
+    /// or wildcard).
+    pub fn fits_model(&self, model: &str, estimated_tokens: u64) -> bool {
+        let Some(pool) = self.pools.get(model) else {
+            return true;
+        };
+        pool.iter().any(|d| d.fits_context(estimated_tokens))
+    }
+
     /// Whether any non-compaction deployment across all pools fits the given
     /// estimated token count.
     pub fn fits_any_mix_response(&self, estimated_tokens: u64) -> bool {

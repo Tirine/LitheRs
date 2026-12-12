@@ -15,6 +15,8 @@ pub mod proxy {
 }
 
 pub mod ui {
+    /// Depth of the agent-event timeline ring buffer.
+    pub const TIMELINE_EVENTS: usize = 500;
     /// Depth of the queued-send list in the UI toolbar.
     pub const PENDING_QUEUE: usize = 16;
     /// Inline bytes per queued message before a `HybridString` spills to the

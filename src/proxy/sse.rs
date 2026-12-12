@@ -35,8 +35,10 @@ pub(super) fn push_full_capture(buf: &mut Vec<u8>, bytes: &[u8], cap: usize) -> 
 /// trailing partial event is held until a real boundary or `flush`). The
 /// caller guards total buffered bytes via [`ToolFinishNormalizer::push`].
 fn find_sse_event_end(data: &[u8]) -> Option<usize> {
-    let mut i = 0;
-    while i + 1 < data.len() {
+    if data.len() < 2 {
+        return None;
+    }
+    for i in 0..data.len() - 1 {
         if data[i] == b'\n' && data[i + 1] == b'\n' {
             return Some(i + 1);
         }
@@ -47,7 +49,6 @@ fn find_sse_event_end(data: &[u8]) -> Option<usize> {
         {
             return Some(i + 3);
         }
-        i += 1;
     }
     None
 }
