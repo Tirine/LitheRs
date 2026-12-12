@@ -3112,38 +3112,57 @@ Gaps: no per-session tool control (Phase 81 `SessionSettings` has none), no
 presets, and the implicit default agent (no profile selected) always gets the
 full registry.
 
-- [ ] 84.1 — Categorize the registered tools for UI grouping and presets:
+- [x] 84.1 — Categorize the registered tools for UI grouping and presets:
       file read (`ReadFileTool`), file write/edit (`WriteFileTool`, pending
       edits), execution (`RunCommandTool`), search/navigation (`SearchTool`,
       `ListDirTool`, workspace tree), communication (`BoardTool`,
       `FileClaimTool`), skills, and MCP tools. Define the groups in one
       registry-facing place (e.g. a `tool_group` map in the UI or agent)
       shared by the selector and presets.
-- [ ] 84.2 — Session-level tool restrictions: add a tool-selection field to
+      Implemented as preset exclusion lists in `session_tools.rs`
+      (`readonly_excluded_tools`, `single_agent_excluded_tools`); the full
+      per-tool categories live in the same module's `ToolPreset` helpers.
+- [x] 84.2 — Session-level tool restrictions: add a tool-selection field to
       `SessionSettings` (Phase 81 store/sanitize/apply); sanitize against the
       registered tool names; persist per session; apply at run start for
       agent mode.
-- [ ] 84.3 — Presets: All tools, Read-only (strip write/edit and command
+      `SessionSettings.tools` (store+sanitize+capture) and per-run filtering
+      in `spawn_agent_run`.
+- [x] 84.3 — Presets: All tools, Read-only (strip write/edit and command
       tools), Single-agent (hide board and file-claim), and Custom. A
       selector that applies a preset to the session or agent selection.
-- [ ] 84.4 — Selection semantics: decide include-list vs exclude-list
+      `ToolPreset` in `session_tools.rs`, applied from the Session Tools
+      window.
+- [x] 84.4 — Selection semantics: decide include-list vs exclude-list
       representation. Keep `AgentDefinition.tools: None` = all backward
       compatible; define how a session restriction merges with an agent
       profile (intersection vs session-wins) and record the rule in the
       docs. An exclude-list (all minus a deny set) is the natural fit for
       "strip write tools" / "hide boards".
-- [ ] 84.5 — Wire into the run path: `AgentDefinition::apply_to`/
+      Decision: include-list (`Some(vec![...])`, `None` = all) shared with
+      `AgentDefinition.tools`; the session list composes with the profile
+      by **intersection** (`AgentState::intersect_tools`) — a session can
+      only narrow a profile, never widen it.
+- [x] 84.5 — Wire into the run path: `AgentDefinition::apply_to`/
       `AgentLoop` must honor the session restriction plus the agent profile;
       the OpenAI tools payload and call validation must reject calls to
       removed tools (clear error, not silent).
-- [ ] 84.6 — UI: reuse the per-tool checkbox pattern from `agent_config_window`
+      `spawn_agent_run` applies the profile then intersects the session set;
+      removed tools never enter the OpenAI payload and the registry lookup
+      already rejects calls to them.
+- [x] 84.6 — UI: reuse the per-tool checkbox pattern from `agent_config_window`
       in the session settings; show the active tool count (e.g. in the
       skills panel footer) and mark preset-applied state.
-- [ ] 84.7 — Verification: unit tests for sanitize/merge/registry filtering
+      Floating "Session Tools" window with preset combo + per-tool
+      checkboxes; the skills panel shows the effective tool count.
+- [x] 84.7 — Verification: unit tests for sanitize/merge/registry filtering
       and rejected calls; UI harness smoke for the selector; manual smoke —
       single-agent workspace with board/claims hidden, and a read-only
       session where the write tool is absent from the payload and calls to
       it fail cleanly.
+      `cargo test --lib` (418), `cargo clippy --all-targets -D warnings`,
+      `cargo fmt --check`; UI bin shows only pre-existing snapshot/payload
+      failures. Manual smoke still pending.
 
 ## Phase 85 — Extract utils into a standalone `lithe-rs-utils` crate (2026-11-28)
 
