@@ -814,29 +814,31 @@ impl Router {
         }
 
         if !candidates.is_empty() {
-            let pick = self
-                .pick_least_loaded(candidates, model)
-                .expect("candidates non-empty");
-            if self.reserve(&pick, now, estimated_tokens) {
-                pick.requests_served.fetch_add(1, Ordering::Relaxed);
-                self.record_served(model, &pick);
-                tracing::info!(
-                    model = %model,
-                    selected = %pick.id,
-                    mode = "pool",
-                    reason = "headroom",
-                    "selected deployment"
-                );
-                return Ok(pick);
+            for pick in self.ordered_candidates(candidates, model) {
+                if self.reserve(&pick, now, estimated_tokens) {
+                    self.advance_cursor(model);
+                    pick.requests_served.fetch_add(1, Ordering::Relaxed);
+                    self.record_served(model, &pick);
+                    tracing::info!(
+                        model = %model,
+                        selected = %pick.id,
+                        mode = "pool",
+                        reason = "headroom",
+                        "selected deployment"
+                    );
+                    return Ok(pick);
+                }
             }
         }
 
         // Preference 2: unlimited fallback deployments (used only when every
-        // limited deployment is exhausted).
+        // limited deployment is exhausted). Distinct cursor key so this path
+        // does not share the limited-pick rotation (83.3).
         if !unlimited.is_empty() {
+            let fallback_key = format!("{model}:unlimited");
             let idx = {
                 let mut cursors = self.cursors.lock().unwrap();
-                let cursor = cursors.entry(model.to_string()).or_insert(0);
+                let cursor = cursors.entry(fallback_key).or_insert(0);
                 let i = *cursor;
                 *cursor += 1;
                 i
@@ -868,15 +870,18 @@ impl Router {
         }
     }
 
-    /// Pick from least-loaded candidates, breaking ties (within epsilon) by
-    /// round-robin under `cursor_key`.
-    fn pick_least_loaded(
+    /// Order candidates by preference: smallest token limit first, then
+    /// least-loaded. Equally-preferred deployments (within epsilon) are
+    /// rotated so the round-robin cursor chooses which one is tried first;
+    /// the cursor is read here and advanced only on a successful reserve
+    /// (`advance_cursor`), so failed reserves do not skew reselection.
+    fn ordered_candidates(
         &self,
         mut candidates: Vec<(Arc<Deployment>, f32)>,
         cursor_key: &str,
-    ) -> Option<Arc<Deployment>> {
+    ) -> Vec<Arc<Deployment>> {
         if candidates.is_empty() {
-            return None;
+            return Vec::new();
         }
         candidates.sort_by(|a, b| {
             let token_cmp = a.0.min_token_limit().cmp(&b.0.min_token_limit());
@@ -889,21 +894,29 @@ impl Router {
         let best_token_limit = candidates[0].0.min_token_limit();
         let best_load = candidates[0].1;
         let eps = 1e-6f32;
-        let tied: Vec<Arc<Deployment>> = candidates
-            .into_iter()
+        let tied_count = candidates
+            .iter()
             .take_while(|(d, load)| {
                 d.min_token_limit() == best_token_limit && (*load - best_load).abs() <= eps
             })
-            .map(|(d, _)| d)
-            .collect();
-        let idx = {
-            let mut cursors = self.cursors.lock().unwrap();
-            let cursor = cursors.entry(cursor_key.to_string()).or_insert(0);
-            let i = *cursor;
-            *cursor += 1;
-            i
-        };
-        Some(tied[idx % tied.len()].clone())
+            .count();
+        if tied_count > 1 {
+            let idx = {
+                let mut cursors = self.cursors.lock().unwrap();
+                let cursor = cursors.entry(cursor_key.to_string()).or_insert(0);
+                *cursor
+            };
+            candidates[..tied_count].rotate_left(idx % tied_count);
+        }
+        candidates.into_iter().map(|(d, _)| d).collect()
+    }
+
+    /// Advance the round-robin cursor for `cursor_key` after a successful
+    /// reserve, so the next call starts at the next equally-preferred pick.
+    fn advance_cursor(&self, cursor_key: &str) {
+        let mut cursors = self.cursors.lock().unwrap();
+        let cursor = cursors.entry(cursor_key.to_string()).or_insert(0);
+        *cursor += 1;
     }
 
     /// Select a deployment across ALL models (mix mode, `model: "any"`),
@@ -972,26 +985,27 @@ impl Router {
         }
 
         if !candidates.is_empty() {
-            let pick = self
-                .pick_least_loaded(candidates, ANY_CURSOR)
-                .expect("candidates non-empty");
-            if self.reserve(&pick, now, estimated_tokens) {
-                pick.requests_served.fetch_add(1, Ordering::Relaxed);
-                self.record_served("any", &pick);
-                tracing::info!(
-                    selected = %pick.id,
-                    mode = "mix",
-                    reason = "headroom",
-                    "selected deployment"
-                );
-                return Ok(pick);
+            for pick in self.ordered_candidates(candidates, ANY_CURSOR) {
+                if self.reserve(&pick, now, estimated_tokens) {
+                    self.advance_cursor(ANY_CURSOR);
+                    pick.requests_served.fetch_add(1, Ordering::Relaxed);
+                    self.record_served("any", &pick);
+                    tracing::info!(
+                        selected = %pick.id,
+                        mode = "mix",
+                        reason = "headroom",
+                        "selected deployment"
+                    );
+                    return Ok(pick);
+                }
             }
         }
 
         if !unlimited.is_empty() {
+            let fallback_key = format!("{ANY_CURSOR}:unlimited");
             let idx = {
                 let mut cursors = self.cursors.lock().unwrap();
-                let cursor = cursors.entry(ANY_CURSOR.to_string()).or_insert(0);
+                let cursor = cursors.entry(fallback_key).or_insert(0);
                 let i = *cursor;
                 *cursor += 1;
                 i
