@@ -940,6 +940,44 @@ impl Tool for FileClaimTool {
     }
 }
 
+/// Tool: compact conversation context (Phase 86).
+///
+/// The agent loop intercepts this tool call and runs goal-based compaction on
+/// the live conversation history, replacing the message array in-place so
+/// subsequent iterations use the compacted summary + preserved tail.
+pub struct CompactContextTool;
+
+impl Tool for CompactContextTool {
+    fn name(&self) -> &str { "compact_context" }
+
+    fn description(&self) -> &str {
+        "Compact conversation history, summarizing older turns while preserving recent turns and \
+         system prompts."
+    }
+
+    fn parameters_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "tail_turns": {
+                    "type": "integer",
+                    "description": "Number of recent turns to keep verbatim (default 4).",
+                    "minimum": 1
+                },
+                "goal_tokens": {
+                    "type": "integer",
+                    "description": "Optional target token budget for the compacted history.",
+                    "minimum": 1
+                }
+            }
+        })
+    }
+
+    fn execute(&self, _args: &Value) -> Result<String, String> {
+        Ok("Context compaction scheduled.".to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use {super::*, tempfile::TempDir};

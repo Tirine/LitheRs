@@ -152,6 +152,58 @@ pub(super) fn plan_compaction(
     }
 }
 
+/// Plan compaction for agent-loop-initiated (goal-based) partial compaction.
+///
+/// `response_budget` bounds the preserved tail. `tail_turns` requests at most
+/// that many recent conversation turns preserved verbatim in the tail. When
+/// `goal_tokens` is `Some`, the total expected size of head + tail should aim
+/// for that budget; if the head + tail already fit, no history remains to
+/// summarize.
+///
+/// Returns a [`CompactionPlan`] where `history` contains the older messages
+/// (non-head, non-tail) awaiting summarization. Oversized messages inside
+/// `history` are later split into budget-sized pieces by `cut_first_chunk`
+/// during summarization so they are chunked rather than truncated.
+pub(super) fn plan_compaction_goal(
+    messages: &[Value],
+    response_budget: u64,
+    tail_turns: usize,
+    goal_tokens: Option<u64>,
+) -> CompactionPlan {
+    let head_end = messages
+        .iter()
+        .position(|m| {
+            let role = m.get("role").and_then(|r| r.as_str());
+            role != Some("system") && role != Some("developer")
+        })
+        .unwrap_or(messages.len());
+    let head = messages[..head_end].to_vec();
+    let history = &messages[head_end..];
+
+    let tail_budget = match goal_tokens {
+        Some(g) => {
+            let reserved = g / TAIL_BUDGET_FRACTION;
+            reserved
+                .min(response_budget / TAIL_BUDGET_FRACTION)
+                .min(TAIL_BUDGET_CAP)
+        },
+        None => (response_budget / TAIL_BUDGET_FRACTION).min(TAIL_BUDGET_CAP),
+    };
+    let limit = TailLimit::Turns {
+        max_turns: tail_turns,
+        budget:    tail_budget,
+    };
+    let tail = collect_tail(history, limit);
+    let history_len = history.len();
+    let history = history[..history_len - tail.len()].to_vec();
+
+    CompactionPlan {
+        head,
+        history,
+        tail,
+    }
+}
+
 /// Counts-only preview of how a summarize/manual compaction would slice a
 /// conversation: head preserved verbatim, history summarized, tail retained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -584,17 +636,38 @@ pub async fn compact_history(
         return Ok(body.clone());
     }
 
-    // Rotate through compactor candidates smallest-first: each chunk goes to
-    // the next candidate that can accept it; a failed chunk is put back and
-    // retried on the following candidates. If none can take it, compaction
-    // fails and the caller forwards the original request.
+    let summary =
+        summarize_plan_history(state, router.as_ref(), &candidates, &mut plan, request_id).await?;
+
+    tracing::info!(
+        request_id,
+        compactors = candidates.len(),
+        chunks = plan.head.len(),
+        head = plan.head.len(),
+        tail = plan.tail.len(),
+        "compacted oversized chat history for mix"
+    );
+
+    let mut rebuilt = body.clone();
+    let mut new_messages = plan.head;
+    new_messages.push(json!({"role": "user", "content": summary}));
+    new_messages.extend(plan.tail);
+    rebuilt["messages"] = Value::Array(new_messages);
+    Ok(rebuilt)
+}
+
+/// Helper: summarize a compaction plan's history using available candidates.
+async fn summarize_plan_history(
+    state: &Arc<AppState>,
+    router: &Router,
+    candidates: &[Arc<Deployment>],
+    plan: &mut CompactionPlan,
+    request_id: &str,
+) -> Result<String, Box<Response>> {
     let attempts = candidates.len();
     let mut cursor = 0usize;
     let mut summaries: Vec<String> = Vec::new();
     while !plan.history.is_empty() {
-        // Refresh the clock: each summarize call awaits the network, so
-        // availability/cooldown checks must judge against the current moment,
-        // not the instant captured before the loop.
         let now = Instant::now();
         let mut handled = false;
         let mut last_err: Option<Box<Response>> = None;
@@ -635,8 +708,8 @@ pub async fn compact_history(
         cursor = (cursor + 1) % attempts;
     }
 
-    let summary = if summaries.len() == 1 {
-        summaries.pop().unwrap()
+    if summaries.len() == 1 {
+        Ok(summaries.pop().unwrap())
     } else {
         let combined = summaries.join("\n\n");
         let combined_tokens = (combined.len() as u64) / 4;
@@ -651,27 +724,67 @@ pub async fn compact_history(
             .or_else(|| candidates.last())
             .expect("candidates non-empty");
         if combined_tokens <= merge_compactor.compaction_budget() {
-            combined
+            Ok(combined)
         } else {
-            merge_summaries(state, merge_compactor, &summaries, request_id).await?
+            merge_summaries(state, merge_compactor, &summaries, request_id).await
         }
+    }
+}
+
+/// Compact a message slice using goal-based partial compaction options (tail
+/// turns and optional goal token budget), independent of mix-mode routing.
+pub async fn compact_messages_goal(
+    state: &Arc<AppState>,
+    messages: &[Value],
+    tail_turns: usize,
+    goal_tokens: Option<u64>,
+    request_id: &str,
+) -> Result<Vec<Value>, Box<Response>> {
+    let now = Instant::now();
+    let router = state.router();
+    let candidates = match router.compactor_candidates(now) {
+        Ok(c) => c,
+        Err(RouteError::Blocked { retry_at, .. }) => {
+            let wait = retry_at.saturating_duration_since(now);
+            return Err(Box::new(error_response_with_retry(
+                StatusCode::TOO_MANY_REQUESTS,
+                "compactor busy, retry shortly",
+                Some(wait),
+            )));
+        },
+        Err(RouteError::UnknownModel(_)) => {
+            return Err(Box::new(error_response(
+                StatusCode::BAD_REQUEST,
+                "no compactor configured",
+            )));
+        },
     };
+
+    let response_budget = router
+        .min_response_context_any()
+        .unwrap_or(DEFAULT_COMPACTOR_BUDGET);
+
+    let mut plan = plan_compaction_goal(messages, response_budget, tail_turns, goal_tokens);
+    if plan.history.is_empty() {
+        return Ok(messages.to_vec());
+    }
+
+    let summary =
+        summarize_plan_history(state, router.as_ref(), &candidates, &mut plan, request_id).await?;
 
     tracing::info!(
         request_id,
         compactors = candidates.len(),
-        chunks = summaries.len(),
+        chunks = plan.head.len(),
         head = plan.head.len(),
         tail = plan.tail.len(),
-        "compacted oversized chat history for mix"
+        "compacted chat history for agent loop"
     );
 
-    let mut rebuilt = body.clone();
     let mut new_messages = plan.head;
     new_messages.push(json!({"role": "user", "content": summary}));
     new_messages.extend(plan.tail);
-    rebuilt["messages"] = Value::Array(new_messages);
-    Ok(rebuilt)
+    Ok(new_messages)
 }
 
 #[cfg(test)]

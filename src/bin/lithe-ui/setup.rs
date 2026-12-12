@@ -252,6 +252,11 @@ impl LitheApp {
             lithe_rs::proxy::agent::native_tools::FileClaimTool::new(claim_store),
         ));
 
+        // Phase 86: agent-loop-requested context compaction tool.
+        agent_state.register(Arc::new(
+            lithe_rs::proxy::agent::native_tools::CompactContextTool,
+        ));
+
         let skills = load_skills_from_dir(std::path::Path::new("skills"));
         for skill in &skills {
             agent_state.register_skill(skill.clone());

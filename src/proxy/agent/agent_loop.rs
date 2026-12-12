@@ -417,7 +417,7 @@ impl AgentLoop {
                     arguments: call.arguments.clone(),
                 });
 
-                let tool_result = match self.agent_state.registry.get(&call.name) {
+                let mut tool_result = match self.agent_state.registry.get(&call.name) {
                     Some(tool) => {
                         match tool.execute_cancellable(&call.arguments, &cancel) {
                             Ok(res) => res,
@@ -426,6 +426,34 @@ impl AgentLoop {
                     },
                     None => format!("Error: unknown tool '{}'", call.name),
                 };
+
+                if call.name == "compact_context" {
+                    let tail_turns = call
+                        .arguments
+                        .get("tail_turns")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(4) as usize;
+                    let goal_tokens = call.arguments.get("goal_tokens").and_then(|v| v.as_u64());
+                    match crate::proxy::compaction::compact_messages_goal(
+                        &self.state,
+                        messages,
+                        tail_turns,
+                        goal_tokens,
+                        "agent-compact",
+                    )
+                    .await
+                    {
+                        Ok(rebuilt) => {
+                            *messages = rebuilt;
+                            tool_result = "Context compacted successfully. Older turns \
+                                           summarized; tail preserved in place."
+                                .to_string();
+                        },
+                        Err(e) => {
+                            tool_result = format!("Compaction failed: {:?}", e);
+                        },
+                    }
+                }
 
                 self.emit(AgentEvent::ToolCallFinished {
                     call_id: call.id.clone(),

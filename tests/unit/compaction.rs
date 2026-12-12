@@ -120,8 +120,29 @@ fn cut_first_chunk_respects_budget_and_message_boundaries() {
 }
 
 #[test]
+fn plan_compaction_goal_respects_tail_turns_and_goal_budget() {
+    let messages = vec![
+        msg("system", "You are an AI assistant."),
+        msg("user", "Message 1"),
+        msg("assistant", "Response 1"),
+        msg("user", "Message 2"),
+        msg("assistant", "Response 2"),
+        msg("user", "Message 3"),
+        msg("assistant", "Response 3"),
+    ];
+    // Request tail of 1 turn (last user + assistant pair)
+    let plan = plan_compaction_goal(&messages, 1000, 1, Some(500));
+    assert_eq!(plan.head.len(), 1);
+    assert_eq!(plan.head[0]["role"], "system");
+    // tail should have recent 1 turn (Message 3, Response 3)
+    assert_eq!(plan.tail.len(), 2);
+    assert_eq!(plan.tail[0]["content"], "Message 3");
+    assert_eq!(plan.tail[1]["content"], "Response 3");
+    // history should carry the older turns (Message 1, Response 1, Message 2, Response 2)
+    assert_eq!(plan.history.len(), 4);
+}
+#[test]
 fn cut_first_chunk_splits_oversized_message_into_budgeted_pieces() {
-    // A single message larger than the budget is split into pieces that each
     // fit the budget; the remaining pieces stay queued in history.
     let mut history = vec![msg("user", &"x".repeat(10_000)), msg("user", "end")];
 
