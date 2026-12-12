@@ -3023,19 +3023,19 @@ src/proxy/mod.rs, src/proxy/reserve.rs). Items 2 (small-context-window-first
 pick), 3 (probe without `fits_context`), and 5 (explicit-model buffering) from
 that review are intended behavior and are not tracked here.
 
-- [ ] 83.1 — Retry `reserve` across candidates instead of falling through.
+- [x] 83.1 — Retry `reserve` across candidates instead of falling through.
       In `Router::select` (src/router.rs:813-829) and `Router::select_any`
       (src/router.rs:971-986), a failed `reserve(&pick, …)` falls straight to
       the unlimited fallback or `Blocked`, even when other limited candidates
       still have headroom. Reorder candidates by load ranking, try `reserve`
       on each, and only fall through when none succeeds.
-- [ ] 83.2 — Post-buffer fit re-check. When `buffer_eligible` triggers
+- [x] 83.2 — Post-buffer fit re-check. When `buffer_eligible` triggers
       (src/proxy/mod.rs:703-742), the rebuilt body is forwarded without the
       `fits_any_mix_response(rebuilt_tokens)` guard the compaction path uses;
       a summary plus preserved tail that still exceeds every response window
       either errors upstream or blocks until `max_wait_secs`. Apply the same
       re-check and fall back to the original body on miss.
-- [ ] 83.3 — Decouple the round-robin cursors. `ANY_CURSOR` is shared by
+- [x] 83.3 — Decouple the round-robin cursors. `ANY_CURSOR` is shared by
       `pick_least_loaded` and the unlimited fallback (src/router.rs:971-1006)
       and advances even when `reserve` fails, so reselection can skew across
       list boundaries. Use distinct cursor keys per path, or freeze the cursor
@@ -3051,7 +3051,7 @@ that review are intended behavior and are not tracked here.
       are de facto range `for` loops as conversion subtasks below; run the
       focused unit tests after each conversion.
   - [ ] 83.5.0 — Look through the whole codebase and add findings to this list
-  - [ ] 83.5.1 — `find_sse_event_end`
+  - [x] 83.5.1 — `find_sse_event_end`
         (src/proxy/sse.rs:37-53 → `data.windows(2)` + `enumerate()`)
   - [ ] 83.5.2 — `ObjectPool::new`/`clear` (src/utils/object_pool.rs:21-27,
         105-120)
@@ -3082,7 +3082,7 @@ that review are intended behavior and are not tracked here.
       rebuild `cooled_down_keys`/`relay_failed_keys` `HashSet` per request
       (src/router.rs:345-349, 437-441) — a caching candidate, not a
       fixed-container job.
-- [ ] 83.8 — Adopt `RingBuffer` for the agent-event timeline: pick `N`
+- [x] 83.8 — Adopt `RingBuffer` for the agent-event timeline: pick `N`
       (budgets.rs const), replace `TimelineState.events` `VecDeque` with
       `RingBuffer<AgentEvent, N>` overwrite mode, confirm timeline rendering
       and raw/details views tolerate eviction, and add a unit test asserting
