@@ -3087,7 +3087,7 @@ that review are intended behavior and are not tracked here.
       `RingBuffer<AgentEvent, N>` overwrite mode, confirm timeline rendering
       and raw/details views tolerate eviction, and add a unit test asserting
       the last-N retention boundary.
-- [ ] 83.9 — Share one request-wide deadline across all reselect waits.
+- [x] 83.9 — Share one request-wide deadline across all reselect waits.
       `acquire_model_inner` derives a fresh `max_wait_secs` deadline at each
       entry (src/proxy/reserve.rs:48), so every upstream-failure retry from
       `forward_completion` (src/proxy/forward.rs:614-629) can block for a
