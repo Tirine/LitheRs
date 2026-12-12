@@ -3224,25 +3224,25 @@ result, so subsequent iterations send the reduced context.
 
 ### Tasks
 
-- [ ] 86.1 — Compaction request path from the loop: the loop issues a
+- [x] 86.1 — Compaction request path from the loop: the loop issues a
       compaction request (triggered by a configured goal/threshold or by an
       explicit `compact_context` agent tool). Flag the request as compaction
       purpose and route it through the proxy's compactor-candidate machinery,
       not through normal response routing.
-- [ ] 86.2 — Apply the rebuilt context back into the loop: the loop replaces
+- [x] 86.2 — Apply the rebuilt context back into the loop: the loop replaces
       its `messages` array with the compaction result (summary + preserved
       tail), so the next iteration sends the reduced context. Without this
       step the loop's history keeps growing and any proxy-side rewrite is
       undone on the next iteration.
-- [ ] 86.3 — Goal-based partial compaction in `plan_compaction`/`compact_history`:
+- [x] 86.3 — Goal-based partial compaction in `plan_compaction`/`compact_history`:
       accept a goal token count or fraction plus a verbatim tail reservation;
       compact older messages in slices; chunk oversized messages into multiple
       compaction calls instead of truncating them; keep the newest N turns
       intact.
-- [ ] 86.4 — Independence from mix-mode auto-compaction: the loop-requested
+- [x] 86.4 — Independence from mix-mode auto-compaction: the loop-requested
       path is enable/disable-able separately from `needs_compaction_mix`, and
       vice versa.
-- [ ] 86.5 — Verification: unit tests for the goal/partial planner edge cases
+- [x] 86.5 — Verification: unit tests for the goal/partial planner edge cases
       (empty history, window ≥ history, oversized single message chunking,
       exact tail preservation); an agent-loop test asserting the message array
       is replaced after a request; smoke for the tool if implemented.
