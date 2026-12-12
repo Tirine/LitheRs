@@ -10,6 +10,10 @@ impl LitheApp {
             .auto_shrink([false, true])
             .max_height(ui.available_height())
             .show(ui, |ui| {
+                if ui.button("Configure Session Tools...").clicked() {
+                    self.session_tools_open = true;
+                }
+                ui.separator();
                 let mut skills_changed = false;
                 {
                     let mut agent_state = self.agent_state.lock().unwrap();
@@ -79,7 +83,7 @@ impl LitheApp {
                     {
                         let agent_state = self.agent_state.lock().unwrap();
                         ui.weak(format!("Workspace: {:?}", agent_state.workspace_root));
-                        let tool_names = agent_state.tool_names();
+                        let tool_names = self.effective_tool_names();
                         ui.weak(format!(
                             "Tools ({}): {}",
                             tool_names.len(),

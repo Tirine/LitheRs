@@ -75,6 +75,11 @@ pub struct SessionSettings {
     /// Whether the session's scratchpad is fed to the agent as context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_scratchpad_in_context: Option<bool>,
+    /// Tool names allowed in this session; `None` = all registered tools.
+    /// Session restrictions act as a deny list over the full registry and are
+    /// combined with any per-agent profile (`None` = all).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools:                         Option<Vec<String>>,
 }
 
 /// The on-disk store.
@@ -390,6 +395,7 @@ mod tests {
                 "communication".to_string(),
             ],
             include_scratchpad_in_context: Some(true),
+            tools:                         Some(vec!["read_file".to_string()]),
         };
         store.save_settings(&id, &settings).unwrap();
         assert_eq!(store.load_settings(&id), Some(settings.clone()));

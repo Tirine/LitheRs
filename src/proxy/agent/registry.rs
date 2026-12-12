@@ -69,6 +69,30 @@ impl AgentState {
         self.registry.iter().map(|t| t.name().to_string()).collect()
     }
 
+    /// Keep only the named tools; `None` keeps every registered tool, an
+    /// empty list removes all tools. Unknown names are ignored. This is the
+    /// shared primitive the run path uses to apply agent-profile tool
+    /// restrictions.
+    pub fn restrict_tools(&mut self, tools: Option<&[String]>) {
+        let Some(tools) = tools else {
+            return;
+        };
+        self.intersect_tools(tools);
+    }
+
+    /// Keep only tools also present in `allowed`. Used to compose a session
+    /// restriction with an agent profile: the session can only narrow the
+    /// profile's set, never widen it.
+    pub fn intersect_tools(&mut self, allowed: &[String]) {
+        let mut registry = ToolRegistry::default();
+        for tool in self.registry.iter() {
+            if allowed.iter().any(|name| name == tool.name()) {
+                registry.register(tool.clone());
+            }
+        }
+        self.registry = registry;
+    }
+
     /// Return the names of currently active skills.
     pub fn active_skills(&self) -> &[String] { &self.active_skills }
 

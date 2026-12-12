@@ -51,6 +51,7 @@ mod layout;
 mod panels;
 mod scheduler;
 mod session_settings;
+mod session_tools;
 mod setup;
 mod types;
 mod util;
@@ -715,8 +716,12 @@ struct LitheApp {
     agents:                        Vec<AgentDefinition>,
     /// Id of the agent used for agent-mode runs; `None` = the implicit default.
     selected_agent:                Option<String>,
+    /// Per-session tool restriction (Phase 84); `None` = all registered tools.
+    session_tools:                 Option<Vec<String>>,
     /// Whether the agent-config window is open.
     agent_config_open:             bool,
+    /// Whether the session-tools window is open (Phase 84).
+    session_tools_open:            bool,
     /// Draft being edited in the agent-config window.
     agent_draft:                   AgentDraft,
 }

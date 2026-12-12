@@ -111,5 +111,6 @@ impl LitheApp {
         if self.agent_config_open {
             self.agent_config_window(ui.ctx());
         }
+        self.session_tools_window(ui.ctx());
     }
 }

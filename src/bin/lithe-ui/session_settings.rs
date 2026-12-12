@@ -18,6 +18,7 @@ pub(crate) fn capture_session_settings(
     selected_agent: &Option<String>,
     active_skills: &[String],
     include_scratchpad_in_context: bool,
+    session_tools: &Option<Vec<String>>,
 ) -> SessionSettings {
     SessionSettings {
         mode:                          Some(
@@ -32,17 +33,19 @@ pub(crate) fn capture_session_settings(
         selected_agent:                selected_agent.clone(),
         active_skills:                 active_skills.to_vec(),
         include_scratchpad_in_context: Some(include_scratchpad_in_context),
+        tools:                         session_tools.clone(),
     }
 }
 
 /// Drop stored values that no longer exist: stale model ids, removed agents,
-/// invalid effort levels, unknown skills. The remainder keeps the session's
-/// choices intact while the rest falls back to global defaults.
+/// invalid effort levels, unknown skills, unknown tools. The remainder keeps
+/// the session's choices intact while the rest falls back to global defaults.
 pub(crate) fn sanitize_session_settings(
     settings: SessionSettings,
     models: &[String],
     agents: &[AgentDefinition],
     skill_names: &[String],
+    tool_names: &[String],
 ) -> SessionSettings {
     SessionSettings {
         mode:                          settings.mode.filter(|m| m == "chat" || m == "agent"),
@@ -59,6 +62,11 @@ pub(crate) fn sanitize_session_settings(
             .filter(|n| skill_names.iter().any(|s| s == n))
             .collect(),
         include_scratchpad_in_context: settings.include_scratchpad_in_context,
+        tools:                         settings.tools.map(|list| {
+            list.into_iter()
+                .filter(|t| tool_names.iter().any(|known| known == t))
+                .collect()
+        }),
     }
 }
 
@@ -68,8 +76,14 @@ impl LitheApp {
     /// the current global defaults.
     pub(crate) fn apply_session_settings(&mut self, settings: SessionSettings) {
         let skill_names: Vec<String> = self.skills.iter().map(|s| s.name().to_string()).collect();
-        let settings =
-            sanitize_session_settings(settings, &self.models, &self.agents, &skill_names);
+        let tool_names = self.tool_names();
+        let settings = sanitize_session_settings(
+            settings,
+            &self.models,
+            &self.agents,
+            &skill_names,
+            &tool_names,
+        );
         if settings.mode.as_deref() == Some("agent") {
             self.mode = Mode::Agent;
         } else if settings.mode.is_some() {
@@ -80,6 +94,7 @@ impl LitheApp {
         }
         self.reasoning_effort = settings.reasoning_effort;
         self.selected_agent = settings.selected_agent;
+        self.session_tools = settings.tools;
         if let Some(include) = settings.include_scratchpad_in_context {
             self.include_scratchpad_in_context = include;
         }
@@ -90,6 +105,9 @@ impl LitheApp {
         for name in settings.active_skills {
             agent_state.activate_skill(name);
         }
+        // The shared registry stays full; `session_tools` is applied per-run
+        // from the cloned state in `spawn_agent_run`. Restricting it here would
+        // shrink it irreversibly across session switches.
     }
 
     /// Store the current toolbar/panel state on the current session.
@@ -105,6 +123,7 @@ impl LitheApp {
             &self.selected_agent,
             &active_skills,
             self.include_scratchpad_in_context,
+            &self.session_tools,
         );
         log_io_error(
             "save_session_settings",
@@ -137,6 +156,7 @@ mod tests {
             &Some("builder-1".to_string()),
             &["clean-code".to_string()],
             true,
+            &Some(vec!["read_file".to_string()]),
         );
         assert_eq!(settings.mode.as_deref(), Some("agent"));
         assert_eq!(settings.model.as_deref(), Some("mercury-3"));
@@ -144,6 +164,7 @@ mod tests {
         assert_eq!(settings.selected_agent.as_deref(), Some("builder-1"));
         assert_eq!(settings.active_skills, vec!["clean-code".to_string()]);
         assert_eq!(settings.include_scratchpad_in_context, Some(true));
+        assert_eq!(settings.tools, Some(vec!["read_file".to_string()]));
     }
 
     #[test]
@@ -155,12 +176,17 @@ mod tests {
             selected_agent:                Some("removed-agent".to_string()),
             active_skills:                 vec!["known".to_string(), "unknown".to_string()],
             include_scratchpad_in_context: Some(false),
+            tools:                         Some(vec![
+                "read_file".to_string(),
+                "unknown".to_string(),
+            ]),
         };
         let out = sanitize_session_settings(
             settings,
             &["mercury-3".to_string()],
             &[agent("builder-1")],
             &["known".to_string()],
+            &["read_file".to_string()],
         );
         assert_eq!(out.mode, None);
         assert_eq!(out.model, None);
@@ -168,6 +194,7 @@ mod tests {
         assert_eq!(out.selected_agent, None);
         assert_eq!(out.active_skills, vec!["known".to_string()]);
         assert_eq!(out.include_scratchpad_in_context, Some(false));
+        assert_eq!(out.tools, Some(vec!["read_file".to_string()]));
     }
 
     #[test]
@@ -179,12 +206,14 @@ mod tests {
             selected_agent:                Some("builder-1".to_string()),
             active_skills:                 vec!["known".to_string()],
             include_scratchpad_in_context: Some(true),
+            tools:                         Some(vec!["read_file".to_string()]),
         };
         let out = sanitize_session_settings(
             settings,
             &["mercury-3".to_string()],
             &[agent("builder-1")],
             &["known".to_string()],
+            &["read_file".to_string()],
         );
         assert_eq!(
             out,
@@ -195,6 +224,7 @@ mod tests {
                 selected_agent:                Some("builder-1".to_string()),
                 active_skills:                 vec!["known".to_string()],
                 include_scratchpad_in_context: Some(true),
+                tools:                         Some(vec!["read_file".to_string()]),
             }
         );
     }

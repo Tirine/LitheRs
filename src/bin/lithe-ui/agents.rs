@@ -149,7 +149,7 @@ impl LitheApp {
     }
 
     /// Names of every tool registered in the agent state, sorted for display.
-    fn tool_names(&self) -> Vec<String> {
+    pub(crate) fn tool_names(&self) -> Vec<String> {
         let mut names = self.agent_state.lock().unwrap().tool_names();
         names.sort();
         names

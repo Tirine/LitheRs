@@ -4,7 +4,7 @@
 //! expose (empty = all registered), and an optional custom system prompt.
 
 use {
-    super::registry::{AgentState, ToolRegistry},
+    super::registry::AgentState,
     serde::{Deserialize, Serialize},
     std::{fs, path::PathBuf},
 };
@@ -46,15 +46,7 @@ impl AgentDefinition {
                 .cloned()
                 .collect();
         }
-        if let Some(tools) = &self.tools {
-            let mut registry = ToolRegistry::default();
-            for tool in base.registry.iter() {
-                if tools.iter().any(|name| name == tool.name()) {
-                    registry.register(tool.clone());
-                }
-            }
-            base.registry = registry;
-        }
+        base.restrict_tools(self.tools.as_deref());
     }
 }
 
@@ -213,6 +205,27 @@ mod tests {
             system_prompt: None,
         };
         def.apply_to(&mut base);
+        assert_eq!(base.tool_names().len(), 2);
+    }
+
+    #[test]
+    fn intersect_tools_narrows_to_allowed_names() {
+        let mut base = state_with_tools_and_skills();
+        base.intersect_tools(&["read_file".to_string()]);
+        assert_eq!(base.tool_names(), vec!["read_file"]);
+    }
+
+    #[test]
+    fn intersect_tools_empty_yields_no_tools() {
+        let mut base = state_with_tools_and_skills();
+        base.intersect_tools(&[]);
+        assert!(base.tool_names().is_empty());
+    }
+
+    #[test]
+    fn restrict_tools_none_keeps_all() {
+        let mut base = state_with_tools_and_skills();
+        base.restrict_tools(None);
         assert_eq!(base.tool_names().len(), 2);
     }
 

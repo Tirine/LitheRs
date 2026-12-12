@@ -145,6 +145,13 @@ impl LitheApp {
                 messages.insert(0, json!({"role": "system", "content": prompt}));
             }
         }
+        // Session-level restriction composes with the agent profile by
+        // intersection: a session can only narrow the profile's tool set,
+        // never re-add a tool the profile excluded (and delays the same way
+        // when no profile is selected).
+        if let Some(session_tools) = &self.session_tools {
+            run_state.intersect_tools(session_tools);
+        }
         self.active_run_session = self.current_session_id.clone();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.timeline.events.clear();

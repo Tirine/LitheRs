@@ -141,7 +141,9 @@ impl LitheApp {
             board_state: panels::BoardPanelState::default(),
             agents,
             selected_agent: None,
+            session_tools: None,
             agent_config_open: false,
+            session_tools_open: false,
             agent_draft: AgentDraft::new(),
         };
 
