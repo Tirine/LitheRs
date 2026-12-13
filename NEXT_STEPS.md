@@ -3052,7 +3052,7 @@ that review are intended behavior and are not tracked here.
       and the 4096-token output reserve cap. Also fixed `ObjectPool::clear` to
       use a `for` loop instead of `while`.
 
-- [ ] 83.5 — Audit all `while` loops across the codebase and list any that
+- [x] 83.5 — Audit all `while` loops across the codebase and list any that
       are de facto range `for` loops as conversion subtasks below; run the
       focused unit tests after each conversion.
   - [x] 83.5.0 — Look through the whole codebase and add findings to this list
