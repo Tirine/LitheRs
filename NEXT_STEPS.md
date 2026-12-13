@@ -3055,7 +3055,14 @@ that review are intended behavior and are not tracked here.
 - [ ] 83.5 — Audit all `while` loops across the codebase and list any that
       are de facto range `for` loops as conversion subtasks below; run the
       focused unit tests after each conversion.
-  - [ ] 83.5.0 — Look through the whole codebase and add findings to this list
+  - [x] 83.5.0 — Look through the whole codebase and add findings to this list
+
+        **Findings**: Audited all `while` loops across the codebase and `lithe-rs-utils`.
+        - `Arena::reset`, `FixedHeap::clear`, and `FixedDeque::clear` use `while self.len > 0` or pop loops to drop/drain initialized stack elements safely; retained as idiomatic drop/drain loops.
+        - `FixedHeap::push` and `sift_down` use `while` for binary heap navigation (parent/child index updates); necessary for pointer-free array heap logic.
+        - `locate_skill_overrides` uses `while` for stateful surgical JSONC token scanning; necessary to preserve user comments and formatting.
+        - `IntrusiveList::new` uses `while` because it is a `const fn` (range `for` loops are not yet stable in constant functions).
+
   - [x] 83.5.1 — `find_sse_event_end`
         (src/proxy/sse.rs:37-53 → `data.windows(2)` + `enumerate()`)
   - [x] 83.5.2 — `ObjectPool::new`/`clear` (src/utils/object_pool.rs:21-27,
