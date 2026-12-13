@@ -180,6 +180,14 @@ pub struct Config {
     /// running summary are sent. 0 disables (forward full history).
     #[serde(default)]
     pub context_buffer_size_turns:        usize,
+    /// Rough heuristic: each message character counts as ~1/4 token.
+    /// Used by `estimate_tokens` and `estimate_conversation_tokens` to convert
+    /// raw character counts into token estimates. The output reserve
+    /// (`max_tokens`) contribution is capped at 4096 tokens (via
+    /// `reserve.min(4096)`) to prevent overestimation on requests with very
+    /// large output budgets.
+    ///
+    /// See also: [`estimate_tokens`], [`estimate_conversation_tokens`].
     /// Optional OTLP endpoint for OpenTelemetry tracing/metrics. The proxy
     /// exports over HTTP/OTLP (default port 4318), e.g.
     /// "http://localhost:4318". This flag is read once at startup and is NOT

@@ -103,8 +103,7 @@ impl<T, const N: usize> ObjectPool<T, N> {
 
     /// Clears the pool, dropping all allocated objects.
     pub fn clear(&mut self) {
-        let mut i = 0;
-        while i < N {
+        for i in 0..N {
             if self.allocated[i] {
                 // Safety: slot `i` is allocated, so it is initialized.
                 unsafe {
@@ -114,7 +113,6 @@ impl<T, const N: usize> ObjectPool<T, N> {
                 self.next_free[i] = self.free_head;
                 self.free_head = i;
             }
-            i += 1;
         }
         self.len = 0;
     }
