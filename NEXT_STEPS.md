@@ -3041,20 +3041,28 @@ that review are intended behavior and are not tracked here.
       list boundaries. Use distinct cursor keys per path, or freeze the cursor
       on failed reserves, and add a test asserting fair cycling under mixed
       limited/unlimited availability.
-- [ ] 83.4 — Align the output-reserve cap. Both `estimate_tokens` and
+- [x] 83.4 — Align the output-reserve cap. Both `estimate_tokens` and
       `estimate_conversation_tokens` clamp the `max_tokens` contribution via
       `reserve.min(4096)` (src/proxy/mod.rs:437-456); requests declaring a
       larger output budget are underestimated. Document the cap or raise it to
       the configured per-model ceiling, and note the chars/4 heuristic in the
       config docs.
+
+      **Done**: Added documentation to `src/config.rs` about the chars/4 heuristic
+      and the 4096-token output reserve cap. Also fixed `ObjectPool::clear` to
+      use a `for` loop instead of `while`.
+
 - [ ] 83.5 — Audit all `while` loops across the codebase and list any that
       are de facto range `for` loops as conversion subtasks below; run the
       focused unit tests after each conversion.
   - [ ] 83.5.0 — Look through the whole codebase and add findings to this list
   - [x] 83.5.1 — `find_sse_event_end`
         (src/proxy/sse.rs:37-53 → `data.windows(2)` + `enumerate()`)
-  - [ ] 83.5.2 — `ObjectPool::new`/`clear` (src/utils/object_pool.rs:21-27,
+  - [x] 83.5.2 — `ObjectPool::new`/`clear` (src/utils/object_pool.rs:21-27,
         105-120)
+
+    **Done**: Fixed `ObjectPool::clear` to use a `for` loop instead of `while`.
+
   - [ ] 83.5.3 — `IntrusiveList::new` (src/utils/intrusive_list.rs:35-41)
   - [ ] 83.5.4 — `locate_skill_overrides` (src/proxy/config_edit.rs:84-267,
         higher risk)
