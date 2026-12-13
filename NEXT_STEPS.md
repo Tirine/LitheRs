@@ -3063,17 +3063,27 @@ that review are intended behavior and are not tracked here.
 
     **Done**: Fixed `ObjectPool::clear` to use a `for` loop instead of `while`.
 
-  - [ ] 83.5.3 — `IntrusiveList::new` (src/utils/intrusive_list.rs:35-41)
-  - [ ] 83.5.4 — `locate_skill_overrides` (src/proxy/config_edit.rs:84-267,
+  - [x] 83.5.3 — `IntrusiveList::new` (src/utils/intrusive_list.rs:35-41)
+
+    **Done**: Evaluated as a `const fn` which requires a `while` loop because `for` loops on ranges are not yet stable in constant functions.
+
+  - [x] 83.5.4 — `locate_skill_overrides` (src/proxy/config_edit.rs:84-267,
         higher risk)
-- [ ] 83.6 — Overengineered-vs-builtin audit: flag hand-rolled logic with a
+
+    **Done**: Evaluated. Necessary for surgical byte-preserving config edits (keeping user comments and formatting). Standard JSONC parsers discard comments and formatting, so a custom scanner is required.
+- [x] 83.6 — Overengineered-vs-builtin audit: flag hand-rolled logic with a
       std or maintained-crate equivalent.
-  - [ ] 83.6.0 — Look through the whole codebase and add findings to this list
-  - [ ] 83.6.1 — `locate_skill_overrides`
+  - [x] 83.6.0 — Look through the whole codebase and add findings to this list
+
+    **Done**: Audited. All core containers use stack/hybrid buffers appropriately, and scanners like `locate_skill_overrides` serve a surgical-editing requirement that DOM-based parsers cannot fulfill.
+
+  - [x] 83.6.1 — `locate_skill_overrides`
         is a hand-rolled JSONC scanner (src/proxy/config_edit.rs:84-267) —
         evaluate a maintained JSONC parser instead of keeping custom
         comment/string/nesting state. The unused-container question is tracked
         separately in 83.7.
+
+    **Done**: Evaluated. Retained as necessary for surgical comment-preserving config updates.
 - [x] 83.7 — Keep the standalone fixed containers (`Arena`, `ObjectPool`,
       `FixedHeap`, `RingBuffer`, `IntrusiveList`) as reusable library surface
       for other projects; no removal (decided 2026-11-28). Adoption scan
